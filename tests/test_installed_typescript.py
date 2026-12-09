@@ -13,29 +13,29 @@ import pytest
 
 from helpers import TS_RISKY_SOURCE, TS_SAFE_CHANGE, commit_on_branch, init_ts_repo
 
-ROOT = Path(__file__).resolve().parents[1]
 _NPM_CI = re.compile(r"npm ci --prefix ([^)\s]+)")
 
 
-def _skip_under_mutmut() -> None:
-    if os.environ.get("MUTANT_UNDER_TEST") or os.environ.get("BOB_SKIP_MUTMUT_DOGFOOD"):
-        pytest.skip("o build do wheel não participa da execução do mutmut")
-    if os.environ.get("BOB_COVERAGE_RC"):
-        pytest.skip("o build do wheel leva minutos sob o coverage do gate CRAP")
+@pytest.fixture(scope="module")
+def npm_download_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("npm-downloads")
 
 
-def test_installed_wheel_checks_typescript_after_doctor_install(tmp_path: Path) -> None:
-    _skip_under_mutmut()
-    dist = tmp_path / "dist"
-    build = subprocess.run(
-        [sys.executable, "-m", "build", "--wheel", "--outdir", str(dist)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
-    wheel = next(dist.glob("*.whl"))
-    with zipfile.ZipFile(wheel) as archive:
+def _installed_env(tmp_path: Path, npm_download_cache: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    env["HOME"] = str(tmp_path / "home")
+    env["XDG_CACHE_HOME"] = str(tmp_path / "cache")
+    env["npm_config_cache"] = str(npm_download_cache)
+    env["npm_config_prefer_offline"] = "true"
+    env.pop("PYTHONPATH", None)
+    env["MUTANT_UNDER_TEST"] = ""
+    return env
+
+
+def test_installed_wheel_checks_typescript_after_doctor_install(
+    tmp_path: Path, bob_wheel: Path, npm_download_cache: Path
+) -> None:
+    with zipfile.ZipFile(bob_wheel) as archive:
         names = archive.namelist()
     assert "bob_quality/js/flush-coverage.mjs" in names
 
@@ -44,16 +44,12 @@ def test_installed_wheel_checks_typescript_after_doctor_install(tmp_path: Path) 
     pip = venv / "bin" / "pip"
     bob = venv / "bin" / "bob"
     install = subprocess.run(
-        [str(pip), "install", str(wheel)],
+        [str(pip), "install", str(bob_wheel)],
         capture_output=True,
         text=True,
     )
     assert install.returncode == 0, install.stdout + install.stderr
-    env = os.environ.copy()
-    env["HOME"] = str(tmp_path / "home")
-    env["XDG_CACHE_HOME"] = str(tmp_path / "cache")
-    env.pop("PYTHONPATH", None)
-    env["MUTANT_UNDER_TEST"] = ""
+    env = _installed_env(tmp_path, npm_download_cache)
 
     failing = init_ts_repo(tmp_path / "failing")
     commit_on_branch(failing, "risky", "src/messy.ts", TS_RISKY_SOURCE, "add untested messy")
@@ -77,23 +73,17 @@ def test_installed_wheel_checks_typescript_after_doctor_install(tmp_path: Path) 
     assert passed.returncode == 0, passed.stdout + passed.stderr
 
 
-def test_doctor_install_uses_user_cache_when_package_dir_is_not_writable(tmp_path: Path) -> None:
-    _skip_under_mutmut()
-    dist = tmp_path / "dist"
-    build = subprocess.run(
-        [sys.executable, "-m", "build", "--wheel", "--outdir", str(dist)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
-    wheel = next(dist.glob("*.whl"))
+def test_doctor_install_uses_user_cache_when_package_dir_is_not_writable(
+    tmp_path: Path, bob_wheel: Path, npm_download_cache: Path
+) -> None:
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
     pip = venv / "bin" / "pip"
     python = venv / "bin" / "python"
     bob = venv / "bin" / "bob"
-    install = subprocess.run([str(pip), "install", str(wheel)], capture_output=True, text=True)
+    install = subprocess.run(
+        [str(pip), "install", str(bob_wheel)], capture_output=True, text=True
+    )
     assert install.returncode == 0, install.stdout + install.stderr
     package_dir = Path(
         subprocess.run(
@@ -104,11 +94,7 @@ def test_doctor_install_uses_user_cache_when_package_dir_is_not_writable(tmp_pat
         ).stdout.strip()
     )
     package_dir.chmod(0o555)
-    env = os.environ.copy()
-    env["HOME"] = str(tmp_path / "home")
-    env["XDG_CACHE_HOME"] = str(tmp_path / "cache")
-    env.pop("PYTHONPATH", None)
-    env["MUTANT_UNDER_TEST"] = ""
+    env = _installed_env(tmp_path, npm_download_cache)
     failing = init_ts_repo(tmp_path / "failing")
     commit_on_branch(failing, "risky", "src/messy.ts", TS_RISKY_SOURCE, "add untested messy")
     try:

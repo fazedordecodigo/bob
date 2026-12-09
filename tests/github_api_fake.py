@@ -153,7 +153,9 @@ class _Handler(BaseHTTPRequestHandler):
 
 def serve(api: GitHubApi) -> tuple[_Server, str]:
     server = _Server(api)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     thread.start()
     host, port = server.server_address[:2]
     return server, f"http://{host}:{port}"
