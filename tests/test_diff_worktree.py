@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from bob_quality.diff import GitError, changed_lines, worktree_lines
+from bob_quality.diff import GitError, _pathspec_batches, changed_lines, worktree_lines
 from helpers import commit_on_branch, commit_on_main, init_python_repo
 
 FILE = "src/app/flow.py"
@@ -326,6 +326,7 @@ def test_every_locally_edited_file_comes_from_one_git_diff(
 
     assert worktree_lines(repo, lines) == {file: {1, 2, 3} for file in files}
     assert len(calls) == 2
+    assert calls[1][-len(files) - 1 :] == ["--", *sorted(files)]
 
 
 def test_the_pathspecs_split_into_batches_that_fit_the_command_line(
@@ -337,3 +338,35 @@ def test_the_pathspecs_split_into_batches_that_fit_the_command_line(
     monkeypatch.setattr("bob_quality.diff._PATHSPEC_BUDGET", 40)
 
     assert worktree_lines(repo, lines) == {file: {1, 2, 3} for file in files}
+
+
+def test_a_batch_takes_paths_until_their_length_reaches_the_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("bob_quality.diff._PATHSPEC_BUDGET", 10)
+
+    assert _pathspec_batches(["aaaa", "bbbb", "c", "dddddddd"]) == [
+        ["aaaa", "bbbb"],
+        ["c"],
+        ["dddddddd"],
+    ]
+    assert _pathspec_batches([]) == []
+
+
+def test_a_binary_file_edited_locally_keeps_its_lines(tmp_path: Path) -> None:
+    repo = _branch(tmp_path, None, "a = 1\n", "# note\na = 1\n")
+    binary = "src/app/blob.bin"
+    commit_on_branch(repo, "work", binary, "x", "blob")
+    (repo / binary).write_bytes(b"\0\1\2")
+
+    assert worktree_lines(repo, {binary: {1}, FILE: {1}}) == {binary: {1}, FILE: {2}}
+
+
+def test_a_file_added_locally_is_read_from_its_new_side(tmp_path: Path) -> None:
+    repo = _branch(tmp_path, None, "a = 1\n", "a = 1\n")
+    subprocess.run(["git", "rm", "-q", FILE], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "drop"], cwd=repo, check=True)
+    (repo / FILE).write_text("a = 1\nb = 2\n")
+    subprocess.run(["git", "add", FILE], cwd=repo, check=True)
+
+    assert worktree_lines(repo, {FILE: {1}}) == {FILE: {3}}

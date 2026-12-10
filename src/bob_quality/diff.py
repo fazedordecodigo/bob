@@ -27,6 +27,8 @@ _LOCAL_DIFF = (
     "--dst-prefix=b/",
     "HEAD",
 )
+_DIFF_HEADER_RE = re.compile(r"^diff --git .*$", re.MULTILINE)
+_PATCH_PATH_RE = re.compile(r'(?:---|\+\+\+) "?[ab]/')
 _C_ESCAPE_RE = re.compile(rb"\\([0-7]{3}|.)", re.DOTALL)
 _C_ESCAPES = {
     b"a": b"\a",
@@ -116,38 +118,40 @@ def _pathspec_batches(files: list[str]) -> list[list[str]]:
     batches: list[list[str]] = []
     size = _PATHSPEC_BUDGET
     for file in files:
-        if size + len(file) >= _PATHSPEC_BUDGET:
-            batches.append([])
-            size = 0
-        batches[-1].append(file)
         size += len(file) + 1
+        if size > _PATHSPEC_BUDGET:
+            batches.append([])
+            size = len(file) + 1
+        batches[-1].append(file)
     return batches
 
 
 def _parse_local_patch(patch: str) -> dict[str, list[_Hunk]]:
+    """Os hunks de cada arquivo, pelo `--- a/` ou `+++ b/` do cabeçalho, antes do primeiro `@@`."""
     files: dict[str, list[_Hunk]] = {}
+    for section in _DIFF_HEADER_RE.split(patch):
+        head, _, body = section.partition("\n@@")
+        hunks = _parse_hunks("@@" + body)
+        for line in head.split("\n"):
+            if _PATCH_PATH_RE.match(line):
+                files[_patch_path(line[4:])] = hunks
+    return files
+
+
+def _parse_hunks(patch: str) -> list[_Hunk]:
     hunks: list[_Hunk] = []
-    header = False
     for line in patch.split("\n"):
-        if line.startswith("diff --git "):
-            header, hunks = True, []
-        elif header and line.startswith(("--- ", "+++ ")):
-            if (path := _patch_path(line[4:])) is not None:
-                files[path] = hunks
-        elif match := FULL_HUNK_RE.match(line):
-            header = False
+        if match := FULL_HUNK_RE.match(line):
             old, old_count, new, new_count = (int(group or "1") for group in match.groups())
             hunks.append(_Hunk(old, old_count, new, new_count))
         elif hunks:
             hunks[-1].take(line)
-    return files
+    return hunks
 
 
-def _patch_path(raw: str) -> str | None:
-    """O caminho de uma linha `---`/`+++`, sem o tab que o git põe quando há espaço."""
+def _patch_path(raw: str) -> str:
+    """O caminho sem o prefixo, sem as aspas do git e sem o tab que ele põe quando há espaço."""
     raw = raw.removesuffix("\t")
-    if raw == "/dev/null":
-        return None
     if raw.startswith('"'):
         raw = os.fsdecode(_C_ESCAPE_RE.sub(_unescape, os.fsencode(raw[1:-1])))
     return raw[2:]
