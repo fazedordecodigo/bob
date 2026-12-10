@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-from bob_quality.adapters.knip import KnipParseError, typescript_symbols
+from bob_quality.adapters.knip import (
+    KnipParseError,
+    knip_command,
+    knip_version,
+    typescript_symbols,
+)
 from bob_quality.adapters.vulture import VultureParseError, python_symbols
 from bob_quality.config import Config
 from bob_quality.diff import line_is_changed
@@ -21,7 +26,7 @@ from bob_quality.models import (
     PythonDead,
     TypeScriptDead,
 )
-from bob_quality.npm_tools import installed_npm_version, node_missing_message, npm_prefix
+from bob_quality.npm_tools import node_missing_message, npm_prefix
 from bob_quality.tools import ToolError, spawn_clean
 from bob_quality.waivers import Waiver, load_waivers
 
@@ -111,19 +116,6 @@ def vulture_command(config: Config, include: Sequence[str]) -> list[str]:
     if config.dead_code_min_confidence is not None:
         command.extend(["--min-confidence", str(config.dead_code_min_confidence)])
     return command
-
-
-def knip_command(prefix: Path) -> list[str]:
-    return [
-        "npx",
-        "--no-install",
-        "--prefix",
-        str(prefix),
-        "knip",
-        "--reporter",
-        "json",
-        "--no-progress",
-    ]
 
 
 def run_dead_code_gate(
@@ -217,7 +209,7 @@ def _knip_half(
     if isinstance(parsed, Dark):
         return parsed
     try:
-        version = installed_npm_version(prefix, "knip")
+        version = knip_version(prefix)
     except ToolError as exc:
         return Dark(reason(exc))
     return MeasuredTypeScript(parsed, version)

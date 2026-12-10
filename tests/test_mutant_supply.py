@@ -7,7 +7,7 @@ import pytest
 
 from helpers import _git
 from bob_quality.adapters.deptry import DeptryCapture, DeptryRun, DeptryViolation
-from bob_quality.adapters.knip import KnipHit
+from bob_quality.adapters.knip import KnipHit, knip_command
 from bob_quality.adapters.manifests import AddedPackage
 from bob_quality.adapters.registries import DecidedAdvisory, HttpFault, UndecidedRecord
 from bob_quality.adapters.runner import ProcessExit, ProcessFault
@@ -22,6 +22,7 @@ from bob_quality.models import (
     UnverifiedAdvisory,
     UnverifiedExistence,
 )
+from bob_quality.npm_tools import npm_prefix
 from bob_quality.supply import (
     _accept,
     _advisory_record,
@@ -175,7 +176,7 @@ def test_import_lines_keep_the_import_when_the_file_has_invalid_bytes(tmp_path: 
 
 
 def test_knip_file_reads_unresolved_when_unlisted_is_absent() -> None:
-    hit = KnipHit("left-pad", 4, 1)
+    hit = KnipHit("left-pad", 4)
 
     assert _knip_file(Path("."), "src/app.ts", {"unresolved": (hit,)}) == (
         UndeclaredImport("src/app.ts", "left-pad", 4),
@@ -183,9 +184,9 @@ def test_knip_file_reads_unresolved_when_unlisted_is_absent() -> None:
 
 
 def test_knip_hit_keeps_an_unresolved_package_and_an_unlisted_relative(tmp_path: Path) -> None:
-    package = _knip_hit(tmp_path, "src/app.ts", "unresolved", KnipHit("left-pad", 4, 1))
-    relative = _knip_hit(tmp_path, "src/app.ts", "unlisted", KnipHit("./local", 2, 1))
-    skipped = _knip_hit(tmp_path, "src/app.ts", "unresolved", KnipHit("./local", 9, 1))
+    package = _knip_hit(tmp_path, "src/app.ts", "unresolved", KnipHit("left-pad", 4))
+    relative = _knip_hit(tmp_path, "src/app.ts", "unlisted", KnipHit("./local", 2))
+    skipped = _knip_hit(tmp_path, "src/app.ts", "unresolved", KnipHit("./local", 9))
 
     assert package == (UndeclaredImport("src/app.ts", "left-pad", 4),)
     assert relative == (UndeclaredImport("src/app.ts", "./local", 2),)
@@ -237,8 +238,6 @@ def test_measure_typescript_keeps_the_npm_package_and_the_registry_timeout(tmp_p
 
     def runner(args: list[str], cwd: Path, timeout: int) -> ProcessExit:
         calls.append((list(args), cwd, timeout))
-        if args[-1] == "--version":
-            return ProcessExit(0, "6.41.0\n", "")
         return ProcessExit(0, '{"issues": []}', "")
 
     def transport(method: str, url: str, body: bytes | None, timeout: int) -> HttpFault:
@@ -260,8 +259,7 @@ def test_measure_typescript_keeps_the_npm_package_and_the_registry_timeout(tmp_p
     )
 
     assert measured is True
-    assert calls[0][1:] == (repo, 17)
-    assert calls[1][1:] == (repo, 17)
+    assert calls == [(knip_command(npm_prefix()), repo, 17)]
     assert seen == [("GET", 17), ("POST", 17)]
     assert versions == {"knip": "6.41.0"}
     assert findings == [
