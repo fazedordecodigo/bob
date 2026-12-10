@@ -1,5 +1,6 @@
 import json
 import locale
+import os
 import subprocess
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from bob_quality.deps_gate import (
     _cruise_violations,
     _import_linter_violations,
     _ini_roots,
+    _node_env,
     _short,
     run_deps_gate,
 )
@@ -669,3 +671,15 @@ def test_missing_node_on_a_mixed_repo_warns_instead_of_skipping_the_gate(
         "TypeScript pulado: Node ausente: instale Node.js para o gate de dependências "
         "(dependency-cruiser via npx)",
     )
+
+
+def test_node_env_puts_the_pinned_bin_first_and_drops_pytest_vars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-x")
+
+    env = _node_env(tmp_path)
+
+    assert env["PATH"] == str(tmp_path / "node_modules" / ".bin") + os.pathsep + "/usr/bin"
+    assert "PYTEST_ADDOPTS" not in env
