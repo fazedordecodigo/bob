@@ -31,7 +31,18 @@ from bob_quality.exit_codes import (
     pytest_passed,
 )
 from bob_quality.messages import Text, msg, reason
-from bob_quality.models import CyclomaticFunction, FocusRow, GateResult, Mutant, MutantStatus, WaiverRow
+from bob_quality.models import (
+    CyclomaticFunction,
+    FocusRow,
+    GateResult,
+    Mutant,
+    MutantStatus,
+    MutationSummary,
+    NoCoverage,
+    SurvivorRow,
+    UncoveredFunction,
+    WaiverRow,
+)
 from bob_quality.mutmut_tool import (
     mutmut_results,
     mutmut_show,
@@ -63,8 +74,8 @@ class MutationOutcome:
     exit_code: int
     versions: dict[str, str]
     waivers: list[WaiverRow]
-    survivors: list[dict[str, object]]
-    summary: dict[str, object]
+    survivors: list[SurvivorRow]
+    summary: MutationSummary
 
 
 _SINCE_LAST_RUN: ContextVar[bool] = ContextVar("since_last_run", default=False)
@@ -595,9 +606,9 @@ def _finish(
     rows = [_reported_survivor(item, blocking, targets) for item, blocking in judged]
     blockers = _blocking_mutants(judged)
     uncovered = no_coverage_summary(mutants, [*remutated, *reused])
-    summary = {"remutated": remutated, "reused": reused, "no_coverage": uncovered}
+    summary: MutationSummary = {"remutated": remutated, "reused": reused, "no_coverage": uncovered}
     if not blockers:
-        result = _passing_result(int(uncovered["total"]))
+        result = _passing_result(uncovered["total"])
         code = UNWAIVED_SURVIVOR if result.status == "failed" else PASSED
         return _outcome(
             result,
@@ -618,7 +629,7 @@ def _finish(
     )
 
 
-def no_coverage_summary(mutants: list[Mutant], labels: list[str]) -> dict[str, object]:
+def no_coverage_summary(mutants: list[Mutant], labels: list[str]) -> NoCoverage:
     """O mutmut deixa `file` vazio sem `show`, então o id casa o prefixo.
 
     O Stryker preenche arquivo e função, e o id não tem esse prefixo.
@@ -652,7 +663,7 @@ def _count_order(row: tuple[int, str, str]) -> tuple[int, str, str]:
     return -count, file, function
 
 
-def _count_row(row: tuple[int, str, str]) -> dict[str, object]:
+def _count_row(row: tuple[int, str, str]) -> UncoveredFunction:
     count, file, function = row
     return {"file": file, "function": function, "count": count}
 
@@ -665,7 +676,7 @@ def _passing_result(uncovered: int) -> GateResult:
 
 
 def focus_with_survivors(
-    focus: list[FocusRow], survivors: list[dict[str, object]]
+    focus: list[FocusRow], survivors: list[SurvivorRow]
 ) -> list[FocusRow]:
     scores: dict[str, float] = {str(item["file"]): float(item["risk"]) for item in focus}
     for item in survivors:
@@ -854,10 +865,19 @@ def _cache_mutants(raw: dict[str, object]) -> list[Mutant]:
 
 def _reported_survivor(
     mutant: Mutant, blocking: bool, targets: dict[str, SurvivorTargets]
-) -> dict[str, object]:
+) -> SurvivorRow:
     found = targets.get(mutant.id)
-    exact = None if found is None else found.exact
-    return {**_mutant_row(mutant), "blocking": blocking, "target": exact}
+    return {
+        "id": mutant.id,
+        "function": mutant.function,
+        "file": mutant.file,
+        "line": mutant.line,
+        "operator": mutant.operator,
+        "status": mutant.status,
+        "waiver": mutant.waiver,
+        "blocking": blocking,
+        "target": None if found is None else found.exact,
+    }
 
 
 def _mutant_row(mutant: Mutant) -> dict[str, object]:
@@ -943,8 +963,8 @@ def _outcome(
     exit_code: int,
     versions: dict[str, str],
     waivers: list[WaiverRow] | None = None,
-    survivors: list[dict[str, object]] | None = None,
-    summary: dict[str, object] | None = None,
+    survivors: list[SurvivorRow] | None = None,
+    summary: MutationSummary | None = None,
 ) -> MutationOutcome:
     return MutationOutcome(
         result=result,

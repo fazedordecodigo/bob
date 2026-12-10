@@ -16,7 +16,7 @@ from bob_quality.dead_code import WarningOnly, run_dead_code_gate
 from bob_quality.deps_gate import run_deps_gate
 from bob_quality.diff import GitError, changed_lines, current_commit
 from bob_quality.dry_gate import run_dry_gate
-from bob_quality.typing_gate import run_typing_gate
+from bob_quality.typing_gate import TypingJson, run_typing_gate
 from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.messages import DEFAULT_LANGUAGE, Language, Text, msg, reason
 from bob_quality.models import (
@@ -31,6 +31,7 @@ from bob_quality.models import (
     SecretLedger,
     SecurityReport,
     SupplyReport,
+    SurvivorRow,
     TestSmell,
     WaiverRow,
 )
@@ -157,7 +158,7 @@ class _Measured:
     cognitive: list[CognitiveFunction] = field(default_factory=list)
     supply: SupplyReport | None = None
     security: SecurityReport | None = None
-    typing: dict[str, object] | None = None
+    typing: TypingJson | None = None
     dead_code: DeadSection | None = None
     memo: SuiteMemo = field(default_factory=lambda: SuiteMemo(False))
 
@@ -369,7 +370,7 @@ def _assemble(
     churn: ChurnSection,
 ) -> Report:
     focus = files_by_risk(measured.metrics, measured.clones, set(diff_lines))
-    survivors: list[dict[str, object]] = []
+    survivors: list[SurvivorRow] = []
     summary = None
     waivers = measured.loaded_waivers
     if measured.mutation is not None:

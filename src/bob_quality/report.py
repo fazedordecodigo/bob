@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 from typing import get_args
@@ -46,12 +47,16 @@ from bob_quality.models import (
     LedgerRow,
     MetricRow,
     MissingPackage,
+    MutantStatus,
+    MutationSummary,
+    NoCoverage,
     OffDiff,
     PythonDead,
     Report,
     RowBlock,
     RowWarn,
     RowWaived,
+    SavedTyping,
     SecretLedger,
     SecretRow,
     SecurityReport,
@@ -59,8 +64,11 @@ from bob_quality.models import (
     SupplyFinding,
     SupplyReport,
     SupplyRow,
+    SurvivorRow,
     TestSmell,
     TypeScriptDead,
+    TypingFindingRow,
+    UncoveredFunction,
     UndeclaredImport,
     UnverifiedAdvisory,
     UnverifiedExistence,
@@ -71,10 +79,12 @@ from bob_quality.models import (
     flatten_uncovered,
 )
 from bob_quality.test_smells import waiver_id
+from bob_quality.typing_gate import DiagnosticFindingJson, EscapeFindingJson, TypingJson
 
 JSON_LANGUAGE: Language = "en"
 _VULTURE_KIND: dict[str, VultureKind] = {kind: kind for kind in get_args(VultureKind)}
 _KNIP_KIND: dict[str, KnipKind] = {kind: kind for kind in get_args(KnipKind)}
+_MUTANT_STATUS: dict[str, MutantStatus] = {status: status for status in get_args(MutantStatus)}
 
 GATE_MARK: dict[GateStatus, str] = {
     "passed": "✅",
@@ -290,8 +300,8 @@ def _survivor_lines(report: Report, lang: Language) -> list[Text]:
 
 
 def _no_coverage_lines(report: Report) -> list[Text]:
-    uncovered = (report.mutation or {}).get("no_coverage")
-    if not isinstance(uncovered, dict):
+    uncovered = report.mutation.get("no_coverage") if report.mutation else None
+    if uncovered is None:
         return []
     lines: list[Text] = ["", msg("report.no_coverage"), ""]
     if not uncovered["functions"]:
@@ -322,17 +332,17 @@ def _diff_coverage_lines(report: Report) -> list[Text]:
     return lines
 
 
-def _survivor_row(item: dict[str, object], lang: Language) -> str:
+def _survivor_row(item: SurvivorRow, lang: Language) -> str:
     target = item.get("target")
-    first = "`" + str(target).replace("|", "\\|") + "`" if target else "—"
+    first = "`" + target.replace("|", "\\|") + "`" if target else "—"
     waiver = item.get("waiver") or "—"
-    operator = str(item.get("operator") or "—").replace("|", "\\|")
+    operator = (item.get("operator") or "—").replace("|", "\\|")
     return (
         f"| {first} | {item['function']} | {render(_survivor_location(item), lang)} | {operator} | {waiver} |"
     )
 
 
-def _survivor_location(item: dict[str, object]) -> Text:
+def _survivor_location(item: SurvivorRow) -> Text:
     location = f"{item['file']}:{item['line']}"
     if item.get("blocking") is False and not item.get("waiver"):
         return msg("report.survivor_outside_diff", location=location)
@@ -573,18 +583,18 @@ def _security_row(item: Judged) -> Message:
 
 def _types_lines(report: Report) -> list[Text]:
     found = report.typing
-    if not isinstance(found, dict):
+    if found is None:
         return []
     lines: list[Text] = ["", msg("report.types"), ""]
     lines.extend(_type_body(report, found))
     return lines
 
 
-def _type_body(report: Report, found: dict[str, object]) -> list[Text]:
+def _type_body(report: Report, found: TypingJson | SavedTyping) -> list[Text]:
     skipped = _not_run_line(report)
     if skipped is not None:
         return [skipped]
-    return _finding_table(found.get("findings"))
+    return _finding_table(found["findings"])
 
 
 def _not_run_line(report: Report) -> Text | None:
@@ -594,20 +604,23 @@ def _not_run_line(report: Report) -> Text | None:
     return msg("report.types_line", reason=gate.reason)
 
 
-def _finding_table(findings: object) -> list[Text]:
-    if not isinstance(findings, list) or not findings:
+_TypingRow = TypingFindingRow | DiagnosticFindingJson | EscapeFindingJson
+
+
+def _finding_table(findings: Sequence[_TypingRow]) -> list[Text]:
+    if not findings:
         return [msg("report.types_none")]
     rows: list[Text] = [msg("report.types_header"), "|---|---:|---|---|---|"]
-    rows.extend(_finding_row(item) for item in findings if isinstance(item, dict))
+    rows.extend(_finding_row(item) for item in findings)
     return rows
 
 
-def _finding_row(item: dict[str, object]) -> str:
-    file = _cell(item.get("file"))
-    code = _cell(item.get("code"))
-    waiver = _cell(item.get("waiver_id"))
-    disposition = _cell(item.get("disposition"))
-    return f"| `{file}` | {item.get('line')} | `{code}` | {disposition} | `{waiver}` |"
+def _finding_row(item: _TypingRow) -> str:
+    file = _cell(item["file"])
+    code = _cell(item["code"])
+    waiver = _cell(item["waiver_id"])
+    disposition = _cell(item["disposition"])
+    return f"| `{file}` | {item['line']} | `{code}` | {disposition} | `{waiver}` |"
 
 
 def _cell(value: object) -> str:
@@ -941,7 +954,7 @@ def _saved_report(payload: dict[str, object], path: Path) -> Report:
         clones=_clones(payload.get("clones", []), path),
         reproduce=_text(payload["reproduce"], path),
         exit_code=_exit_code(payload["exit_code"], path),
-        waivers=_dicts(payload.get("waivers", []), path),  # type: ignore[arg-type]
+        waivers=_waiver_rows(payload.get("waivers", []), path),
         survivors=_survivor_rows(payload.get("survivors", []), path),
         mutation=_optional_mutation(payload, path),
         diff_coverage=_saved_diff_coverage(payload, path),
@@ -1100,19 +1113,23 @@ def _judged(row: dict[str, object], path: Path) -> Judged:
     return kind(finding)
 
 
-def _typing(payload: dict[str, object], path: Path) -> dict[str, object] | None:
+def _typing(payload: dict[str, object], path: Path) -> SavedTyping | None:
     if "typing" not in payload:
         return None
     value = payload["typing"]
     if not isinstance(value, dict) or "findings" not in value:
         raise _invalid_saved(path)
-    for row in _dicts(value["findings"], path):
-        _text(row.get("file"), path)
-        _integer(row.get("line"), path)
-        _text(row.get("code"), path)
-        _text(row.get("disposition"), path)
-        _text(row.get("waiver_id"), path)
-    return value
+    return {"findings": [_typing_finding(row, path) for row in _dicts(value["findings"], path)]}
+
+
+def _typing_finding(row: dict[str, object], path: Path) -> TypingFindingRow:
+    return {
+        "file": _text(row.get("file"), path),
+        "line": _integer(row.get("line"), path),
+        "code": _text(row.get("code"), path),
+        "disposition": _text(row.get("disposition"), path),
+        "waiver_id": _text(row.get("waiver_id"), path),
+    }
 
 
 def _string_list(value: object, path: Path) -> list[str]:
@@ -1363,43 +1380,89 @@ def _status(value: object, path: Path) -> GateStatus:
 
 
 def _focus_rows(value: object, path: Path) -> list[FocusRow]:
-    rows = _dicts(value, path)
-    for row in rows:
-        _text(row.get("file"), path)
-        # Saved reports may use text risk labels; the published schema describes numeric scores.
-        if "risk" not in row:
-            raise _invalid_saved(path)
-        if "clone" in row and not isinstance(row["clone"], bool):
-            raise _invalid_saved(path)
-    return rows  # type: ignore[return-value]
+    return [_focus_row(row, path) for row in _dicts(value, path)]
+
+
+def _focus_row(row: dict[str, object], path: Path) -> FocusRow:
+    focus: FocusRow = {"file": _text(row.get("file"), path), "risk": _risk(row.get("risk"), path)}
+    if "clone" in row:
+        focus["clone"] = _flag(row["clone"], path)
+    return focus
+
+
+def _risk(value: object, path: Path) -> float | str:
+    """Relatórios antigos gravam rótulos como `"high"`; o schema publicado pede número."""
+    if isinstance(value, str):
+        return value
+    return _raw_number(value, path)
+
+
+def _flag(value: object, path: Path) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise _invalid_saved(path)
 
 
 def _metric_rows(value: object, path: Path) -> list[MetricRow]:
-    rows = _dicts(value, path)
-    for row in rows:
-        _metric_row(row, path)
-    return rows  # type: ignore[return-value]
+    return [_metric_row(row, path) for row in _dicts(value, path)]
 
 
-def _metric_row(row: dict[str, object], path: Path) -> None:
-    _text(row.get("name"), path)
-    _text(row.get("file"), path)
-    _integer(row.get("start_line"), path)
-    _number(row.get("coverage"), path)
-    _number(row.get("cc"), path)
-    _number(row.get("crap"), path)
-    if "delta" in row and row["delta"] is not None:
-        _number(row["delta"], path)
+def _metric_row(row: dict[str, object], path: Path) -> MetricRow:
+    metric: MetricRow = {
+        "name": _text(row.get("name"), path),
+        "file": _text(row.get("file"), path),
+        "start_line": _integer(row.get("start_line"), path),
+        "coverage": _raw_number(row.get("coverage"), path),
+        "cc": _raw_number(row.get("cc"), path),
+        "crap": _raw_number(row.get("crap"), path),
+    }
+    _add_metric_details(metric, row, path)
+    return metric
+
+
+def _add_metric_details(metric: DebtRow, row: dict[str, object], path: Path) -> None:
+    if "lang" in row:
+        metric["lang"] = _text(row["lang"], path)
+    if "module" in row:
+        metric["module"] = _text(row["module"], path)
+    if "end_line" in row:
+        metric["end_line"] = _integer(row["end_line"], path)
+    if "changed" in row:
+        metric["changed"] = _flag(row["changed"], path)
+    if "delta" in row:
+        metric["delta"] = None if row["delta"] is None else _raw_number(row["delta"], path)
 
 
 def _debt_rows(value: object, path: Path) -> list[DebtRow]:
-    rows = _dicts(value, path)
-    for row in rows:
-        _text(row.get("name"), path)
-        _text(row.get("file"), path)
-        _integer(row.get("start_line"), path)
-        _number(row.get("crap"), path)
-    return rows  # type: ignore[return-value]
+    return [_debt_row(row, path) for row in _dicts(value, path)]
+
+
+def _debt_row(row: dict[str, object], path: Path) -> DebtRow:
+    debt: DebtRow = {
+        "name": _text(row.get("name"), path),
+        "file": _text(row.get("file"), path),
+        "start_line": _integer(row.get("start_line"), path),
+        "crap": _raw_number(row.get("crap"), path),
+    }
+    if "cc" in row:
+        debt["cc"] = _raw_number(row["cc"], path)
+    if "coverage" in row:
+        debt["coverage"] = _raw_number(row["coverage"], path)
+    _add_metric_details(debt, row, path)
+    return debt
+
+
+def _waiver_rows(value: object, path: Path) -> list[WaiverRow]:
+    return [_waiver_row(row, path) for row in _dicts(value, path)]
+
+
+def _waiver_row(row: dict[str, object], path: Path) -> WaiverRow:
+    return {
+        "id": _text(row.get("id"), path),
+        "reason": _text(row.get("reason"), path),
+        "author": _text(row.get("author"), path),
+        "date": _text(row.get("date"), path),
+    }
 
 
 def _edge_rows(value: object, path: Path) -> list[dict[str, object]]:
@@ -1432,35 +1495,72 @@ def _clone(row: dict[str, object], path: Path) -> Clone:
     )
 
 
-def _survivor_rows(value: object, path: Path) -> list[dict[str, object]]:
-    rows = _dicts(value, path)
-    for row in rows:
-        _text(row.get("id"), path)
-        _text(row.get("function"), path)
-        _text(row.get("file"), path)
-        _integer(row.get("line"), path)
-    return rows
+def _survivor_rows(value: object, path: Path) -> list[SurvivorRow]:
+    return [_survivor(row, path) for row in _dicts(value, path)]
 
 
-def _optional_mutation(payload: dict[str, object], path: Path) -> dict[str, object] | None:
+def _survivor(row: dict[str, object], path: Path) -> SurvivorRow:
+    survivor: SurvivorRow = {
+        "id": _text(row.get("id"), path),
+        "function": _text(row.get("function"), path),
+        "file": _text(row.get("file"), path),
+        "line": _integer(row.get("line"), path),
+    }
+    if "operator" in row:
+        survivor["operator"] = _optional_label(row["operator"], path)
+    if "status" in row:
+        survivor["status"] = _mutant_status(row["status"], path)
+    if "waiver" in row:
+        survivor["waiver"] = _optional_label(row["waiver"], path)
+    if "target" in row:
+        survivor["target"] = _optional_label(row["target"], path)
+    if "blocking" in row:
+        survivor["blocking"] = _flag(row["blocking"], path)
+    return survivor
+
+
+def _mutant_status(value: object, path: Path) -> MutantStatus:
+    found = _MUTANT_STATUS.get(_text(value, path))
+    if found is None:
+        raise _invalid_saved(path)
+    return found
+
+
+def _optional_label(value: object, path: Path) -> str | None:
+    return None if value is None else _text(value, path)
+
+
+def _optional_mutation(payload: dict[str, object], path: Path) -> MutationSummary | None:
     if "mutation" not in payload or payload["mutation"] is None:
         return None
     value = payload["mutation"]
     if not isinstance(value, dict):
         raise _invalid_saved(path)
+    summary: MutationSummary = {}
+    if "remutated" in value:
+        summary["remutated"] = _string_list(value["remutated"], path)
+    if "reused" in value:
+        summary["reused"] = _string_list(value["reused"], path)
     if "no_coverage" in value:
-        _no_coverage(value["no_coverage"], path)
-    return value
+        summary["no_coverage"] = _no_coverage(value["no_coverage"], path)
+    return summary
 
 
-def _no_coverage(value: object, path: Path) -> None:
+def _no_coverage(value: object, path: Path) -> NoCoverage:
     if not isinstance(value, dict):
         raise _invalid_saved(path)
-    _integer(value.get("total"), path)
-    for row in _dicts(value.get("functions"), path):
-        _text(row.get("file"), path)
-        _text(row.get("function"), path)
-        _integer(row.get("count"), path)
+    return {
+        "total": _integer(value.get("total"), path),
+        "functions": [_uncovered_function(row, path) for row in _dicts(value.get("functions"), path)],
+    }
+
+
+def _uncovered_function(row: dict[str, object], path: Path) -> UncoveredFunction:
+    return {
+        "file": _text(row.get("file"), path),
+        "function": _text(row.get("function"), path),
+        "count": _integer(row.get("count"), path),
+    }
 
 
 def _dicts(value: object, path: Path) -> list[dict[str, object]]:
@@ -1499,8 +1599,13 @@ def _integer(value: object, path: Path) -> int:
 
 
 def _number(value: object, path: Path) -> float:
-    if type(value) in {int, float}:
-        return float(value)
+    return float(_raw_number(value, path))
+
+
+def _raw_number(value: object, path: Path) -> float:
+    """Mantém `int` como `int`, para o Markdown escrever `12` e não `12.0`."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
     raise _invalid_saved(path)
 
 

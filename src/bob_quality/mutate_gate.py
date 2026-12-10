@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 
 from bob_quality.config import Config
 from bob_quality.exit_codes import PASSED, UNWAIVED_SURVIVOR
 from bob_quality.messages import Text, msg
-from bob_quality.models import GateResult
+from bob_quality.models import GateResult, SurvivorRow
 from bob_quality.mutate import MutationOutcome, _passing_result, run_mutation_gate
 from bob_quality.stryker_gate import run_typescript_mutation
+
+_SummaryKey = Literal["remutated", "reused", "no_coverage"]
 
 
 def run_mutate_gate(
@@ -109,7 +112,7 @@ def _merged_result(
     python: MutationOutcome,
     typescript: MutationOutcome,
     code: int,
-    survivors: list[dict[str, object]],
+    survivors: list[SurvivorRow],
     summary: dict[str, object],
 ) -> GateResult:
     if code == UNWAIVED_SURVIVOR and _has_unwaived(survivors):
@@ -120,16 +123,16 @@ def _merged_result(
     return _passing_result(int(uncovered["total"]))
 
 
-def _has_unwaived(survivors: list[dict[str, object]]) -> bool:
+def _has_unwaived(survivors: list[SurvivorRow]) -> bool:
     return any(item.get("blocking") for item in survivors)
 
 
-def _unwaived_result(survivors: list[dict[str, object]]) -> GateResult:
+def _unwaived_result(survivors: list[SurvivorRow]) -> GateResult:
     mutants = ", ".join(_unwaived_label(item) for item in survivors if item.get("blocking"))
     return GateResult("mutate", "failed", msg("mutate.unwaived", mutants=mutants))
 
 
-def _unwaived_label(item: dict[str, object]) -> str:
+def _unwaived_label(item: SurvivorRow) -> str:
     return f"{item['function']}@{item['file']}:{item['line']}"
 
 
@@ -193,14 +196,14 @@ def _coverage_body(totals: dict[tuple[str, str], int]) -> dict[str, object]:
     return {"total": sum(totals.values()), "functions": functions}
 
 
-def _labels(outcome: MutationOutcome, key: str) -> list[object]:
+def _labels(outcome: MutationOutcome, key: _SummaryKey) -> list[object]:
     value = outcome.summary[key]
     if isinstance(value, list):
         return list(value)
     return []
 
 
-def _summary_part(outcome: MutationOutcome, key: str) -> object:
+def _summary_part(outcome: MutationOutcome, key: _SummaryKey) -> object:
     return outcome.summary.get(key)
 
 
