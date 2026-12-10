@@ -482,9 +482,11 @@ def test_config_files_skip_vendor_dirs(tmp_path: Path) -> None:
     (pkg / "eslint.config.js").write_text("x", encoding="utf-8")
     (pkg / "package.json").write_text("{}\n", encoding="utf-8")
     (pkg / "readme.txt").write_text("x", encoding="utf-8")
-    vendor = tmp_path / "node_modules"
-    vendor.mkdir()
-    (vendor / "eslint.config.js").write_text("x", encoding="utf-8")
+    for skipped in ("node_modules", ".venv", "venv", "mutants"):
+        vendor = tmp_path / skipped / "nested"
+        vendor.mkdir(parents=True)
+        (vendor / "eslint.config.js").write_text("x", encoding="utf-8")
+        (vendor / "package.json").write_text("{}\n", encoding="utf-8")
 
     found = {path.relative_to(tmp_path).as_posix() for path in smells._config_files(tmp_path)}
 
