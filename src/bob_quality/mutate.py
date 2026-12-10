@@ -92,7 +92,19 @@ def run_mutation_gate(
     baseline: int | None = None,
 ) -> MutationOutcome:
     """`baseline` é o exit do pytest que o gate crap já rodou. Sem ele, o gate roda o pytest."""
-    diff_lines = _local_diff(cwd, diff_lines)
+    diff_lines, projection = _local_diff(cwd, diff_lines)
+    outcome = _measure(cwd, config, diff_lines, out_dir, max_workers, baseline)
+    return outcome if projection is None else _with_projection_note(outcome, projection)
+
+
+def _measure(
+    cwd: Path,
+    config: Config,
+    diff_lines: dict[str, set[int]],
+    out_dir: Path,
+    max_workers: int | None,
+    baseline: int | None,
+) -> MutationOutcome:
     prepared = _prepare_mutation(cwd, config, diff_lines, out_dir)
     if isinstance(prepared, MutationOutcome):
         return prepared
@@ -154,11 +166,28 @@ class _Plan:
     source: str | None = None
 
 
-def _local_diff(cwd: Path, diff_lines: dict[str, set[int]]) -> dict[str, set[int]]:
+def _local_diff(
+    cwd: Path, diff_lines: dict[str, set[int]]
+) -> tuple[dict[str, set[int]], Text | None]:
     try:
-        return worktree_lines(cwd, diff_lines)
-    except GitError:
-        return diff_lines
+        return worktree_lines(cwd, diff_lines), None
+    except GitError as exc:
+        return diff_lines, reason(exc)
+
+
+def _with_projection_note(outcome: MutationOutcome, failure: Text) -> MutationOutcome:
+    """Sem a projeção na worktree, o gate mede as linhas do commit e avisa por quê."""
+    note = msg("mutate.projection_failed", reason=failure)
+    result = outcome.result
+    if result.status == "passed":
+        noted = GateResult("mutate", "warn", note)
+    elif result.reason is None:
+        noted = GateResult("mutate", result.status, note)
+    else:
+        noted = GateResult(
+            "mutate", result.status, msg("probe.joined", first=result.reason, second=note)
+        )
+    return replace(outcome, result=noted)
 
 
 def _source_or_none(cwd: Path) -> str | None:

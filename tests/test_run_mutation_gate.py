@@ -12,7 +12,8 @@ import pytest
 
 import bob_quality.mutate as mutate
 from bob_quality.config import Config
-from bob_quality.diff import changed_lines
+from bob_quality.diff import GitError, changed_lines
+from bob_quality.messages import msg, render
 from bob_quality.models import GateResult
 from bob_quality.mutate import CACHE_NAME, run_mutation_gate
 from bob_quality.tools import ToolError
@@ -156,6 +157,83 @@ def test_since_last_run_reuses_an_unchanged_survivor_and_remutates_an_edited_one
     assert len(runs) == 3
     assert edited.summary["remutated"] == ["src/app/weak.py::classify"]
     assert edited.summary["reused"] == []
+
+
+def test_a_failed_worktree_projection_warns_with_the_git_reason(
+    repo: Path, runs: list[tuple[Path, list[str], int | None]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_cwd: Path, _lines: dict[str, set[int]]) -> dict[str, set[int]]:
+        raise GitError(msg("git.command_failed", command="diff", detail="fatal: bad object"))
+
+    monkeypatch.setattr(mutate, "worktree_lines", broken)
+    outcome = _gate(repo)
+
+    assert outcome.exit_code == 0
+    assert outcome.result.name == "mutate"
+    assert outcome.result.status == "warn"
+    assert outcome.result.reason is not None
+    assert render(outcome.result.reason, "en") == (
+        "worktree projection skipped, measuring the committed lines: "
+        "git diff failed: fatal: bad object"
+    )
+    assert outcome.summary["remutated"] == ["src/app/weak.py::classify"]
+
+
+def test_a_failed_worktree_projection_joins_the_failure_reason(
+    repo: Path, runs: list[tuple[Path, list[str], int | None]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_cwd: Path, _lines: dict[str, set[int]]) -> dict[str, set[int]]:
+        raise GitError(msg("git.command_failed", command="diff", detail="fatal: bad object"))
+
+    (repo / ".bob" / "waivers.yaml").unlink()
+    monkeypatch.setattr(mutate, "worktree_lines", broken)
+    outcome = _gate(repo)
+
+    assert outcome.exit_code == 3
+    assert outcome.result.name == "mutate"
+    assert outcome.result.status == "failed"
+    assert outcome.result.reason is not None
+    assert render(outcome.result.reason, "pt-BR").endswith(
+        "; projeção na worktree ignorada, medindo as linhas do commit: "
+        "git diff falhou: fatal: bad object"
+    )
+
+
+PROJECTION_NOTE = (
+    "worktree projection skipped, measuring the committed lines: "
+    "git diff failed: fatal: bad object"
+)
+
+
+@pytest.mark.parametrize(
+    ("status", "before", "after"),
+    [
+        ("not_run", None, PROJECTION_NOTE),
+        ("failed", "1 survivor", f"1 survivor; {PROJECTION_NOTE}"),
+    ],
+)
+def test_a_failed_worktree_projection_keeps_the_status_and_adds_its_reason(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    before: str | None,
+    after: str,
+) -> None:
+    def broken(_cwd: Path, _lines: dict[str, set[int]]) -> dict[str, set[int]]:
+        raise GitError(msg("git.command_failed", command="diff", detail="fatal: bad object"))
+
+    def measured(*_args: object) -> mutate.MutationOutcome:
+        return mutate.MutationOutcome(GateResult("mutate", status, before), 3, {}, [], [], {})
+
+    monkeypatch.setattr(mutate, "worktree_lines", broken)
+    monkeypatch.setattr(mutate, "_measure", measured)
+    outcome = _gate(repo)
+
+    assert outcome.exit_code == 3
+    assert outcome.result.name == "mutate"
+    assert outcome.result.status == status
+    assert outcome.result.reason is not None
+    assert render(outcome.result.reason, "en") == after
 
 
 def test_since_last_run_does_not_outlive_its_command(

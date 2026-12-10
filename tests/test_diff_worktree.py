@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from bob_quality.diff import GitError, changed_lines, worktree_lines
+from bob_quality import diff
+from bob_quality.diff import GitError, changed_lines, current_commit, worktree_lines
+from bob_quality.messages import reason, render
 from helpers import commit_on_branch, commit_on_main, init_python_repo
 
 FILE = "src/app/flow.py"
@@ -174,9 +176,65 @@ def test_a_branch_file_deleted_locally_leaves_the_scope(tmp_path: Path) -> None:
     assert _projected(repo) == set()
 
 
-def test_outside_a_repository_the_projection_fails_with_the_git_command(tmp_path: Path) -> None:
-    with pytest.raises(GitError, match="'diff'"):
+def test_outside_a_repository_the_projection_fails_with_the_git_stderr(tmp_path: Path) -> None:
+    with pytest.raises(GitError) as caught:
         worktree_lines(tmp_path, {FILE: {1}})
+
+    text = render(reason(caught.value), "en")
+    assert text.startswith("git diff failed: ")
+    assert "not a git repository" in text.lower()
+    assert text.endswith(" (exit 129)")
+
+
+def test_a_missing_base_fails_with_the_git_stderr_and_exit(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+
+    with pytest.raises(GitError) as caught:
+        changed_lines(repo, "origin/missing")
+
+    assert render(reason(caught.value), "pt-BR").startswith("git diff falhou: fatal: ")
+    assert "origin/missing...HEAD" in render(reason(caught.value), "en")
+    assert render(reason(caught.value), "en").endswith(" (exit 128)")
+
+
+def test_without_git_the_diff_fails_as_a_missing_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    with pytest.raises(GitError) as caught:
+        current_commit(tmp_path)
+
+    assert render(reason(caught.value), "en") == "missing tool: git"
+
+
+def test_without_git_the_projection_fails_as_a_missing_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    with pytest.raises(GitError) as caught:
+        worktree_lines(tmp_path, {FILE: {1}})
+
+    assert render(reason(caught.value), "en") == "missing tool: git"
+
+
+@pytest.mark.parametrize(
+    ("stderr", "stdout", "detail"),
+    [
+        (b"fatal: bad \xff\n", None, "fatal: bad \ufffd"),
+        ("", "fatal: on stdout\n", "fatal: on stdout"),
+        (None, None, "Command '['git', 'show']' returned non-zero exit status 2."),
+    ],
+)
+def test_a_git_failure_keeps_its_output_and_exit(
+    stderr: str | bytes | None, stdout: str | None, detail: str
+) -> None:
+    failure = subprocess.CalledProcessError(2, ["git", "show"], output=stdout, stderr=stderr)
+
+    error = diff._command_failed(("show", "HEAD"), failure)
+
+    assert render(reason(error), "en") == f"git show failed: {detail} (exit 2)"
 
 
 def test_a_last_line_that_only_gains_its_newline_keeps_its_own_line(tmp_path: Path) -> None:
