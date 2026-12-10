@@ -774,10 +774,11 @@ def test_unparsed_output_falls_back_to_one_log_per_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo, tip = _boundary(tmp_path)
-    def diverge(stdout: bytes, chunk: tuple[str, ...]) -> None:
+
+    def diverge(*args: object) -> None:
         raise churn._Diverged()
 
-    monkeypatch.setattr(churn, "_parse_window", diverge)
+    monkeypatch.setattr(churn, "_parse_sides", diverge)
 
     assert measure_churn(repo, tip, 90, {"src/a.py": {1}}, ("src",), ()) == ChurnMeasured(
         ChurnWindow(90, date(2026, 10, 12)),
@@ -786,92 +787,51 @@ def test_unparsed_output_falls_back_to_one_log_per_file(
     )
 
 
-def test_small_pathspec_chunks_keep_the_counts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo, tip, changed = _random_history(tmp_path, 3)
-    expected = _per_file(repo, tip, 30, changed)
-    monkeypatch.setattr(churn, "_PATHSPEC_BUDGET", 1)
-
-    assert list(churn._chunks(("a.py", "b.py"))) == [("a.py",), ("b.py",)]
-    assert _batched(repo, tip, 30, changed) == expected
-
-
-@pytest.mark.parametrize("failing", ["--sparse", "diff-tree"])
-def test_a_failing_batched_git_call_is_unavailable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+@pytest.mark.parametrize("failing", ["--format=%H %ct %P", "diff-tree"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_a_failing_batched_git_call_falls_back_to_one_log_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str, missing: bool
 ) -> None:
     repo, tip, changed = _random_history(tmp_path, 0)
+    expected = _per_file(repo, tip, 30, changed)
     real = subprocess.run
 
     def broken(argv, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if failing in argv and missing:
+            raise OSError(7, "Argument list too long")
         if failing in argv:
             return subprocess.CompletedProcess(argv, 1, b"", b"")
         return real(argv, *args, **kwargs)
 
     monkeypatch.setattr("bob_quality.churn.subprocess.run", broken)
 
-    assert measure_churn(repo, tip, 30, changed, (".",), ()) == ChurnUnavailable()
+    assert measure_churn(repo, tip, 30, changed, (".",), ()) == expected
 
 
-def test_a_missing_git_binary_in_the_batch_is_unavailable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_path_that_was_a_directory_falls_back_to_one_log_per_file(
+    tmp_path: Path,
 ) -> None:
-    repo, tip = _boundary(tmp_path)
-    real = subprocess.run
+    repo = tmp_path / "dir"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _commit(repo, "src/x/y.py", "y\n", "dir", _stamp("2026-09-01", "10:00:00"))
+    _git(repo, "rm", "-q", "-r", "src/x")
+    _git(repo, "commit", "-m", "drop", when=_stamp("2026-09-02", "10:00:00"))
+    _commit(repo, "src/x", "x\n", "file", _stamp("2026-09-03", "10:00:00"))
+    tip = _git(repo, "rev-parse", "HEAD")
+    changed = {"src/x": {1}}
 
-    def missing(argv, *args, **kwargs):  # type: ignore[no-untyped-def]
-        if "--sparse" in argv:
-            raise FileNotFoundError("git")
-        return real(argv, *args, **kwargs)
-
-    monkeypatch.setattr("bob_quality.churn.subprocess.run", missing)
-
-    assert measure_churn(repo, tip, 90, {"src/a.py": {1}}, ("src",), ()) == ChurnUnavailable()
-
-
-def test_chunks_with_different_commits_diverge(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo, tip = _boundary(tmp_path)
-    monkeypatch.setattr(churn, "_PATHSPEC_BUDGET", 1)
-    replies = iter(({"x": churn._Commit(1, (), frozenset())}, {}))
-    monkeypatch.setattr(churn, "_parse_window", lambda stdout, chunk: next(replies))
-
-    with pytest.raises(churn._Diverged):
-        churn._window_commits(repo, tip, "2026-01-01 00:00:00 -0300", ("src/a.py", "src/b.py"))
+    with pytest.raises(AssertionError, match="fallback"):
+        _batched(repo, tip, 90, changed)
+    assert measure_churn(repo, tip, 90, changed, ("src",), ()) == ChurnMeasured(
+        ChurnWindow(90, date(2026, 9, 3)),
+        (FileChurn("src/x", 3, 1.0),),
+        (),
+    )
 
 
 _SHA_A = "a" * 40
 _SHA_B = "b" * 40
-_SHA_C = "c" * 40
-
-
-@pytest.mark.parametrize(
-    "stdout",
-    [
-        b"src/a.py\0",
-        f"\x01{_SHA_A} 1 {_SHA_B} {_SHA_C}\x01\0\nsrc/a.py\0".encode(),
-        f"\x01{_SHA_A} 1 {_SHA_B}\x01\0\nother.py\0".encode(),
-    ],
-)
-def test_unexpected_window_output_diverges(stdout: bytes) -> None:
-    with pytest.raises(churn._Diverged):
-        churn._parse_window(stdout, ("src/a.py",))
-
-
-def test_window_output_keeps_parents_roots_and_directory_owners() -> None:
-    stdout = (
-        f"\x01{_SHA_A} 7 {_SHA_B} {_SHA_C}\x01\0"
-        f"\x01{_SHA_B} 5 {_SHA_C}\x01\0\nsrc/a.py\0src/pkg/x.py\0"
-        f"\x01{_SHA_C} 3 \x01\0"
-    ).encode()
-
-    assert churn._parse_window(stdout, ("src/a.py", "src/pkg", "src/p")) == {
-        _SHA_A: churn._Commit(7, (_SHA_B, _SHA_C), frozenset()),
-        _SHA_B: churn._Commit(5, (_SHA_C,), frozenset({"src/a.py", "src/pkg"})),
-        _SHA_C: churn._Commit(3, (), frozenset()),
-    }
 
 
 @pytest.mark.parametrize(
@@ -879,23 +839,22 @@ def test_window_output_keeps_parents_roots_and_directory_owners() -> None:
     [
         b"src/a.py\0",
         f"{_SHA_A}\0src/a.py\0".encode(),
-        f"{_SHA_A}\0other.py\0{_SHA_A}\0".encode(),
+        f"{_SHA_A}\0other.py\0{_SHA_B}\0".encode(),
+        f"{_SHA_A}\0{_SHA_B}\0{_SHA_B}\0".encode(),
     ],
 )
-def test_unexpected_merge_sides_diverge(stdout: bytes) -> None:
-    pairs = [(_SHA_A, _SHA_B), (_SHA_A, _SHA_C)]
-
+def test_unexpected_diff_tree_output_diverges(stdout: bytes) -> None:
     with pytest.raises(churn._Diverged):
-        churn._parse_sides(stdout, pairs, ("src/a.py",))
+        churn._parse_sides(stdout, [_SHA_A, _SHA_B], ("src/a.py",))
 
 
-def test_merge_sides_split_by_parent() -> None:
-    pairs = [(_SHA_A, _SHA_B), (_SHA_A, _SHA_C)]
-    stdout = f"{_SHA_A}\0src/a.py\0{_SHA_A}\0".encode()
+def test_diff_tree_output_splits_by_input_line() -> None:
+    stdout = f"{_SHA_A}\0src/a.py\0{_SHA_A}\0{_SHA_B}\0src/b.py\0src/a.py\0".encode()
 
-    assert churn._parse_sides(stdout, pairs, ("src/a.py",)) == [
+    assert churn._parse_sides(stdout, [_SHA_A, _SHA_A, _SHA_B], ("src/a.py", "src/b.py")) == [
         frozenset({"src/a.py"}),
         frozenset(),
+        frozenset({"src/a.py", "src/b.py"}),
     ]
 
 
@@ -919,12 +878,12 @@ def _per_file(
     def diverge(*args: object) -> None:
         raise churn._Diverged()
 
-    original = churn._batched_counts
-    churn._batched_counts = diverge
+    original = churn._window_commits
+    churn._window_commits = diverge
     try:
         return measure_churn(repo, tip, days, changed, (".",), ())
     finally:
-        churn._batched_counts = original
+        churn._window_commits = original
 
 
 def _random_history(tmp_path: Path, seed: int) -> tuple[Path, str, dict[str, set[int]]]:
