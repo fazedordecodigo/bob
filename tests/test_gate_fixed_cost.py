@@ -13,7 +13,7 @@ import pytest
 from bob_quality import mutmut_tool, tools
 from bob_quality.adapters.mutmut import mutmut_run_patterns, suite_failed
 from bob_quality.exit_codes import pytest_passed
-from bob_quality.tools import ToolError, run_coverage
+from bob_quality.tools import ToolError, export_coverage_json, start_python_coverage
 
 from helpers import (
     FIXTURE_PYTHON,
@@ -97,7 +97,7 @@ def test_the_crap_coverage_run_gets_the_rc_and_keeps_the_dogfood(
     calls = _record_runs(monkeypatch, tools, 1)
     rc = tmp_path / "coverage.rc"
 
-    assert run_coverage(tmp_path, ["src"], tmp_path / "coverage.json", None) == 1
+    assert start_python_coverage(tmp_path, ["src"], tmp_path, None).pytest_code == 1
 
     [(args, kwargs)] = calls
     assert args == [sys.executable, "-m", "coverage", "run", "--rcfile", str(rc), "-m", "pytest"]
@@ -126,7 +126,10 @@ def test_a_coverage_run_that_measured_exports_the_json(
     json_path = tmp_path / "coverage.json"
     rc = str(tmp_path / "coverage.rc")
 
-    assert run_coverage(tmp_path, ["src"], json_path, None) == code
+    started = start_python_coverage(tmp_path, ["src"], tmp_path, None)
+    export_coverage_json(tmp_path, started, json_path)
+
+    assert started.pytest_code == code
 
     assert [(args, kwargs["cwd"]) for args, kwargs in calls[1:]] == [
         ([sys.executable, "-m", "coverage", "combine", "--rcfile", rc], tmp_path),
@@ -144,7 +147,10 @@ def test_an_existing_coverage_file_is_only_exported(
     data = tmp_path / ".coverage"
     json_path = tmp_path / "coverage.json"
 
-    assert run_coverage(tmp_path, ["src"], json_path, data) is None
+    started = start_python_coverage(tmp_path, ["src"], tmp_path, data)
+    export_coverage_json(tmp_path, started, json_path)
+
+    assert started.pytest_code is None
 
     [(args, kwargs)] = calls
     assert args == [sys.executable, "-m", "coverage", "json", "-o", str(json_path)]
