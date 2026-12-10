@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 from pathlib import Path
 
 import bob_quality.mutate as mutate_module
 from bob_quality.adapters.mutmut import MutmutParseError, mutants_from_raw
 from bob_quality.models import CyclomaticFunction, GateResult
-from bob_quality.mutate import _cached_start, _mutants_from_cache, _reuse_start, _run_and_parse
+from bob_quality.mutate import (
+    _cached_start,
+    _mutants_from_cache,
+    _reuse_start,
+    _run_and_parse,
+    _shows_for,
+)
 from bob_quality.tools import ToolError
 
 VERSIONS = {"mutmut": "3.8.0"}
@@ -72,7 +79,7 @@ def test_show_runs_only_for_survivors_and_timeouts(monkeypatch, tmp_path: Path) 
         2,
     )
     assert calls["results"] == tmp_path
-    assert shown == [
+    assert sorted(shown) == [
         (tmp_path, "app.weak.x_classify__mutmut_1"),
         (tmp_path, "app.weak.x_classify__mutmut_3"),
     ]
@@ -458,3 +465,55 @@ def test_a_file_line_without_a_known_start_is_not_shifted() -> None:
     assert _reuse_start("src/a.py::f", {"line_base": "file"}, {"src/a.py::f": here}) is None
     assert _reuse_start("src/a.py::f", {**entry, "start_line": 0}, {"src/a.py::f": here}) is None
     assert _reuse_start("src/a.py::f", entry, {"src/a.py::f": replace(here, start_line=0)}) is None
+
+
+def test_shows_run_in_parallel_and_keep_the_map_by_id(monkeypatch, tmp_path: Path) -> None:
+    ids = [f"app.weak.x_classify__mutmut_{n}" for n in range(1, 5)]
+    barrier = threading.Barrier(len(ids), timeout=5)
+    seen: list[tuple[Path, str]] = []
+
+    def fake_show(cwd: Path, mutant_id: str) -> str:
+        seen.append((cwd, mutant_id))
+        barrier.wait()
+        if mutant_id.endswith("_2"):
+            raise ToolError("show broke")
+        return f"diff {mutant_id}"
+
+    monkeypatch.setattr(mutate_module, "mutmut_show", fake_show)
+
+    shows = _shows_for(tmp_path, ids, len(ids))
+
+    assert sorted(seen) == [(tmp_path, mutant_id) for mutant_id in ids]
+    assert shows == {
+        mutant_id: f"diff {mutant_id}" for mutant_id in ids if not mutant_id.endswith("_2")
+    }
+    assert list(shows) == [ids[0], ids[2], ids[3]]
+
+
+def test_shows_respect_max_workers(monkeypatch, tmp_path: Path) -> None:
+    lock = threading.Lock()
+    state = {"now": 0, "peak": 0}
+
+    def fake_show(_cwd: Path, mutant_id: str) -> str:
+        with lock:
+            state["now"] += 1
+            state["peak"] = max(state["peak"], state["now"])
+        threading.Event().wait(0.02)
+        with lock:
+            state["now"] -= 1
+        return mutant_id
+
+    monkeypatch.setattr(mutate_module, "mutmut_show", fake_show)
+
+    ids = [f"m_{n}" for n in range(6)]
+    assert _shows_for(tmp_path, ids, 1) == {mutant_id: mutant_id for mutant_id in ids}
+    assert state["peak"] == 1
+
+
+def test_no_ids_means_no_shows(monkeypatch, tmp_path: Path) -> None:
+    def fail(_cwd: Path, _mutant_id: str) -> str:
+        raise AssertionError("show must not run")
+
+    monkeypatch.setattr(mutate_module, "mutmut_show", fail)
+
+    assert _shows_for(tmp_path, [], None) == {}
