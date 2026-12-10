@@ -381,7 +381,7 @@ def test_toml_lock_keeps_the_first_version_of_a_name(tmp_path: Path) -> None:
     lock.write_text(
         '[[package]]\nname = "Flask"\nversion = 1\nversion = "2.0.0"\n'
         '[[package]]\nname = "flask"\nversion = "3.0.0"\n'
-        '[[package]]\nname = "other"\nversion = "4.0.0"\n'
+        '[[package]]\nname = "other"\nsource = "pypi"\nversion = "4.0.0"\n'
     )
 
     assert _toml_lock(lock, "flask", _Locks()) is None
