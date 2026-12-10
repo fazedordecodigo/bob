@@ -1382,7 +1382,7 @@ def test_both_mutation_returns_hand_the_diff_to_finish(
         return _outcome(0, status="passed", versions=versions, waivers=rows)
 
     cache = mutate._Cache(tmp_path / "cache.json", {})
-    monkeypatch.setattr(mutate, "_finish", finish)
+    monkeypatch.setattr(mutate, "finish_outcome", finish)
     monkeypatch.setattr(mutate, "_write_cache", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(mutate, "_cache_body", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(mutate, "_baseline_outcome", lambda *_args, **_kwargs: None)
@@ -1425,7 +1425,7 @@ def test_an_empty_typescript_diff_still_receives_the_line_map(
         seen.append(args)
         return _passed()
 
-    monkeypatch.setattr(stryker_gate, "_finish", finish)
+    monkeypatch.setattr(stryker_gate, "finish_outcome", finish)
     monkeypatch.setattr(stryker_gate, "_changed_spans", lambda *_args, **_kwargs: [])
 
     stryker_gate._with_spans(
@@ -1571,7 +1571,7 @@ def test_from_report_passes_the_diff_into_finish(
         seen.append(args)
         return _passed()
 
-    monkeypatch.setattr(stryker_gate, "_finish", finish)
+    monkeypatch.setattr(stryker_gate, "finish_outcome", finish)
 
     stryker_gate._from_report(report, [span], diff, _VERSIONS, [_WAIVER], [])
 

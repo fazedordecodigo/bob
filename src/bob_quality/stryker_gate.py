@@ -8,17 +8,22 @@ from pathlib import Path
 from bob_quality.adapters.lizard import LizardParseError, parse_lizard_csv
 from bob_quality.adapters.stryker import StrykerParseError, mutants_from_report
 from bob_quality.config import Config
-from bob_quality.deps_gate import _TS_EXTENSIONS
+from bob_quality.deps_gate import TS_EXTENSIONS
 from bob_quality.diff import function_is_changed
 from bob_quality.exit_codes import BASELINE_BROKEN, CONFIG_OR_TOOL
 from bob_quality.messages import Text, msg, reason
 from bob_quality.models import CyclomaticFunction, GateResult, WaiverRow
-from bob_quality.mutate import MutationOutcome, _finish, _outcome, write_stryker_mutants
+from bob_quality.mutate import (
+    MutationOutcome,
+    finish_outcome,
+    mutation_outcome,
+    write_stryker_mutants,
+)
 from bob_quality.npm_tools import (
-    _user_vitest_config,
     installed_npm_version,
     node_missing_message,
     npm_prefix,
+    user_vitest_config,
 )
 from bob_quality.probe import relative_path
 from bob_quality.tools import ToolError, run_lizard_csv
@@ -28,7 +33,7 @@ INCREMENTAL_NAME = "stryker-incremental.json"
 REPORT_NAME = "stryker-report.json"
 CONFIG_NAME = "stryker.config.json"
 TEMP_NAME = "stryker-tmp"
-MUTATE_EXTENSIONS = _TS_EXTENSIONS
+MUTATE_EXTENSIONS = TS_EXTENSIONS
 _PLUGIN = Path(__file__).resolve().parent / "js" / "stryker-vitest5-plugin.mjs"
 # Frase do ConfigError em @stryker-mutator/core 10.0.0 (3-dry-run-executor).
 _DRY_RUN_FAILED = "There were failed tests in the initial test run."
@@ -96,7 +101,7 @@ def _with_spans(
     except (ToolError, OSError, LizardParseError) as exc:
         return _not_run(reason(exc), versions, waiver_rows), None
     if not spans:
-        return _finish([], diff_lines, [], [], versions, waiver_rows), None
+        return finish_outcome([], diff_lines, [], [], versions, waiver_rows), None
     return _with_stryker(cwd, out_dir, spans, diff_lines, versions, waivers, waiver_rows, max_workers)
 
 
@@ -252,7 +257,7 @@ def _write_config(
     report_path: Path,
 ) -> None:
     vitest: dict[str, object] = {"related": False}
-    user_config = _user_vitest_config(cwd)
+    user_config = user_vitest_config(cwd)
     if user_config is not None:
         vitest["configFile"] = str(user_config.resolve())
     payload = {
@@ -340,13 +345,13 @@ def _from_report(
     mutants = apply_waivers(mutants_from_report(payload, spans), waivers)
     write_stryker_mutants(report_path.parent, mutants)
     labels = [f"{span.file}::{span.name}" for span in spans]
-    return _finish(mutants, diff_lines, labels, [], versions, waiver_rows)
+    return finish_outcome(mutants, diff_lines, labels, [], versions, waiver_rows)
 
 
 def _baseline(
     versions: dict[str, str], waiver_rows: list[WaiverRow]
 ) -> MutationOutcome:
-    return _outcome(
+    return mutation_outcome(
         GateResult("mutate", "not_run", msg("probe.baseline_failed")),
         BASELINE_BROKEN,
         versions,
@@ -359,7 +364,7 @@ def _not_run(
     versions: dict[str, str],
     waiver_rows: list[WaiverRow] | None = None,
 ) -> MutationOutcome:
-    return _outcome(
+    return mutation_outcome(
         GateResult("mutate", "not_run", why),
         CONFIG_OR_TOOL,
         versions,

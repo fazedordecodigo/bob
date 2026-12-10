@@ -372,7 +372,7 @@ def run_vitest_under_c8(
     reports_dir.mkdir(parents=True, exist_ok=True)
     wrapper = reports_dir.parent / "vitest.bob.config.mjs"
     wrapper.write_text(_VITEST_WRAPPER)
-    user_config = _user_vitest_config(cwd)
+    user_config = user_vitest_config(cwd)
     completed = subprocess.run(
         _c8_argv(prefix, cwd, include, exclude, reports_dir, wrapper, reporters),
         cwd=cwd,
@@ -473,7 +473,7 @@ def _c8_exclude_patterns(exclude: list[str]) -> list[str]:
     return [f"{pattern}/**" for pattern in exclude]
 
 
-def _user_vitest_config(cwd: Path) -> Path | None:
+def user_vitest_config(cwd: Path) -> Path | None:
     for name in _VITEST_CONFIG_NAMES:
         candidate = cwd / name
         if candidate.is_file():

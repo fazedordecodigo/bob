@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from bob_quality.config import load_config
-from bob_quality.deps_gate import _TS_EXTENSIONS
+from bob_quality.deps_gate import TS_EXTENSIONS
 from bob_quality.diff import changed_lines
 from helpers import commit_on_branch, in_both, init_ts_repo
 
@@ -97,7 +97,7 @@ def _assert_carried(outcome) -> None:
 def test_mutate_extensions_match_the_dependency_gate() -> None:
     from bob_quality.stryker_gate import MUTATE_EXTENSIONS
 
-    assert MUTATE_EXTENSIONS == _TS_EXTENSIONS
+    assert MUTATE_EXTENSIONS == TS_EXTENSIONS
 
 
 def test_preload_keeps_node_options_and_adds_the_import_once() -> None:
