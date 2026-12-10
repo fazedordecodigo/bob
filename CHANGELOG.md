@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+A broken baseline (exit `2`) now names the tool and its exit code in the gate reason, followed by a one-line
+tail of the test output, for example `baseline tests failed before measuring (pytest exit 1): FAILED tests/test_a.py::test_a ... 1 failed`.
+This applies to the `crap`, `coverage` and `mutate` gates, for pytest, vitest and Stryker.
+
+Uma baseline quebrada (exit `2`) agora cita a ferramenta e o exit code no motivo do gate, seguidos de um resumo
+de uma linha do fim da saída dos testes, por exemplo `testes da baseline falharam antes de medir (pytest saiu com 1): FAILED tests/test_a.py::test_a ... 1 failed`.
+Vale para os gates `crap`, `coverage` e `mutate`, com pytest, vitest e Stryker.
+
 Python mutation skips annotation-only edits and typing-only `TYPE_CHECKING` imports. Runtime changes, including body deletions and annotations on decorated signatures, stay in scope. Use `mutation.runtime_annotation_globs` in `bob.yaml` for other modules that read annotations at runtime. An annotation-only edit still remutates a function with an unwaived cached survivor, even with `--since-last-run`.
 
 A mutação Python ignora edições só de anotação e imports de `TYPE_CHECKING` usados só para tipagem. Mudanças de comportamento, incluindo remoções no corpo e anotações de assinatura em funções decoradas, continuam no escopo. Use `mutation.runtime_annotation_globs` no `bob.yaml` para outros módulos que leem anotações em execução. Uma edição só de anotação ainda remuta funções com sobrevivente sem waiver no cache, mesmo com `--since-last-run`.

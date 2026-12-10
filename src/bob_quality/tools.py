@@ -58,10 +58,30 @@ def run_lizard_csv(
     return _run(args, cwd)
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_TAIL_LIMIT = 400
+
+
+@dataclass(frozen=True)
+class SuiteRun:
+    code: int
+    tail: str = ""
+
+
+def output_tail(stdout: str | None, stderr: str | None) -> str:
+    """Resumo de uma linha do fim da saída. O stdout vem por último: o pytest termina nele."""
+    blob = _ANSI.sub("", f"{stderr or ''}\n{stdout or ''}")
+    compact = " ".join(line.strip() for line in blob.splitlines() if line.strip())
+    if len(compact) > _TAIL_LIMIT:
+        return "…" + compact[-_TAIL_LIMIT:]
+    return compact
+
+
 @dataclass(frozen=True)
 class PythonStarted:
     pytest_code: int | None
     rc: Path
+    tail: str = ""
 
 
 def run_coverage(
@@ -107,7 +127,21 @@ def start_python_coverage(
         stdin=subprocess.DEVNULL,
         env=env,
     )
-    return PythonStarted(pytest_code=pytest_run.returncode, rc=rc)
+    return PythonStarted(
+        pytest_code=pytest_run.returncode,
+        rc=rc,
+        tail=output_tail(pytest_run.stdout, _without_coverage_warnings(pytest_run.stderr)),
+    )
+
+
+def _without_coverage_warnings(stderr: str | None) -> str:
+    """O coverage avisa no stderr depois do pytest. O aviso tomaria o lugar do erro no resumo."""
+    lines = (stderr or "").splitlines()
+    return "\n".join(
+        line
+        for line in lines
+        if "CoverageWarning" not in line and not line.lstrip().startswith("self._warn(")
+    )
 
 
 def export_coverage_json(cwd: Path, started: PythonStarted, dest: Path) -> None:

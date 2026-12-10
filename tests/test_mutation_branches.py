@@ -13,7 +13,7 @@ from bob_quality.check import DEFAULT_GATES, _Measured, _assemble, run_check
 from bob_quality.config import Config
 from bob_quality.coverage_gate import CoverageOutcome
 from bob_quality.exit_codes import PASSED, UNWAIVED_SURVIVOR
-from bob_quality.messages import msg
+from bob_quality.messages import baseline_failed, msg
 from bob_quality.models import (
     Clone,
     CyclomaticFunction,
@@ -247,7 +247,7 @@ def test_merge_reports_the_side_that_hit_the_worse_hard_exit() -> None:
     from bob_quality.mutate_gate import _merge
 
     python = _outcome(4, status="not_run", reason=msg("stryker.no_report"))
-    typescript = _outcome(2, status="not_run", reason=msg("probe.baseline_failed"))
+    typescript = _outcome(2, status="not_run", reason=baseline_failed("pytest", 1))
 
     merged = _merge(python, typescript, None)
 
@@ -264,7 +264,7 @@ def test_merge_reports_the_side_that_hit_the_worse_hard_exit() -> None:
 def test_merge_reports_typescript_when_only_that_side_hit_the_hard_exit() -> None:
     from bob_quality.mutate_gate import _merge
 
-    python = _outcome(2, status="failed", reason=msg("probe.baseline_failed"))
+    python = _outcome(2, status="failed", reason=baseline_failed("pytest", 1))
     typescript = _outcome(4, status="not_run", reason=msg("stryker.no_report"))
 
     merged = _merge(python, typescript, None)
@@ -301,7 +301,7 @@ def test_a_missing_language_is_returned_unchanged_until_a_skip_is_noted() -> Non
 def test_merge_joins_both_hard_failures_and_warns_for_uncovered_mutants() -> None:
     from bob_quality.mutate_gate import _merge, _merge_no_coverage
 
-    python = _outcome(2, status="not_run", reason=msg("probe.baseline_failed"))
+    python = _outcome(2, status="not_run", reason=baseline_failed("pytest", 1))
     typescript = _outcome(2, status="failed", reason=msg("stryker.no_report"))
     joined = _merge(python, typescript, None)
 
@@ -309,8 +309,8 @@ def test_merge_joins_both_hard_failures_and_warns_for_uncovered_mutants() -> Non
     assert joined.result.name == "mutate"
     assert joined.result.status == "not_run"
     assert in_both(joined.result.reason) == (
-        "baseline tests failed before measuring; Stryker did not write the report",
-        "testes da baseline falharam antes de medir; o Stryker não gravou o relatório",
+        "baseline tests failed before measuring (pytest exit 1); Stryker did not write the report",
+        "testes da baseline falharam antes de medir (pytest saiu com 1); o Stryker não gravou o relatório",
     )
 
     quiet = {
@@ -1095,8 +1095,8 @@ def test_a_dry_run_after_the_retry_is_still_baseline(
     assert outcome.versions == _VERSIONS
     assert outcome.waivers == [_WAIVER]
     assert in_both(outcome.result.reason) == (
-        "baseline tests failed before measuring",
-        "testes da baseline falharam antes de medir",
+        "baseline tests failed before measuring (stryker exit 1): There were failed tests in the initial test run.",
+        "testes da baseline falharam antes de medir (stryker saiu com 1): There were failed tests in the initial test run.",
     )
 
 

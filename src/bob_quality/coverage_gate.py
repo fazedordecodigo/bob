@@ -181,7 +181,7 @@ def _typescript_slot(
 
 def _hold_miss(language: SourceLanguage, hold: object) -> LanguageMiss:
     if isinstance(hold, HoldBroken):
-        return LanguageMiss(language, "baseline", msg("probe.baseline_failed"))
+        return LanguageMiss(language, "baseline", hold.reason())
     if isinstance(hold, HoldUnavailable):
         return LanguageMiss(language, "tool", hold.reason)
     return LanguageMiss(language, "tool", msg("coverage.unreadable"))

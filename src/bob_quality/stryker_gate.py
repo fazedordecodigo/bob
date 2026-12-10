@@ -11,7 +11,7 @@ from bob_quality.config import Config
 from bob_quality.deps_gate import _TS_EXTENSIONS
 from bob_quality.diff import function_is_changed
 from bob_quality.exit_codes import BASELINE_BROKEN, CONFIG_OR_TOOL
-from bob_quality.messages import Text, msg, reason
+from bob_quality.messages import Text, baseline_failed, msg, reason
 from bob_quality.models import CyclomaticFunction, GateResult, WaiverRow
 from bob_quality.mutate import MutationOutcome, _finish, _outcome, write_stryker_mutants
 from bob_quality.npm_tools import (
@@ -21,7 +21,7 @@ from bob_quality.npm_tools import (
     npm_prefix,
 )
 from bob_quality.probe import relative_path
-from bob_quality.tools import ToolError, run_lizard_csv
+from bob_quality.tools import ToolError, output_tail, run_lizard_csv
 from bob_quality.waivers import Waiver, WaiverError, apply_waivers, load_waivers
 
 INCREMENTAL_NAME = "stryker-incremental.json"
@@ -240,7 +240,7 @@ def _read_report(
     if report_path.is_file():
         return _from_report(report_path, spans, diff_lines, versions, waiver_rows, waivers)
     if _dry_run_failed(completed):
-        return _baseline(versions, waiver_rows)
+        return _baseline(completed, versions, waiver_rows)
     return None
 
 
@@ -344,10 +344,13 @@ def _from_report(
 
 
 def _baseline(
-    versions: dict[str, str], waiver_rows: list[WaiverRow]
+    completed: subprocess.CompletedProcess[str],
+    versions: dict[str, str],
+    waiver_rows: list[WaiverRow],
 ) -> MutationOutcome:
+    tail = output_tail(completed.stdout, completed.stderr)
     return _outcome(
-        GateResult("mutate", "not_run", msg("probe.baseline_failed")),
+        GateResult("mutate", "not_run", baseline_failed("stryker", completed.returncode, tail)),
         BASELINE_BROKEN,
         versions,
         waivers=waiver_rows,
