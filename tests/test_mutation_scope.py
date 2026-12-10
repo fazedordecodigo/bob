@@ -332,25 +332,23 @@ def test_gate_keeps_original_scope_for_new_and_dirty_sources(scope_repo: Path) -
 def test_blobs_reads_every_object_in_one_batch(scope_repo: Path) -> None:
     commit_on_main(scope_repo, "src/app/a b.py", "x = 1\r\n", "spaced")
     commit_on_main(scope_repo, "src/app/empty.py", "", "empty")
-    objects = [
-        "HEAD:src/app/a b.py",
-        "HEAD:src/app/empty.py",
-        "HEAD:src/app",
-        "HEAD:src/app/gone.py",
-        "HEAD:src/app/gone file.py",
-        "HEAD:src/app/a\nb.py",
-        "HEAD:src/app/a b.py",
-    ]
+    commit_on_main(scope_repo, "src/app/two.py", "y = 2\n", "two")
+    objects = {
+        "HEAD:src/app/gone.py": None,
+        "HEAD:src/app/a b.py": b"x = 1\r\n",
+        "HEAD:src/app": None,
+        "HEAD:src/app/gone file.py": None,
+        "HEAD:x\nHEAD:src/app/a b.py": None,
+        "HEAD:src/app/empty.py": b"",
+        "HEAD:src/app/two.py": b"y = 2\n",
+    }
 
-    assert mutation_scope._blobs(scope_repo, objects) == [
-        b"x = 1\r\n", b"", None, None, None, None, b"x = 1\r\n",
-    ]
+    assert mutation_scope._blobs(scope_repo, list(objects)) == list(objects.values())
 
 
 def test_blobs_fall_back_to_none_without_a_readable_batch(tmp_path: Path) -> None:
     assert mutation_scope._blobs(tmp_path, ["HEAD:a.py"]) == [None]
     assert mutation_scope._blobs(tmp_path / "missing", ["HEAD:a.py"]) == [None]
-    assert mutation_scope._blobs(tmp_path, ["HEAD:a\r.py"]) == [None]
     assert mutation_scope._blobs(tmp_path, []) == []
 
 

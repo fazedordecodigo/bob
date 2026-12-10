@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-import locale
+import io
 import os
 import subprocess
 from collections.abc import Iterator, Sequence
@@ -37,12 +37,11 @@ def mutation_lines(
     except GitError:
         return lines
     files = sorted(set(python).intersection(hunks))
-    blobs = iter(_blobs(cwd, [f"{rev}:{file}" for file in files for rev in ("HEAD", ancestor)]))
     return {
         **lines,
         **{
-            file: _file_lines(cwd, file, next(blobs), next(blobs), lines[file], hunks[file])
-            for file in files
+            file: _file_lines(cwd, file, *blobs, lines[file], hunks[file])
+            for file, blobs in zip(files, _blob_pairs(cwd, ancestor, files))
         },
     }
 
@@ -68,42 +67,42 @@ def _file_lines(
     return _runtime_lines(old, new, touched, hunks)
 
 
+def _blob_pairs(
+    cwd: Path, ancestor: str, files: Sequence[str]
+) -> Iterator[tuple[bytes | None, bytes | None]]:
+    blobs = iter(_blobs(cwd, [f"{rev}:{file}" for file in files for rev in ("HEAD", ancestor)]))
+    return zip(blobs, blobs)
+
+
 def _blobs(cwd: Path, objects: Sequence[str]) -> list[bytes | None]:
     """Lê os blobs num único `git cat-file --batch`; `None` quando não há blob legível."""
-    readable = [obj for obj in objects if "\n" not in obj and "\r" not in obj]
-    if not readable:
-        return [None] * len(objects)
+    readable = [obj for obj in objects if "\n" not in obj]
     try:
         output = subprocess.run(
-            ["git", "cat-file", "--batch"],
+            ["git", "cat-file", "--batch=%(objectsize) %(objecttype)"],
             cwd=cwd,
             input=b"".join(os.fsencode(obj) + b"\n" for obj in readable),
-            check=True,
             capture_output=True,
         ).stdout
-    except (OSError, subprocess.CalledProcessError):
+    except OSError:
         return [None] * len(objects)
     found = dict(zip(readable, _batch_contents(output)))
     return [found.get(obj) for obj in objects]
 
 
 def _batch_contents(output: bytes) -> Iterator[bytes | None]:
-    start = 0
-    while start < len(output):
-        end = output.index(b"\n", start)
-        header = output[start:end].rsplit(b" ", 2)
-        start = end + 1
-        if len(header) != 3 or not header[2].isdigit():
+    stream = io.BytesIO(output)
+    while header := stream.readline():
+        size, _, kind = header.partition(b" ")
+        if not size.isdigit():
             yield None
             continue
-        size = int(header[2])
-        yield output[start : start + size] if header[1] == b"blob" else None
-        start += size + 1
+        content = stream.read(int(size) + 1)
+        yield content[:-1] if kind == b"blob\n" else None
 
 
 def _text(blob: bytes) -> str:
-    text = blob.decode(locale.getpreferredencoding(False))
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    return io.TextIOWrapper(io.BytesIO(blob)).read()
 
 
 def _runtime_lines(
