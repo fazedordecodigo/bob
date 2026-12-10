@@ -12,6 +12,7 @@ from typing import Literal
 
 from bob_quality.config import Config, SourceLanguage
 from bob_quality.core import cognitive_verdict
+from bob_quality.diff import repo_relative
 from bob_quality.messages import Text, msg
 from bob_quality.models import CognitiveFunction, GateResult
 from bob_quality.npm_tools import installed_npm_version, node_missing_message, npm_prefix
@@ -152,9 +153,12 @@ def _items(value: object) -> list[object]:
 
 
 def _relative(cwd: Path, raw: str) -> str:
+    relative = repo_relative(cwd, raw)
+    if relative is not None:
+        return relative
     path = Path(raw)
     if path.is_absolute():
-        path = path.resolve().relative_to(cwd.resolve())
+        raise ValueError(f"{raw} is outside the repo")
     return path.as_posix()
 
 

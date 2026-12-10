@@ -9,7 +9,7 @@ from bob_quality.adapters.lizard import LizardParseError, parse_lizard_csv
 from bob_quality.adapters.stryker import StrykerParseError, mutants_from_report
 from bob_quality.config import Config
 from bob_quality.deps_gate import _TS_EXTENSIONS
-from bob_quality.diff import function_is_changed
+from bob_quality.diff import function_is_changed, repo_relative
 from bob_quality.exit_codes import BASELINE_BROKEN, CONFIG_OR_TOOL
 from bob_quality.messages import Text, msg, reason
 from bob_quality.models import CyclomaticFunction, GateResult, WaiverRow
@@ -368,7 +368,7 @@ def _not_run(
 
 
 def _relative(cwd: Path, path: Path) -> str:
-    try:
-        return path.resolve().relative_to(cwd.resolve()).as_posix()
-    except ValueError:
+    relative = repo_relative(cwd, str(path))
+    if relative is None:
         return str(path.resolve())
+    return relative

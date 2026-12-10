@@ -34,6 +34,8 @@ from bob_quality.typing_gate import (
     OffDiff,
     Unmeasured,
     Waived,
+    _CHECKERS,
+    _diagnostic as parse_diagnostic,
     _heading,
     _subject_key,
     typing_verdict,
@@ -1206,3 +1208,27 @@ def _escape(file: str, line: int, code: str) -> dict[str, object]:
         "code": code,
         "waiver_id": f"typing:{file}:{line}:{code}",
     }
+
+
+def _mypy_diagnostic(cwd: Path, line: str) -> Diagnostic:
+    match = _CHECKERS[0].diagnostic.match(line)
+    assert match is not None
+    return parse_diagnostic(_CHECKERS[0], match, cwd)
+
+
+def test_diagnostic_keys_a_backslash_path_by_its_repo_relative_posix_path(tmp_path: Path) -> None:
+    found = _mypy_diagnostic(tmp_path, " .\\src\\app.py:7: error: bad  [arg-type]")
+
+    assert found == Diagnostic(
+        file="src/app.py", line=7, code=DiagnosticCode("arg-type"), tool="mypy"
+    )
+
+
+def test_diagnostic_outside_the_repo_keeps_the_raw_path_with_forward_slashes(
+    tmp_path: Path,
+) -> None:
+    found = _mypy_diagnostic(tmp_path, "..\\lib\\other.py:2:5: error: bad  [misc]")
+
+    assert found == Diagnostic(
+        file="../lib/other.py", line=2, code=DiagnosticCode("misc"), tool="mypy"
+    )
