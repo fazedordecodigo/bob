@@ -1514,11 +1514,14 @@ def test_report_retry_passes_the_diff_on_both_reads(
     incremental.write_text("{}\n")
     seen: list[tuple[object, ...]] = []
 
-    def read(*args: object) -> MutationOutcome | None:
+    def read(
+        *args: object,
+    ) -> tuple[MutationOutcome | None, subprocess.CompletedProcess[str]]:
         seen.append(args)
+        completed = subprocess.CompletedProcess(["npx"], 1, "", "")
         if len(seen) == 1:
-            return None
-        return _passed()
+            return None, completed
+        return _passed(), completed
 
     monkeypatch.setattr(stryker_gate, "_read_report", read)
 
