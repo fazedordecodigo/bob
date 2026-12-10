@@ -598,6 +598,17 @@ def test_unknown_target_is_a_usage_error(
     assert list(tmp_path.iterdir()) == []
 
 
+def test_unknown_lang_is_a_usage_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        install_skills.main(["--lang", "fr", "--project", str(tmp_path), "copilot"])
+
+    assert raised.value.code == 2
+    assert "'fr'" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_source_without_manifest_exits_4_and_suggests_source(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
