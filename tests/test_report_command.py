@@ -1047,6 +1047,8 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
         {**_MINIMAL, "exit_code": 1.5},
         {key: value for key, value in _MINIMAL.items() if key != "commit"},
         {**_MINIMAL, "gates": [{"name": "crap", "status": "nope"}]},
+        {**_MINIMAL, "gates": [{"name": "crap", "status": ["passed"]}]},
+        {**_MINIMAL, "gates": [{"name": "crap", "status": None}]},
         {**_MINIMAL, "gates": [{"name": 1, "status": "passed"}]},
         {**_MINIMAL, "gates": [{"status": "passed"}]},
         {**_MINIMAL, "gates": "crap"},
