@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import _git
+from helpers import git
 from bob_quality.adapters.deptry import DeptryCapture, DeptryRun, DeptryViolation
 from bob_quality.adapters.knip import KnipHit
 from bob_quality.adapters.manifests import AddedPackage
@@ -227,7 +227,7 @@ def test_measure_typescript_keeps_the_npm_package_and_the_registry_timeout(tmp_p
     repo = _repo(tmp_path)
     (repo / "package.json").write_text('{\n  "name": "demo"\n}\n')
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "package.json").write_text(
         '{\n  "dependencies": {\n    "left-pad": "1.2.3"\n  }\n}\n'
     )
@@ -372,12 +372,12 @@ def test_run_supply_gate_uses_the_default_runner_for_cwd_and_timeout(
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
     return repo
 
 
 def _commit(repo: Path, message: str) -> None:
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", message)

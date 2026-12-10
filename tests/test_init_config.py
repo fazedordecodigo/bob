@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from helpers import git
 
 from bob_quality import init_config, suite_fingerprint
 from bob_quality.config import ConfigError, load_config
@@ -39,18 +40,14 @@ dependencies:
 """
 
 
-def _git(cwd: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
-
-
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     project = tmp_path / "proj"
     project.mkdir()
-    _git(project, "init", "-q")
-    _git(project, "config", "user.email", "t@t")
-    _git(project, "config", "user.name", "t")
-    _git(project, "config", "commit.gpgsign", "false")
+    git(project, "init", "-q")
+    git(project, "config", "user.email", "t@t")
+    git(project, "config", "user.name", "t")
+    git(project, "config", "commit.gpgsign", "false")
     return project.resolve()
 
 
@@ -186,7 +183,7 @@ def test_untracked_count_and_ignored_do_not(repo: Path) -> None:
     _write(repo, "vendor/v.py")
     _write(repo, "build/b.py")
     _write(repo, "new/n.py")
-    _git(repo, "add", "-f", "vendor/v.py")
+    git(repo, "add", "-f", "vendor/v.py")
     assert write_default_config(repo) == ConfigResult("created", ("new", "vendor"))
 
 
@@ -201,15 +198,15 @@ def test_symlinks_do_not_count(repo: Path) -> None:
 def test_listed_but_deleted_files_do_not_count(repo: Path) -> None:
     _write(repo, "gone/a.py")
     _write(repo, "here/b.py")
-    _git(repo, "add", "gone/a.py", "here/b.py")
-    _git(repo, "commit", "-qm", "init")
+    git(repo, "add", "gone/a.py", "here/b.py")
+    git(repo, "commit", "-qm", "init")
     (repo / "gone" / "a.py").unlink()
     assert write_default_config(repo) == ConfigResult("created", ("here",))
 
 
 def test_non_ascii_folder_names_are_read(repo: Path) -> None:
     _write(repo, "módulo/a.py")
-    _git(repo, "add", "módulo/a.py")
+    git(repo, "add", "módulo/a.py")
     assert write_default_config(repo) == ConfigResult("created", ("módulo",))
     text = (repo / "bob.yaml").read_text(encoding="utf-8")
     assert "  include: [módulo]\n" in text

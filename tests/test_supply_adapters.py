@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import _git
+from helpers import git
 from bob_quality.adapters.deptry import (
     DeptryViolation,
     parse_deptry_json,
@@ -438,7 +438,7 @@ def test_added_packages_keeps_a_new_root_pin_and_ignores_a_version_bump(tmp_path
     (repo / "pyproject.toml").write_text(_PYPROJECT_BASE)
     (repo / "requirements.txt").write_text("legacy==1.0.0\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "pyproject.toml").write_text(_PYPROJECT_HEAD)
     (repo / "requirements.txt").write_text("legacy==2.0.0\nflask>=2\n")
     (repo / "poetry.lock").write_text('[[package]]\nname = "flask"\nversion = "3.0.1"\n')
@@ -461,7 +461,7 @@ def test_added_packages_counts_every_name_in_a_manifest_the_base_does_not_have(
     repo = _repo(tmp_path)
     (repo / "README.md").write_text("base\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "requirements.txt").write_text("added==1.2.3\n")
     _commit(repo, "head")
 
@@ -474,7 +474,7 @@ def test_added_packages_reads_npm_locks_and_skips_an_excluded_manifest(tmp_path:
     repo = _repo(tmp_path)
     (repo / "package.json").write_text("{}\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "package.json").write_text(_PACKAGE_HEAD)
     (repo / "package-lock.json").write_text(_LOCK)
     vendor = repo / "vendor"
@@ -561,12 +561,12 @@ _LOCK = """\
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
     return repo
 
 
 def _commit(repo: Path, message: str) -> None:
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", message)

@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from helpers import _git
+from helpers import git
 
 from bob_quality.adapters.registries import HttpFault, HttpOk
 from bob_quality.adapters.runner import ProcessExit, ProcessFault
@@ -50,7 +50,7 @@ def test_run_supply_gate_blocks_a_missing_package(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _pyproject(repo, 'dependencies = [\n]\n')
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "no-such-pkg==1.2.3",\n]\n')
     _commit(repo, "head")
 
@@ -78,7 +78,7 @@ def test_run_supply_gate_warns_when_the_registry_and_osv_time_out(tmp_path: Path
     repo = _repo(tmp_path)
     _pyproject(repo, 'dependencies = [\n]\n')
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -103,7 +103,7 @@ def test_run_supply_gate_blocks_an_undeclared_import_while_the_registry_times_ou
     (repo / "src").mkdir()
     (repo / "src" / "app.py").write_text("x = 1\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     (repo / "src" / "app.py").write_text("import requests\n")
     _commit(repo, "head")
@@ -124,7 +124,7 @@ def test_run_supply_gate_warns_when_only_osv_times_out(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _pyproject(repo, "dependencies = [\n]\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -151,7 +151,7 @@ def test_run_supply_gate_keeps_a_later_package_when_an_earlier_one_is_offline(
     repo = _repo(tmp_path)
     _pyproject(repo, "dependencies = [\n]\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n  "right==2.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -178,7 +178,7 @@ def test_run_supply_gate_blocks_a_critical_advisory_from_the_vuln_document(
     repo = _repo(tmp_path)
     _pyproject(repo, "dependencies = [\n]\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -203,7 +203,7 @@ def test_run_supply_gate_names_a_fetched_advisory_with_no_published_severity(
     repo = _repo(tmp_path)
     _pyproject(repo, "dependencies = [\n]\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -230,7 +230,7 @@ def test_run_supply_gate_warns_when_the_vuln_document_times_out(tmp_path: Path) 
     repo = _repo(tmp_path)
     _pyproject(repo, "dependencies = [\n]\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -278,7 +278,7 @@ def test_run_supply_gate_keeps_the_language_that_measured(tmp_path: Path) -> Non
     repo = _repo(tmp_path)
     _pyproject(repo, 'dependencies = [\n]\n')
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "README.md").write_text("note\n")
     _commit(repo, "head")
 
@@ -307,7 +307,7 @@ def test_run_supply_gate_binds_a_null_knip_line_and_drops_relative_specifiers(
     (repo / "src" / "app.ts").write_text("export const ready = true\n")
     (repo / "package.json").write_text("{}\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "src" / "app.ts").write_text("import local from './local'\nimport lodash from 'lodash'\n")
     _commit(repo, "head")
 
@@ -337,7 +337,7 @@ def test_run_supply_gate_scopes_knip_imports_to_configured_paths(tmp_path: Path)
     outside = "packages/app/src-other/app.ts"
     (repo / "package.json").write_text("{}\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     for file in (kept, single, absolute, generated, generated_sibling, tests, outside):
         path = repo / file
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -389,7 +389,7 @@ def test_run_supply_gate_does_not_treat_symlink_alias_as_a_changed_file(tmp_path
     source = repo / "src/app.ts"
     source.write_text("export const ready = true\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     source.write_text("import 'unlisted-package'\n")
     _commit(repo, "head")
     issues = [
@@ -419,7 +419,7 @@ def test_run_supply_gate_warns_for_a_waived_blocker_beside_a_moderate_advisory(
     repo = _repo(tmp_path)
     _pyproject(repo, 'dependencies = [\n]\n')
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
     bob = repo / ".bob"
@@ -637,15 +637,15 @@ def _pyproject(repo: Path, dependencies: str) -> None:
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
     return repo
 
 
 def _commit(repo: Path, message: str) -> None:
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", message)
 
 
 def _diff(repo: Path) -> dict[str, set[int]]:
