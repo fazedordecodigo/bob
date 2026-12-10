@@ -23,7 +23,7 @@ from bob_quality.suite_memo import (
     TypescriptHold,
 )
 from bob_quality.tools import ToolError
-from bob_quality.waivers import Waiver, WaiverError, load_waivers, with_prefix
+from bob_quality.waivers import Waiver, load_waivers, with_prefix
 
 DIFF_COVER_MODULE = "diff_cover.diff_cover_tool"
 _COVERAGE_PREFIX = "coverage:"
@@ -90,10 +90,7 @@ def run_coverage_gate(
     version = diff_cover_version()
     if version is None:
         return _stopped(msg("tool.missing", tool="diff-cover"), CONFIG_OR_TOOL, {})
-    try:
-        waivers = load_waivers(cwd)
-    except WaiverError as exc:
-        return _stopped(reason(exc), CONFIG_OR_TOOL, {})
+    waivers = load_waivers(cwd)
     versions = {"diff-cover": version}
     drops = _coverage_drops(waivers)
     try:

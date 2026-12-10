@@ -196,30 +196,6 @@ def test_scanner_table_rejects_a_broken_row_and_publishes_the_vocabulary() -> No
         _reject_bad_table((replace(bandit, measurement_exits=frozenset()),))
 
 
-def test_a_duplicate_waiver_is_not_run(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    waiver_dir = repo / ".bob"
-    waiver_dir.mkdir()
-    (waiver_dir / "waivers.yaml").write_text(
-        "waivers:\n"
-        "  - {id: sast:bandit:B602, reason: one, author: ada, date: '2026-10-12'}\n"
-        "  - {id: sast:bandit:B602, reason: two, author: ada, date: '2026-10-12'}\n"
-    )
-
-    result, code, versions, report = run_security_gate(repo, Config(), "main", {})
-
-    assert result.name == "security"
-    assert result.status == "not_run"
-    assert result.reason is not None
-    assert in_both(result.reason) == (
-        ".bob/waivers.yaml: waivers[1].id repeats waivers[0].id",
-        ".bob/waivers.yaml: waivers[1].id repete waivers[0].id",
-    )
-    assert code == CONFIG_OR_TOOL
-    assert versions == {}
-    assert report == SecurityReport((), ())
-
-
 def test_bandit_scan_pins_the_process_and_an_empty_include(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

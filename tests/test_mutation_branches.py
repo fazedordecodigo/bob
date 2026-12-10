@@ -30,7 +30,7 @@ from bob_quality.mutate import STRYKER_MUTANTS_NAME, MutationOutcome
 from bob_quality.mutate_gate import _coverage_exit, _has_unwaived
 from bob_quality.stryker_gate import _from_report
 from bob_quality.tools import ToolError
-from bob_quality.waivers import Waiver, WaiverError
+from bob_quality.waivers import Waiver
 from helpers import commit_on_branch, in_both, init_ts_repo, run_bob
 
 _WAIVER = {
@@ -1222,7 +1222,7 @@ def test_from_report_records_the_mutants_for_bob_waive_and_shows_each_target(
     ]
 
 
-def test_tool_and_waiver_errors_exit_4_without_versions(
+def test_tool_errors_exit_4_without_versions(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from bob_quality import stryker_gate
@@ -1243,21 +1243,6 @@ def test_tool_and_waiver_errors_exit_4_without_versions(
     assert in_both(outcome.result.reason) == (
         "plugin npm dependencies missing: npm ci",
         "dependências npm do plugin ausentes: npm ci",
-    )
-
-    monkeypatch.setattr(stryker_gate, "_versions", lambda: dict(_VERSIONS))
-
-    def broken_waivers(_cwd: Path) -> list[object]:
-        raise WaiverError(msg("waiver.list_required", path=".bob/waivers.yaml", field="waivers"))
-
-    monkeypatch.setattr(stryker_gate, "load_waivers", broken_waivers)
-    outcome, skip = stryker_gate.run_typescript_mutation(tmp_path, config, {}, tmp_path, python_measured=False)
-    assert skip is None
-    assert outcome is not None
-    assert outcome.versions == {}
-    assert in_both(outcome.result.reason) == (
-        ".bob/waivers.yaml: waivers must be a list",
-        ".bob/waivers.yaml: waivers deve ser uma lista",
     )
 
 

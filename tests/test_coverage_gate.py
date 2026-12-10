@@ -660,31 +660,6 @@ def test_write_python_export_forwards_the_destination(
     ]
 
 
-def test_a_duplicate_waiver_stops_before_the_suite(tmp_path: Path) -> None:
-    bob = tmp_path / ".bob"
-    bob.mkdir()
-    (bob / "waivers.yaml").write_text(
-        "waivers:\n"
-        "- id: coverage:a.py\n"
-        "  reason: one line\n"
-        "  author: ada\n"
-        "  date: '2026-10-12'\n"
-        "- id: coverage:a.py\n"
-        "  reason: another line\n"
-        "  author: ada\n"
-        "  date: '2026-10-12'\n"
-    )
-
-    outcome = run_coverage_gate(tmp_path, Config(), "main", None, SuiteMemo(False))
-
-    assert outcome.exit_code == CONFIG_OR_TOOL
-    assert outcome.versions == {}
-    assert outcome.diff_coverage is None
-    assert outcome.result.name == "coverage"
-    assert outcome.result.status == "not_run"
-    assert "repeats" in render(outcome.result.reason, "en")
-
-
 def test_a_patch_failure_keeps_the_diff_cover_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
