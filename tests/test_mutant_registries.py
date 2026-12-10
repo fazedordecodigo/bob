@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import concurrent.futures
 import io
 import socket
 import urllib.error
@@ -24,6 +25,7 @@ from bob_quality.adapters.registries import (
     _entry_score,
     _existence,
     _existence_url,
+    _fan_out,
     _metrics,
     _names_package,
     _one_result,
@@ -232,3 +234,19 @@ class _Body:
 
     def __exit__(self, *_args: object) -> bool:
         return False
+
+
+def test_fan_out_caps_the_pool_at_eight_workers_and_keeps_the_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sizes: list[int | None] = []
+    real = concurrent.futures.ThreadPoolExecutor
+
+    def pool(max_workers: int | None = None) -> concurrent.futures.ThreadPoolExecutor:
+        sizes.append(max_workers)
+        return real(max_workers=max_workers)
+
+    monkeypatch.setattr("bob_quality.adapters.registries.ThreadPoolExecutor", pool)
+
+    assert _fan_out(lambda item: item * 2, (3, 1, 2)) == (6, 2, 4)
+    assert sizes == [8]
