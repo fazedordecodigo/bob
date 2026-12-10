@@ -407,3 +407,16 @@ def test_a_failed_show_is_counted_in_the_reason(
     assert [(row["file"], row["line"], row["operator"]) for row in outcome.survivors] == [
         ("", 0, "")
     ]
+
+
+def test_a_failed_show_on_a_passing_run_keeps_the_note() -> None:
+    from bob_quality.models import Mutant
+
+    killed = Mutant("app.weak.x_classify__mutmut_2", "classify", "src/app/weak.py", 2, "", "killed")
+
+    outcome = mutate._finish([killed], {}, [], [], VERSIONS, [], ["app.weak.x_classify__mutmut_1"])
+
+    note = msg("mutate.show_failed_one", count=1, first="app.weak.x_classify__mutmut_1")
+    assert outcome.exit_code == 0
+    assert outcome.result == GateResult("mutate", "passed", note)
+    assert outcome.notes == (note,)
