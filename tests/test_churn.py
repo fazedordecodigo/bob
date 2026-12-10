@@ -54,6 +54,20 @@ def test_window_keeps_start_midnight_and_the_end_second(tmp_path: Path) -> None:
     )
 
 
+def test_pathspec_modes_in_the_environment_keep_the_churn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, tip = _boundary(tmp_path)
+    for mode in ("GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"):
+        monkeypatch.setenv(mode, "1")
+
+    assert measure_churn(repo, tip, 90, {"src/a.py": {1}}, ("src",), ()) == ChurnMeasured(
+        ChurnWindow(90, date(2026, 10, 12)),
+        (FileChurn("src/a.py", 3, 1.0),),
+        (),
+    )
+
+
 def test_commit_date_fixes_the_window_when_the_diff_is_empty(tmp_path: Path) -> None:
     repo, tip = _tree(tmp_path)
     expected = ChurnMeasured(ChurnWindow(90, date(2020, 1, 15)), (), ())

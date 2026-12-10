@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from helpers import _git
+from bob_quality.diff import GitError
 from bob_quality.adapters.manifests import (
     AddedPackage,
     _Decl,
@@ -13,14 +14,12 @@ from bob_quality.adapters.manifests import (
     _declarations,
     _enter_section,
     _excluded,
-    _git_show,
     _header,
     _inline_version,
     _keep,
     _lock_field,
     _manifest_name,
     _manifests,
-    _missing_blob,
     _npm_line,
     _npm_lock_file,
     _npm_locked,
@@ -77,12 +76,6 @@ def test_manifest_name_matches_the_index_and_the_filename() -> None:
     assert _manifest_name("notes.txt", "pypi") is False
     assert _manifest_name("REQUIREMENTS.txt", "pypi") is False
     assert _manifest_name("requirements.TXT", "pypi") is False
-
-
-def test_missing_blob_accepts_either_git_phrase() -> None:
-    assert _missing_blob("fatal: path 'a' does not exist in 'main'") is True
-    assert _missing_blob("fatal: path 'a' exists on disk, but not in 'main'") is True
-    assert _missing_blob("fatal: bad revision") is False
 
 
 def test_npm_skip_rejects_file_dot_and_root_specs() -> None:
@@ -375,31 +368,16 @@ def test_toml_lock_reads_the_version_that_belongs_to_the_name(tmp_path: Path) ->
     assert _toml_lock(tight, "flask") == "1.2.3"
 
 
-def test_git_show_passes_the_blob_args_and_an_empty_missing_file(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_base_names_are_empty_for_a_new_manifest_and_raise_on_a_bad_base(
+    tmp_path: Path,
 ) -> None:
-    seen: list[tuple[list[str], Path, bool]] = []
+    repo = _repo(tmp_path)
+    (repo / "pyproject.toml").write_text('[project]\ndependencies = [\n  "flask==1.0.0",\n]\n')
+    _commit(repo, "base")
 
-    def fake_run(args: list[str], *, cwd: Path, capture_output: bool, text: bool, check: bool):
-        seen.append((list(args), cwd, check))
-        if str(args[-1]).endswith("missing.txt"):
-            return subprocess.CompletedProcess(
-                args, 1, "", "fatal: path 'missing.txt' does not exist in 'main'"
-            )
-        if str(args[-1]).endswith("bad.txt"):
-            return subprocess.CompletedProcess(args, 1, "", "fatal: bad revision")
-        return subprocess.CompletedProcess(args, 0, "flask==1.0.0\n", "")
-
-    monkeypatch.setattr("bob_quality.adapters.manifests.subprocess.run", fake_run)
-
-    assert _git_show(tmp_path, "main", "pyproject.toml") == "flask==1.0.0\n"
-    assert _git_show(tmp_path, "main", "missing.txt") == ""
-    assert _git_show(tmp_path, "main", "bad.txt") is None
-    assert seen == [
-        (["git", "show", "main:pyproject.toml"], tmp_path, False),
-        (["git", "show", "main:missing.txt"], tmp_path, False),
-        (["git", "show", "main:bad.txt"], tmp_path, False),
-    ]
+    assert _base_names(repo, "main", "requirements.txt", "pypi", "requirements.txt") == set()
+    with pytest.raises(GitError):
+        _base_names(repo, "no-such-ref", "pyproject.toml", "pypi", "pyproject.toml")
 
 
 def test_base_names_keep_npm_spelling_and_normalize_pypi(tmp_path: Path) -> None:

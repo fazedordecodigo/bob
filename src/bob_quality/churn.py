@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import posixpath
 import re
-import subprocess
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Mapping, Protocol, Sequence
+
+from bob_quality.diff import GitError, git_literal
 
 __all__ = (
     "ChurnSection",
@@ -19,9 +20,6 @@ __all__ = (
     "measure_churn",
 )
 
-# --literal-pathspecs impede que um caractere de glob no caminho do diff
-# amplie a listagem.
-_GIT = ("git", "--literal-pathspecs")
 _CI_LINE = re.compile(r"(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([+-]\d{4})")
 _COMMIT_LINE = re.compile(r"[0-9a-f]{40}")
 
@@ -142,11 +140,11 @@ def measure_churn(
 
 
 def _date_argv(commit: str) -> tuple[str, ...]:
-    return _GIT + ("log", "-1", "--no-notes", "--format=%ci", commit)
+    return ("log", "-1", "--no-notes", "--format=%ci", commit)
 
 
 def _file_log_argv(commit: str, since: str, until: str, path: str) -> tuple[str, ...]:
-    return _GIT + (
+    return (
         "log",
         "--no-notes",
         "--format=%H",
@@ -236,14 +234,6 @@ def _hotspots(
 
 def _git_stdout(cwd: Path, argv: tuple[str, ...]) -> str | None:
     try:
-        completed = subprocess.run(
-            argv,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-        )
-    except OSError:
+        return git_literal(cwd, *argv)
+    except GitError:
         return None
-    if completed.returncode != 0:
-        return None
-    return completed.stdout

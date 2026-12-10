@@ -23,6 +23,7 @@ from bob_quality.adapters.registries import (
 )
 from bob_quality.adapters.runner import Runner, default_runner
 from bob_quality.config import Config
+from bob_quality.diff import GitError
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import Text, msg
 from bob_quality.models import (
@@ -234,13 +235,17 @@ def run_supply_gate(
     skipped: list[SupplyLanguage] = []
     findings: list[SupplyFinding] = []
     versions: dict[str, str] = {}
-    for language in config.languages:
-        if _measure_language(
-            language, cwd, config, diff_lines, base, process, client, findings, versions
-        ):
-            measured.append(language)
-        else:
-            skipped.append(language)
+    try:
+        for language in config.languages:
+            if _measure_language(
+                language, cwd, config, diff_lines, base, process, client, findings, versions
+            ):
+                measured.append(language)
+            else:
+                skipped.append(language)
+    except GitError:
+        result = GateResult("supply", "not_run", msg("supply.base_unreadable", base=base))
+        return result, CONFIG_OR_TOOL, versions, SupplyReport((), tuple(config.languages), ())
     languages = tuple(measured)
     judgment = judge(
         tuple(findings),
