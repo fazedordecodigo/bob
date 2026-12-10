@@ -29,6 +29,7 @@ from bob_quality.mutate import (
     _read_cache,
     _safe_cache,
     _safe_fingerprint,
+    _validate_cache_rows,
     _view_cache,
     _write_cache,
 )
@@ -369,6 +370,13 @@ def test_a_non_utf8_cache_exits_4_and_leaves_the_file(tmp_path: Path) -> None:
     )
     assert [(item.id, item.line, item.status) for item in parsed] == [("add-planted", 4, "killed")]
     assert _cached_mutants({}) == []
+    shifted = _cached_mutants({"mutants": [{"id": "a", "line": 3}, {"id": "b", "line": 0}]}, 10)
+    assert [item.line for item in shifted] == [12, 0]
+    _validate_cache_rows({ADD: {"mutants": [{"id": "add-planted", "line": 4}, {"line": "nope"}]}})
+    with pytest.raises(_CacheLineError):
+        _validate_cache_rows({ADD: {"mutants": [{"id": "add-planted", "line": "nope"}]}})
+    with pytest.raises(_CacheLineError):
+        _view_cache({"functions": {ADD: {"mutants": [{"id": "x", "line": "nope"}]}}, **key}, key)
 
     valid = tmp_path / "valid" / "mutation-cache.json"
     valid.parent.mkdir()
