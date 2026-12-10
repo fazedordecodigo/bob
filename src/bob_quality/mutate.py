@@ -41,7 +41,7 @@ from bob_quality.mutmut_tool import (
 )
 from bob_quality.probe import relative_path
 from bob_quality.suite_fingerprint import source_fingerprint, suite_fingerprint
-from bob_quality.tools import ToolError, run_lizard_csv
+from bob_quality.tools import ToolError, lizard_source_files, run_lizard_csv
 from bob_quality.waivers import (
     SurvivorTargets,
     Waiver,
@@ -182,19 +182,32 @@ def _prepare_mutation(
     if invalid is not None:
         return invalid
     waiver_rows = [item.as_dict() for item in waivers]
-    measured, failed = _safe_measured(cwd, config, versions, waiver_rows)
+    cache, cached = _readable_cache(out_dir, cwd, versions, waiver_rows)
+    wanted = _wanted_files(diff_lines, cached)
+    measured, failed = _safe_measured(cwd, config, wanted, versions, waiver_rows)
     if failed is not None:
         return failed
-    suite = _safe_fingerprint(cwd, versions, waiver_rows)
-    if isinstance(suite, MutationOutcome):
-        return suite
-    cache = _Cache(out_dir / CACHE_NAME, {"mutmut": versions["mutmut"], "suite": suite})
-    cached, broken = _safe_cache(cache, versions, waiver_rows)
-    if broken is not None:
-        return broken
+    if isinstance(cache, MutationOutcome):
+        return cache
     return versions, waivers, waiver_rows, cache, _plan_functions(
         measured, diff_lines, cached, cwd, waivers
     )
+
+
+def _readable_cache(
+    out_dir: Path, cwd: Path, versions: dict[str, str], waiver_rows: list[WaiverRow]
+) -> tuple[_Cache | MutationOutcome, _CacheView]:
+    suite = _safe_fingerprint(cwd, versions, waiver_rows)
+    if isinstance(suite, MutationOutcome):
+        return suite, _CacheView({}, False)
+    cache = _Cache(out_dir / CACHE_NAME, {"mutmut": versions["mutmut"], "suite": suite})
+    cached, broken = _safe_cache(cache, versions, waiver_rows)
+    return (cache if broken is None else broken), cached
+
+
+def _wanted_files(diff_lines: dict[str, set[int]], view: _CacheView) -> frozenset[str]:
+    """Só funções desses arquivos viram candidatas ou saem do cache: o resto não é medido."""
+    return frozenset(diff_lines) | {key.rpartition("::")[0] for key in view.held}
 
 
 def _mutmut_versions() -> tuple[dict[str, str], MutationOutcome | None]:
@@ -222,11 +235,12 @@ def _loaded_waivers(
 def _safe_measured(
     cwd: Path,
     config: Config,
+    wanted: frozenset[str],
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
 ) -> tuple[list[CyclomaticFunction], MutationOutcome | None]:
     try:
-        return _measured_functions(cwd, config), None
+        return _measured_functions(cwd, config, wanted), None
     except (ToolError, OSError, LizardParseError) as exc:
         return [], _tool_outcome(reason(exc), versions, waiver_rows)
 
@@ -687,8 +701,20 @@ def focus_with_survivors(
     return rows
 
 
-def _measured_functions(cwd: Path, config: Config) -> list[CyclomaticFunction]:
-    raw = run_lizard_csv(cwd, config.include, config.exclude)
+def _measured_functions(
+    cwd: Path, config: Config, wanted: frozenset[str] | None = None
+) -> list[CyclomaticFunction]:
+    """Com `wanted`, o lizard e o parse só leem esses arquivos do `include`."""
+    paths = list(config.include)
+    if wanted is not None:
+        paths = [
+            path
+            for path in lizard_source_files(cwd, config.include, config.exclude)
+            if relative_path(cwd, path) in wanted
+        ]
+        if not paths:
+            return []
+    raw = run_lizard_csv(cwd, paths, config.exclude)
     functions = parse_lizard_csv(raw)
     measured: list[CyclomaticFunction] = []
     for item in functions:
