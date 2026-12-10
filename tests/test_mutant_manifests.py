@@ -9,6 +9,7 @@ from helpers import _git
 from bob_quality.adapters.manifests import (
     AddedPackage,
     _Decl,
+    _Locks,
     _base_names,
     _declarations,
     _enter_section,
@@ -326,8 +327,8 @@ def test_npm_locked_reads_shrinkwrap_dependencies(tmp_path: Path) -> None:
         '{"dependencies": {"left-pad": {"version": "1.2.3"}}}\n'
     )
 
-    assert _npm_locked(manifest, "left-pad") == "1.2.3"
-    assert _npm_lock_file(tmp_path / "npm-shrinkwrap.json", "left-pad") == "1.2.3"
+    assert _npm_locked(manifest, "left-pad", _Locks()) == "1.2.3"
+    assert _npm_lock_file(tmp_path / "npm-shrinkwrap.json", "left-pad", _Locks()) == "1.2.3"
 
 
 def test_python_locked_reads_each_lock_when_it_is_the_first_hit(tmp_path: Path) -> None:
@@ -336,19 +337,19 @@ def test_python_locked_reads_each_lock_when_it_is_the_first_hit(tmp_path: Path) 
     manifest = sub / "pyproject.toml"
     manifest.write_text("[project]\n")
     (sub / "poetry.lock").write_text(_lock("flask", "1.0.0"))
-    assert _python_locked(tmp_path, manifest, "flask") == "1.0.0"
+    assert _python_locked(tmp_path, manifest, "flask", _Locks()) == "1.0.0"
 
     (sub / "poetry.lock").unlink()
     (sub / "uv.lock").write_text(_lock("flask", "2.0.0"))
-    assert _python_locked(tmp_path, manifest, "flask") == "2.0.0"
+    assert _python_locked(tmp_path, manifest, "flask", _Locks()) == "2.0.0"
 
     (sub / "uv.lock").unlink()
     (tmp_path / "poetry.lock").write_text(_lock("flask", "3.0.0"))
-    assert _python_locked(tmp_path, manifest, "flask") == "3.0.0"
+    assert _python_locked(tmp_path, manifest, "flask", _Locks()) == "3.0.0"
 
     (tmp_path / "poetry.lock").unlink()
     (tmp_path / "uv.lock").write_text(_lock("flask", "4.0.0"))
-    assert _python_locked(tmp_path, manifest, "flask") == "4.0.0"
+    assert _python_locked(tmp_path, manifest, "flask", _Locks()) == "4.0.0"
 
 
 def test_toml_lock_reads_the_version_that_belongs_to_the_name(tmp_path: Path) -> None:
@@ -367,12 +368,46 @@ def test_toml_lock_reads_the_version_that_belongs_to_the_name(tmp_path: Path) ->
     tight = tmp_path / "tight.lock"
     tight.write_text('[[package]]\nname="flask"\nversion="1.2.3"\n')
 
-    assert _toml_lock(normal, "") is None
-    assert _toml_lock(normal, "flask") == "1.0.0"
-    assert _toml_lock(stolen, "flask") is None
-    assert _toml_lock(stolen, "other") == "1.0.0"
-    assert _toml_lock(equals, "fl=ask") == "1=2.3"
-    assert _toml_lock(tight, "flask") == "1.2.3"
+    assert _toml_lock(normal, "", _Locks()) is None
+    assert _toml_lock(normal, "flask", _Locks()) == "1.0.0"
+    assert _toml_lock(stolen, "flask", _Locks()) is None
+    assert _toml_lock(stolen, "other", _Locks()) == "1.0.0"
+    assert _toml_lock(equals, "fl=ask", _Locks()) == "1=2.3"
+    assert _toml_lock(tight, "flask", _Locks()) == "1.2.3"
+
+
+def test_toml_lock_keeps_the_first_version_of_a_name(tmp_path: Path) -> None:
+    lock = tmp_path / "poetry.lock"
+    lock.write_text(
+        '[[package]]\nname = "Flask"\nversion = 1\nversion = "2.0.0"\n'
+        '[[package]]\nname = "flask"\nversion = "3.0.0"\n'
+        '[[package]]\nname = "other"\nversion = "4.0.0"\n'
+    )
+
+    assert _toml_lock(lock, "flask", _Locks()) is None
+    assert _toml_lock(lock, "other", _Locks()) == "4.0.0"
+    assert _toml_lock(tmp_path / "missing.lock", "flask", _Locks()) is None
+
+
+def test_lockfiles_are_parsed_once_per_locks(tmp_path: Path) -> None:
+    manifest = tmp_path / "package.json"
+    manifest.write_text("{}\n")
+    npm = tmp_path / "package-lock.json"
+    npm.write_text('{"packages": {"node_modules/a": {"version": "1.0.0"}}}\n')
+    toml = tmp_path / "uv.lock"
+    toml.write_text(_lock("flask", "1.0.0"))
+    locks = _Locks()
+
+    assert _npm_locked(manifest, "a", locks) == "1.0.0"
+    assert _python_locked(tmp_path, manifest, "flask", locks) == "1.0.0"
+    npm.write_text('{"packages": {"node_modules/a": {"version": "9.9.9"}}}\n')
+    toml.write_text(_lock("flask", "9.9.9"))
+
+    assert _npm_locked(manifest, "a", locks) == "1.0.0"
+    assert _npm_locked(manifest, "b", locks) is None
+    assert _python_locked(tmp_path, manifest, "flask", locks) == "1.0.0"
+    assert _npm_locked(manifest, "a", _Locks()) == "9.9.9"
+    assert _python_locked(tmp_path, manifest, "flask", _Locks()) == "9.9.9"
 
 
 def test_git_show_passes_the_blob_args_and_an_empty_missing_file(
