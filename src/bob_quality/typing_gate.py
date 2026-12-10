@@ -25,6 +25,7 @@ except ImportError:
     assert_never = _unreachable
 
 from bob_quality.config import Config, SourceLanguage
+from bob_quality.diff import repo_relative
 from bob_quality.messages import Message, msg
 from bob_quality.models import GateResult
 from bob_quality.waivers import load_waivers
@@ -709,7 +710,7 @@ def _parse_line(
 
 def _diagnostic(spec: _CheckerSpec, match: re.Match[str], cwd: Path) -> Diagnostic:
     raw = match.group("file").strip()
-    relative = _repo_relative(cwd, raw)
+    relative = repo_relative(cwd, raw.replace("\\", "/"))
     return Diagnostic(
         file=relative if relative is not None else raw.replace("\\", "/"),
         line=int(match.group("line")),
@@ -728,21 +729,6 @@ def _dedupe_diagnostics(items: list[Diagnostic]) -> tuple[Diagnostic, ...]:
         seen.add(key)
         kept.append(item)
     return tuple(kept)
-
-
-def _repo_relative(cwd: Path, raw: str) -> str | None:
-    text = raw.strip().replace("\\", "/")
-    candidate = Path(text)
-    if not candidate.is_absolute():
-        candidate = cwd / candidate
-    try:
-        relative = candidate.resolve().relative_to(cwd.resolve())
-    except ValueError:
-        return None
-    posix = relative.as_posix()
-    if posix == ".":
-        return None
-    return posix
 
 
 def _in_scope(file: str, include: tuple[str, ...], exclude: tuple[str, ...]) -> bool:

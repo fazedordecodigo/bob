@@ -23,6 +23,7 @@ from bob_quality.adapters.registries import (
 )
 from bob_quality.adapters.runner import Runner, default_runner
 from bob_quality.config import Config
+from bob_quality.diff import repo_relative
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import Text, msg
 from bob_quality.models import (
@@ -442,10 +443,7 @@ def _reported_rows(
 
 
 def _relative(cwd: Path, file: str) -> str:
-    path = Path(file)
-    if not path.is_absolute():
-        return path.as_posix()
-    try:
-        return path.relative_to(cwd).as_posix()
-    except ValueError:
-        return path.as_posix()
+    relative = repo_relative(cwd, file)
+    if relative is None:
+        return Path(file).as_posix()
+    return relative

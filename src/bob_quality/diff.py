@@ -224,19 +224,30 @@ def normalize_include_root(path: Path) -> Path:
 def as_diff_path(cwd: Path, raw: str) -> str | None:
     if raw == "":
         return None
-    path = Path(raw)
-    if ".." in path.parts:
+    if ".." in Path(raw).parts:
         return None
-    root = cwd.resolve()
-    if path.is_absolute():
-        candidate = path
-    else:
-        candidate = root / path
-    try:
-        relative = candidate.resolve().relative_to(root)
-    except ValueError:
+    relative = _resolved_relative(cwd, raw)
+    if relative is None:
         return None
     return relative.as_posix()
+
+
+def repo_relative(cwd: Path, raw: str) -> str | None:
+    """Caminho POSIX relativo ao repo, ou None fora do repo e na raiz."""
+    relative = _resolved_relative(cwd, raw)
+    if relative is None or not relative.parts:
+        return None
+    return relative.as_posix()
+
+
+def _resolved_relative(cwd: Path, raw: str) -> Path | None:
+    root = cwd.resolve()
+    path = Path(raw)
+    candidate = path if path.is_absolute() else root / path
+    try:
+        return candidate.resolve().relative_to(root)
+    except (ValueError, OSError, RuntimeError):
+        return None
 
 
 def _git(cwd: Path, *args: str) -> str:
