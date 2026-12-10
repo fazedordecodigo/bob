@@ -16,7 +16,7 @@ from bob_quality.dead_code import WarningOnly, run_dead_code_gate
 from bob_quality.deps_gate import run_deps_gate
 from bob_quality.diff import GitError, changed_lines, current_commit
 from bob_quality.dry_gate import run_dry_gate
-from bob_quality.typing_gate import TypingJson, run_typing_gate
+from bob_quality.typing_gate import run_typing_gate
 from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.messages import DEFAULT_LANGUAGE, Language, Text, msg, reason
 from bob_quality.models import (
@@ -33,6 +33,7 @@ from bob_quality.models import (
     SupplyReport,
     SurvivorRow,
     TestSmell,
+    TypingJson,
     WaiverRow,
 )
 from bob_quality.mutate import MutationOutcome, focus_with_survivors

@@ -33,8 +33,10 @@ from bob_quality.models import (
     DeadSection,
     DebtRow,
     DepViolation,
+    DiagnosticFindingJson,
     DiffCoverage,
     DiffLine,
+    EscapeFindingJson,
     Fail,
     Finding,
     FocusRow,
@@ -67,6 +69,7 @@ from bob_quality.models import (
     SurvivorRow,
     TestSmell,
     TypeScriptDead,
+    TypingJson,
     TypingFindingRow,
     UncoveredFunction,
     UndeclaredImport,
@@ -79,7 +82,6 @@ from bob_quality.models import (
     flatten_uncovered,
 )
 from bob_quality.test_smells import waiver_id
-from bob_quality.typing_gate import DiagnosticFindingJson, EscapeFindingJson, TypingJson
 
 JSON_LANGUAGE: Language = "en"
 _VULTURE_KIND: dict[str, VultureKind] = {kind: kind for kind in get_args(VultureKind)}

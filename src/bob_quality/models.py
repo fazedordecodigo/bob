@@ -4,16 +4,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Literal, NewType, TypedDict
+from typing import Literal, NewType, TypedDict
 
 from bob_quality.churn import ChurnSection, ChurnUnavailable
 from bob_quality.messages import Text
 
-if TYPE_CHECKING:
-    from bob_quality.typing_gate import TypingJson
-
 GateStatus = Literal["passed", "warn", "failed", "not_run"]
 CognitiveLanguage = Literal["python", "typescript"]
+SourceLanguage = Literal["python", "typescript"]
+CheckerName = Literal["mypy", "pyright", "tsc"]
+EscapeCode = Literal["Any", "type: ignore", "as any", "@ts-ignore", "@ts-expect-error"]
+MissReason = Literal[
+    "missing_executable",
+    "unparseable_output",
+    "exit_outside_measurement",
+    "crashed",
+]
 
 SECRET_PREFIX = "secret:"
 
@@ -375,6 +381,45 @@ class MutationSummary(TypedDict, total=False):
     remutated: list[str]
     reused: list[str]
     no_coverage: NoCoverage
+
+
+class MeasuredCheckerJson(TypedDict):
+    language: SourceLanguage
+    tool: CheckerName
+    outcome: Literal["measured"]
+
+
+class UnmeasuredCheckerJson(TypedDict):
+    language: SourceLanguage
+    tool: CheckerName
+    outcome: Literal["unmeasured"]
+    reason: MissReason
+
+
+class DiagnosticFindingJson(TypedDict):
+    kind: Literal["diagnostic"]
+    disposition: Literal["blocking", "waived", "off_diff"]
+    file: str
+    line: int
+    code: str
+    tool: CheckerName
+    waiver_id: str
+
+
+class EscapeFindingJson(TypedDict):
+    kind: Literal["escape"]
+    disposition: Literal["blocking", "waived"]
+    file: str
+    line: int
+    code: EscapeCode
+    waiver_id: str
+
+
+class TypingJson(TypedDict):
+    absent: list[SourceLanguage]
+    checkers: list[MeasuredCheckerJson | UnmeasuredCheckerJson]
+    findings: list[DiagnosticFindingJson | EscapeFindingJson]
+
 
 
 class TypingFindingRow(TypedDict):
