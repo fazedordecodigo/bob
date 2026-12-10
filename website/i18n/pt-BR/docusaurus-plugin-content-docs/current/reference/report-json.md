@@ -29,7 +29,7 @@ Campos opcionais, omitidos quando aquele gate não os produziu:
 | `test_smells` | o gate rodou | lista de `file`, `line`, `rule`, `waiver` |
 | `supply` | o gate mediu | `measured`, `skipped`, `findings` |
 | `diff_coverage` | pelo menos uma linguagem mediu | percentuais por linguagem e linhas `uncovered` de `file` e `line` |
-| `typing` | o gate foi pedido | `absent`, `checkers`, `findings` |
+| `typing` | o gate foi pedido | `absent`, `checkers`, `findings`. Um checker não medido tem `reason`. Um checker `crashed` também pode ter `detail`, o texto do erro do sistema operacional |
 | `secrets` | o gate mediu | achados que bloqueiam, cada um com `file`, `line` e `rule_id` |
 | `cognitive` | o gate foi pedido | `file`, `name`, `start_line`, `end_line`, `score`, `language`, `waiver_id` |
 | `dead_code` | o gate foi pedido | `symbols`, cada um com `file`, `line`, `name`, `kind`, `language`, `confidence`, `waiver`. `kind` permanece em inglês |
