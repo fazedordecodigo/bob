@@ -525,6 +525,15 @@ def _toolbox(
     return tools
 
 
+class InstallRun(subprocess.CompletedProcess[str]):
+    """Resultado do install.sh com o HOME e o TMPDIR usados na execução."""
+
+    def __init__(self, proc: subprocess.CompletedProcess[str], *, home: Path, tmpdir: Path) -> None:
+        super().__init__(proc.args, proc.returncode, proc.stdout, proc.stderr)
+        self.home = home
+        self.tmpdir = tmpdir
+
+
 def _run(
     project: Path,
     env_extra: dict[str, str],
@@ -532,7 +541,7 @@ def _run(
     path: str | None = None,
     stdin: str | None = None,
     umask: int | None = None,
-) -> subprocess.CompletedProcess[str]:
+) -> InstallRun:
     base = Path(tempfile.mkdtemp(prefix="bob-install-"))
     home = base / "home"
     temp = base / "t"
@@ -556,9 +565,7 @@ def _run(
         check=False,
         preexec_fn=None if umask is None else (lambda: os.umask(umask)),
     )
-    result.home = Path(env["HOME"])  # type: ignore[attr-defined]
-    result.tmpdir = Path(env["TMPDIR"])  # type: ignore[attr-defined]
-    return result
+    return InstallRun(result, home=Path(env["HOME"]), tmpdir=Path(env["TMPDIR"]))
 
 
 def _empty(path: Path) -> bool:
@@ -677,7 +684,7 @@ def _prereq_run(
     case: str,
     project: Path,
     lang: str,
-) -> subprocess.CompletedProcess[str]:
+) -> InstallRun:
     extra = {"BOB_LANG": lang} if lang == "pt-BR" else {}
     cwd = project
     drop: tuple[str, ...] = ()
@@ -857,8 +864,8 @@ def test_help_in_both_languages(tmp_path: Path, args: tuple[str, ...], lang: str
     assert result.returncode == 0
     assert result.stdout == "\n".join(_help_lines(lang)) + "\n"
     assert result.stderr == ""
-    assert _empty(result.home)  # type: ignore[attr-defined]
-    assert _empty(result.tmpdir)  # type: ignore[attr-defined]
+    assert _empty(result.home)
+    assert _empty(result.tmpdir)
 
 
 @pytest.mark.parametrize(
@@ -925,8 +932,8 @@ def test_failed_prerequisite_writes_nothing(
     assert result.returncode == 4
     assert result.stderr == _prereq_message(lang, case, git_project) + "\n"
     assert _lines(result.stdout) == _progress_before(case)
-    assert _empty(result.home)  # type: ignore[attr-defined]
-    assert _empty(result.tmpdir)  # type: ignore[attr-defined]
+    assert _empty(result.home)
+    assert _empty(result.tmpdir)
     assert _digest(git_project) == before
 
 
@@ -939,8 +946,8 @@ def test_missing_sha_tool(git_project: Path, tmp_path: Path) -> None:
     )
     assert result.returncode == 4
     assert result.stderr == _msg("en", "tool_missing", name="sha256sum") + "\n"
-    assert _empty(result.home)  # type: ignore[attr-defined]
-    assert _empty(result.tmpdir)  # type: ignore[attr-defined]
+    assert _empty(result.home)
+    assert _empty(result.tmpdir)
     assert _digest(git_project) == before
 
 
@@ -967,8 +974,8 @@ def test_full_install_via_the_mirror(
         / "v9.9.9"
         / "bob_quality-9.9.9-py3-none-any.whl"
     )
-    _assert_layout(result.home, "9.9.9", wheel)  # type: ignore[attr-defined]
-    assert _empty(result.tmpdir)  # type: ignore[attr-defined]
+    _assert_layout(result.home, "9.9.9", wheel)
+    assert _empty(result.tmpdir)
     assert _digest(git_project) == before
     assert requests == [
         ("GET", "/api/releases/latest", 200),
@@ -1022,12 +1029,12 @@ def test_second_run_reuses_the_venv(
     env = {"BOB_RELEASES_URL": base + "/", "FAKE_BOB_LOG": str(tmp_path / "bob.log")}
     first = _run(git_project, env)
     assert first.returncode == 0, first.stderr
-    root = _bob_root(first.home)  # type: ignore[attr-defined]
+    root = _bob_root(first.home)
     binary = root / "versions" / "9.9.9" / "venv" / "bin" / "python"
     marker = root / "versions" / "9.9.9" / ".complete"
     inode = binary.stat().st_ino
     modified = marker.stat().st_mtime_ns
-    second = _run(git_project, {**env, "HOME": str(first.home)})  # type: ignore[attr-defined]
+    second = _run(git_project, {**env, "HOME": str(first.home)})
     assert second.returncode == 0, second.stderr
     assert binary.stat().st_ino == inode
     assert marker.stat().st_mtime_ns == modified
@@ -1062,9 +1069,9 @@ def test_tampered_wheel_exits_4_and_creates_no_version(
     wheel = "bob_quality-9.9.9-py3-none-any.whl"
     assert result.returncode == 4
     assert result.stderr == _msg("en", "integrity", file=wheel) + "\n"
-    assert not _bob_root(result.home).exists()  # type: ignore[attr-defined]
+    assert not _bob_root(result.home).exists()
     assert not log.exists()
-    assert _empty(result.tmpdir)  # type: ignore[attr-defined]
+    assert _empty(result.tmpdir)
     assert _digest(git_project) == before
 
 
@@ -1085,7 +1092,7 @@ def test_missing_wheel_line_is_an_integrity_failure(
     wheel = "bob_quality-9.9.9-py3-none-any.whl"
     assert result.returncode == 4
     assert result.stderr == _msg("en", "integrity", file=wheel) + "\n"
-    assert not _bob_root(result.home).exists()  # type: ignore[attr-defined]
+    assert not _bob_root(result.home).exists()
     assert not log.exists()
 
 
@@ -1106,7 +1113,7 @@ def test_bob_version_pins_the_tag(
     )
     assert result.returncode == 0, result.stderr
     assert "install: versão: v9.9.8" in _lines(result.stdout)
-    root = _bob_root(result.home)  # type: ignore[attr-defined]
+    root = _bob_root(result.home)
     assert (root / "versions" / "9.9.8").is_dir()
     assert not any(path == "/api/releases/latest" for _method, path, _code in requests)
 
@@ -1116,7 +1123,7 @@ def test_invalid_bob_version(git_project: Path, value: str) -> None:
     result = _run(git_project, {"BOB_VERSION": value})
     assert result.returncode == 4
     assert result.stderr == _msg("en", "version_invalid", value=value) + "\n"
-    assert not _bob_root(result.home).exists()  # type: ignore[attr-defined]
+    assert not _bob_root(result.home).exists()
 
 
 @pytest.mark.parametrize(
@@ -1127,7 +1134,7 @@ def test_releases_url_must_be_https_or_loopback(git_project: Path, url: str) -> 
     result = _run(git_project, {"BOB_RELEASES_URL": url})
     assert result.returncode == 4
     assert result.stderr == _msg("en", "url_not_allowed", url=url) + "\n"
-    assert _empty(result.tmpdir)  # type: ignore[attr-defined]
+    assert _empty(result.tmpdir)
 
 
 def test_api_error_says_try_again_later(
@@ -1168,7 +1175,7 @@ def test_missing_asset_says_release_incomplete(
         tag="v9.9.9",
         asset="bob_quality-9.9.9-py3-none-any.whl",
     ) + "\n"
-    assert not _bob_root(result.home).exists()  # type: ignore[attr-defined]
+    assert not _bob_root(result.home).exists()
 
 
 def test_pip_failure_removes_the_version(
@@ -1185,7 +1192,7 @@ def test_pip_failure_removes_the_version(
     result = _run(git_project, {"BOB_RELEASES_URL": base})
     assert result.returncode == 4
     assert _lines(result.stderr)[-1] == _msg("en", "pip_failed")
-    root = _bob_root(result.home)  # type: ignore[attr-defined]
+    root = _bob_root(result.home)
     assert not (root / "versions" / "9.9.9").exists()
     assert not (root / "current").exists()
 
@@ -1219,8 +1226,8 @@ def test_relative_bob_home_fails_before_writing(git_project: Path) -> None:
     result = _run(git_project, {"BOB_HOME": "rel"})
     assert result.returncode == 4
     assert result.stderr == _msg("en", "bob_home_relative", value="rel") + "\n"
-    assert _empty(result.home)  # type: ignore[attr-defined]
-    assert _empty(result.tmpdir)  # type: ignore[attr-defined]
+    assert _empty(result.home)
+    assert _empty(result.tmpdir)
 
 
 def test_curl_pipe_sh_works(
