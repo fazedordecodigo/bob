@@ -52,11 +52,10 @@ def run_lizard_csv(
     exclude: list[str],
     language: str = "python",
 ) -> str:
-    paths, patterns = _lizard_selection(include, exclude)
     args = [sys.executable, "-m", "lizard", "--csv", "-l", language]
-    for pattern in patterns:
-        args.extend(["-x", pattern])
-    args.extend(paths)
+    for pattern in exclude:
+        args.extend(["-x", f"{pattern}/*"])
+    args.extend(include or ["."])
     return _run(args, cwd)
 
 
@@ -74,19 +73,14 @@ def lizard_source_files(
     language: str = "python",
 ) -> list[str]:
     """Os arquivos que `run_lizard_csv` mediria, na mesma ordem, sem tokenizar nenhum."""
-    paths, patterns = _lizard_selection(include, exclude)
-    raw = _run([sys.executable, "-c", _LIZARD_FILES, json.dumps([paths, patterns, [language]])], cwd)
+    patterns = [f"{pattern}/*" for pattern in exclude]
+    selection = json.dumps([list(include) or ["."], patterns, [language]])
+    raw = _run([sys.executable, "-c", _LIZARD_FILES, selection], cwd)
     try:
         listed = json.loads(raw)
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
     return [str(item) for item in listed]
-
-
-def _lizard_selection(
-    include: Sequence[str], exclude: Sequence[str]
-) -> tuple[list[str], list[str]]:
-    return list(include) or ["."], [f"{pattern}/*" for pattern in exclude]
 
 
 @dataclass(frozen=True)
