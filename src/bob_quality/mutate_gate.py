@@ -7,10 +7,11 @@ from typing import Literal
 from bob_quality.config import Config
 from bob_quality.exit_codes import PASSED, UNWAIVED_SURVIVOR
 from bob_quality.messages import Text, msg
-from bob_quality.models import GateResult, SurvivorRow
+from bob_quality.models import GateResult, MutationSummary, NoCoverage, SurvivorRow, UncoveredFunction
 from bob_quality.mutate import MutationOutcome, _passing_result, run_mutation_gate
 from bob_quality.stryker_gate import run_typescript_mutation
 
+_LabelKey = Literal["remutated", "reused"]
 _SummaryKey = Literal["remutated", "reused", "no_coverage"]
 
 
@@ -57,7 +58,7 @@ def _merge(
         return typescript
     code = _worse(python.exit_code, typescript.exit_code)
     survivors = [*python.survivors, *typescript.survivors]
-    summary = {
+    summary: MutationSummary = {
         "remutated": [*_labels(python, "remutated"), *_labels(typescript, "remutated")],
         "reused": [*_labels(python, "reused"), *_labels(typescript, "reused")],
         "no_coverage": _merge_no_coverage(
@@ -96,7 +97,7 @@ def _note_skip(result: GateResult, skip: Text | None) -> GateResult:
     return GateResult("mutate", result.status, msg("probe.joined", first=result.reason, second=note))
 
 
-def _coverage_exit(code: int, summary: dict[str, object]) -> int:
+def _coverage_exit(code: int, summary: MutationSummary) -> int:
     if code != PASSED:
         return code
     uncovered = summary.get("no_coverage")
@@ -113,7 +114,7 @@ def _merged_result(
     typescript: MutationOutcome,
     code: int,
     survivors: list[SurvivorRow],
-    summary: dict[str, object],
+    summary: MutationSummary,
 ) -> GateResult:
     if code == UNWAIVED_SURVIVOR and _has_unwaived(survivors):
         return _unwaived_result(survivors)
@@ -155,7 +156,7 @@ def _one_hard(side: MutationOutcome) -> GateResult:
     return GateResult("mutate", side.result.status, side.result.reason)
 
 
-def _merge_no_coverage(parts: list[object]) -> dict[str, object]:
+def _merge_no_coverage(parts: list[object]) -> NoCoverage:
     totals: dict[tuple[str, str], int] = {}
     for part in parts:
         _add_coverage_part(totals, part)
@@ -187,16 +188,16 @@ def _coverage_count(value: object) -> int:
     return int(value or 0)
 
 
-def _coverage_body(totals: dict[tuple[str, str], int]) -> dict[str, object]:
+def _coverage_body(totals: dict[tuple[str, str], int]) -> NoCoverage:
     ordered = sorted(totals, key=lambda key: (-totals[key], key[0], key[1]))
-    functions = [
+    functions: list[UncoveredFunction] = [
         {"file": file, "function": function, "count": totals[(file, function)]}
         for file, function in ordered
     ]
     return {"total": sum(totals.values()), "functions": functions}
 
 
-def _labels(outcome: MutationOutcome, key: _SummaryKey) -> list[object]:
+def _labels(outcome: MutationOutcome, key: _LabelKey) -> list[str]:
     value = outcome.summary[key]
     if isinstance(value, list):
         return list(value)

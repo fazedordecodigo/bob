@@ -303,8 +303,8 @@ def _absorb_rest(
         _record(state, result, code, versions)
         return
     if gate == "typing":
-        result, code, versions, found = run_typing_gate(cwd, config, diff_lines)
-        state.typing = found
+        result, code, versions, typing = run_typing_gate(cwd, config, diff_lines)
+        state.typing = typing
         _record(state, result, code, versions)
         return
     if gate == "secrets":
