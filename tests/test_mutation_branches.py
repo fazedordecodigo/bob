@@ -1525,12 +1525,16 @@ def test_report_retry_passes_the_diff_on_both_reads(
 
     monkeypatch.setattr(stryker_gate, "_read_report", read)
 
+    waivers: list[Waiver] = []
+
     stryker_gate._report_or_retry(
-        tmp_path, report, incremental, ["npx"], [span], diff, _VERSIONS, [_WAIVER], []
+        tmp_path, report, incremental, ["npx"], [span], diff, _VERSIONS, [_WAIVER], waivers
     )
 
     assert seen[0][4] is diff
     assert seen[1][4] is diff
+    assert seen[0][7] is waivers
+    assert seen[1][7] is waivers
 
 
 def test_read_report_passes_the_diff_into_from_report(
