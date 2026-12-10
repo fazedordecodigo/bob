@@ -44,7 +44,7 @@ class ChurnWindow:
 class FileChurn:
     path: str
     commits: int
-    relative: float | None
+    changed_ratio: float | None
 
 
 @dataclass(frozen=True)
@@ -131,7 +131,7 @@ def measure_churn(
             FileChurn(
                 path,
                 _commit_count(logged),
-                _relative(cwd, path, changed_lines[path]),
+                _changed_ratio(cwd, path, changed_lines[path]),
             )
         )
     return ChurnMeasured(
@@ -197,7 +197,7 @@ def _commit_count(stdout: str) -> int:
     return sum(1 for line in stdout.splitlines() if _COMMIT_LINE.fullmatch(line))
 
 
-def _relative(cwd: Path, path: str, changed: set[int]) -> float | None:
+def _changed_ratio(cwd: Path, path: str, changed: set[int]) -> float | None:
     try:
         text = (cwd / path).read_bytes().decode()
     except (OSError, UnicodeError):

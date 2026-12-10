@@ -417,7 +417,7 @@ def _churn_json(section: ChurnSection) -> dict[str, object]:
             "window_days": section.window.days,
             "ends_on": section.window.ends_on.isoformat(),
             "files": [
-                {"path": item.path, "commits": item.commits, "relative": item.relative}
+                {"path": item.path, "commits": item.commits, "relative": item.changed_ratio}
                 for item in section.files
             ],
             "hotspots": [
@@ -473,7 +473,7 @@ def _measured_churn_lines(section: ChurnMeasured) -> list[Text]:
                 "report.churn_file_row",
                 path=item.path,
                 commits=item.commits,
-                relative=_relative_text(item.relative),
+                relative=_changed_ratio_text(item.changed_ratio),
             )
             for item in section.files
         )
@@ -489,7 +489,7 @@ def _measured_churn_lines(section: ChurnMeasured) -> list[Text]:
     return lines
 
 
-def _relative_text(value: float | None) -> Text:
+def _changed_ratio_text(value: float | None) -> Text:
     if value is None:
         return msg("report.churn_relative_missing")
     return f"{value:.4f}"

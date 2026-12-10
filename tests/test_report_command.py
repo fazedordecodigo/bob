@@ -976,7 +976,7 @@ def test_report_renders_saved_churn(tmp_path: Path) -> None:
         "|---|---|---:|---:|---:|\n"
         "| `add` | `src/app.py:4` | 2 | 3 | 6 |\n"
     ) in markdown
-    assert [item.relative for item in loaded.churn.files] == [0.5, None, None]
+    assert [item.changed_ratio for item in loaded.churn.files] == [0.5, None, None]
 
 
 def test_report_renders_saved_cognitive(tmp_path: Path) -> None:
