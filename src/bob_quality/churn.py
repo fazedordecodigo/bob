@@ -216,21 +216,18 @@ def _window_commits(
         line.split()
         for line in _run(cwd, _window_argv(commit, since)).decode().splitlines()
     ]
-    feed = [
-        f"{sha} {parent}" if parent else sha
-        for sha, _, *parents in listed
-        for parent in parents or [""]
-    ]
-    heads = [line.split(" ")[0] for line in feed]
-    sides = iter(_parse_sides(_run(cwd, _sides_argv(paths), feed), heads, paths))
+    feeds = [_feed(sha, parents) for sha, _, *parents in listed]
+    feed = [line for lines in feeds for line in lines]
+    sides = iter(_parse_sides(_run(cwd, _sides_argv(paths), feed), feed, paths))
     return {
-        sha: _Commit(
-            int(stamp),
-            tuple(parents),
-            tuple(next(sides) for _ in parents or [""]),
-        )
-        for sha, stamp, *parents in listed
+        sha: _Commit(int(stamp), tuple(parents), tuple(next(sides) for _ in lines))
+        for (sha, stamp, *parents), lines in zip(listed, feeds)
     }
+
+
+def _feed(sha: str, parents: list[str]) -> list[str]:
+    # Um commit raiz entra sozinho, e o --root compara com a árvore vazia.
+    return [f"{sha} {parent}" for parent in parents] or [sha]
 
 
 def _window_argv(commit: str, since: str) -> tuple[str, ...]:
@@ -253,10 +250,11 @@ def _sides_argv(paths: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _parse_sides(
-    stdout: bytes, heads: list[str], paths: tuple[str, ...]
+    stdout: bytes, feed: list[str], paths: tuple[str, ...]
 ) -> list[frozenset[str]]:
     # Com --always, cada linha da entrada abre um grupo com o sha do commit,
     # mesmo sem caminho alterado.
+    heads = [line.partition(" ")[0] for line in feed]
     groups: list[set[str]] = []
     for name in os.fsdecode(stdout).split("\0")[:-1]:
         if len(groups) < len(heads) and name == heads[len(groups)]:
