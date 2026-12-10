@@ -229,13 +229,36 @@ def test_doctor_exits_4_and_prints_install_when_a_tool_is_missing(tmp_path: Path
     ("lang", "banner", "runner_exit", "expected_exit", "found", "hint"),
     [
         ("en", "pinned", 0, 0, "pinned", ""),
-        ("en", None, 0, 4, "missing", "Install uv if needed"),
-        ("pt-BR", None, 0, 4, "ausente", "Instale o uv se necessário"),
+        ("en", None, 0, 4, "missing (uvx not found on PATH)", "Install uv if needed"),
+        (
+            "pt-BR",
+            None,
+            0,
+            4,
+            "ausente (uvx não encontrado no PATH)",
+            "Instale o uv se necessário",
+        ),
         ("en", "9.9.9", 0, 4, "9.9.9", "Install uv if needed"),
-        ("en", "pinned", 1, 4, "missing", "Install uv if needed"),
-        ("en", "uv reports version 1.2.3", 0, 4, "missing", "Install uv if needed"),
-        ("en", "\\377", 0, 4, "missing", "Install uv if needed"),
-        ("en", "timeout", 0, 4, "missing", "Install uv if needed"),
+        ("en", "pinned", 1, 4, "missing (exit 1)", "Install uv if needed"),
+        ("pt-BR", "pinned", 1, 4, "ausente (código de saída 1)", "Instale o uv se necessário"),
+        (
+            "en",
+            "uv reports version 1.2.3",
+            0,
+            4,
+            "missing (unexpected output: uv reports version 1.2.3)",
+            "Install uv if needed",
+        ),
+        ("en", "\\377", 0, 4, "missing (output is not UTF-8)", "Install uv if needed"),
+        ("en", "timeout", 0, 4, "missing (timed out after 60 s)", "Install uv if needed"),
+        (
+            "pt-BR",
+            "timeout",
+            0,
+            4,
+            "ausente (tempo esgotado após 60 s)",
+            "Instale o uv se necessário",
+        ),
     ],
 )
 def test_doctor_reports_semgrep_run_by_uvx(
@@ -298,6 +321,51 @@ def test_doctor_reports_semgrep_run_by_uvx(
         assert f"uvx {args}" in captured.out
     else:
         assert "Install uv" not in captured.out
+
+
+@pytest.mark.parametrize(
+    ("error", "detail"),
+    [
+        (
+            subprocess.CalledProcessError(
+                2,
+                ["uvx"],
+                output=b"",
+                stderr=b"  error: Failed to fetch\n\n  https://user:s3cret@pypi.example/simple  \n",
+            ),
+            "exit 2: error: Failed to fetch | https://[REDACTED]@pypi.example/simple",
+        ),
+        (
+            subprocess.CalledProcessError(2, ["uvx"], output=b"", stderr=b"x" * 500),
+            "exit 2: " + "x" * 197 + "...",
+        ),
+        (subprocess.CalledProcessError(3, ["uvx"], output=b"", stderr=b" \n"), "exit 3"),
+        (PermissionError(13, "Permission denied"), "PermissionError: [Errno 13] Permission denied"),
+    ],
+)
+def test_semgrep_version_keeps_the_failure_detail(
+    monkeypatch: pytest.MonkeyPatch, error: BaseException, detail: str
+) -> None:
+    def fail(_command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        raise error
+
+    monkeypatch.setattr(doctor.subprocess, "run", fail)
+    probe = doctor._semgrep_version(["uvx"])
+
+    assert probe.version is None
+    assert probe.failure is not None
+    assert t("en", "doctor.missing_because", detail=probe.failure) == f"missing ({detail})"
+
+
+def test_semgrep_version_reports_empty_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    def empty(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(command, 0, stdout=b"  \n", stderr=b"")
+
+    monkeypatch.setattr(doctor.subprocess, "run", empty)
+    probe = doctor._semgrep_version(["uvx"])
+
+    assert probe.version is None
+    assert t("pt-BR", "doctor.missing_because", detail=probe.failure) == "ausente (saída vazia)"
 
 
 def test_doctor_follows_language_in_bob_yaml(tmp_path: Path) -> None:

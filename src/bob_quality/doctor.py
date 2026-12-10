@@ -37,6 +37,9 @@ _PRERELEASE = r"[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*"
 _VERSION = re.compile(rf"\d+\.\d+(?:\.\d+)?(?:-{_PRERELEASE})?")
 _NODE_RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _SELF = "bob-quality"
+_SEMGREP_TIMEOUT = 60
+_EXCERPT_LIMIT = 200
+_URL_USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@]+@")
 
 
 class NodeVersion(NamedTuple):
@@ -354,28 +357,80 @@ def _binary_install(pin: BinaryPin) -> Text:
 
 def _assess_semgrep() -> _PinRow:
     command = semgrep_command("--version")
-    found = _semgrep_version(command)
-    line = msg("doctor.version", name="semgrep", expected=SEMGREP_VERSION, found=_shown(found))
+    probe = _semgrep_version(command)
+    found = probe.version
+    line = msg(
+        "doctor.version",
+        name="semgrep",
+        expected=SEMGREP_VERSION,
+        found=_shown_probe(probe),
+    )
     ok = found == SEMGREP_VERSION
     install = None if ok else msg("doctor.install_semgrep", command=shlex.join(command))
     return _PinRow(line, ok, install)
 
 
-def _semgrep_version(command: list[str]) -> str | None:
+class _SemgrepProbe(NamedTuple):
+    version: str | None
+    failure: Text | None = None
+
+
+def _semgrep_version(command: list[str]) -> _SemgrepProbe:
     try:
         completed = subprocess.run(
             command,
             check=True,
             capture_output=True,
             stdin=subprocess.DEVNULL,
-            timeout=60,
+            timeout=_SEMGREP_TIMEOUT,
         )
         version = completed.stdout.decode().strip()
-    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
-        return None
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as exc:
+        return _SemgrepProbe(None, _semgrep_failure(exc, command[0]))
     if _VERSION.fullmatch(version) is None:
-        return None
-    return version
+        return _SemgrepProbe(None, _unexpected_output(version))
+    return _SemgrepProbe(version)
+
+
+def _semgrep_failure(exc: BaseException, runner: str) -> Text:
+    if isinstance(exc, subprocess.CalledProcessError):
+        return _exit_failure(exc.returncode, exc.stderr)
+    if isinstance(exc, subprocess.TimeoutExpired):
+        return msg("doctor.semgrep_timeout", seconds=_SEMGREP_TIMEOUT)
+    if isinstance(exc, FileNotFoundError):
+        return msg("doctor.semgrep_not_found", runner=runner)
+    if isinstance(exc, UnicodeDecodeError):
+        return msg("doctor.semgrep_not_utf8")
+    return _excerpt(f"{type(exc).__name__}: {exc}")
+
+
+def _exit_failure(code: int, stderr: bytes | None) -> Text:
+    excerpt = _excerpt((stderr or b"").decode(errors="replace"))
+    if not excerpt:
+        return msg("doctor.semgrep_exit", code=code)
+    return msg("doctor.semgrep_exit_stderr", code=code, stderr=excerpt)
+
+
+def _unexpected_output(output: str) -> Text:
+    excerpt = _excerpt(output)
+    if not excerpt:
+        return msg("doctor.semgrep_empty_output")
+    return msg("doctor.semgrep_unexpected_output", output=excerpt)
+
+
+def _excerpt(text: str) -> str:
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    compact = " | ".join(line for line in lines if line)
+    redacted = _URL_USERINFO.sub(r"\1[REDACTED]@", compact)
+    if len(redacted) <= _EXCERPT_LIMIT:
+        return redacted
+    return redacted[: _EXCERPT_LIMIT - 3] + "..."
+
+
+def _shown_probe(probe: _SemgrepProbe) -> Text:
+    if probe.failure is None:
+        return _shown(probe.version)
+    return msg("doctor.missing_because", detail=probe.failure)
 
 
 def _shown(found: str | None) -> Text:
