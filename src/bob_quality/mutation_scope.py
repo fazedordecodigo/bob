@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import io
 import os
+import re
 import subprocess
 from collections.abc import Iterator, Sequence
 from copy import copy
@@ -19,6 +20,7 @@ _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _Node = TypeVar("_Node", bound=ast.AST)
 _SUITES = ("body", "orelse", "finalbody", "handlers", "cases")
 _Position = tuple[tuple[str, str, int], ...]
+_BATCH_HEADER = re.compile(rb"(\d+) (\w+)\n")
 
 
 def mutation_lines(
@@ -93,12 +95,12 @@ def _blobs(cwd: Path, objects: Sequence[str]) -> list[bytes | None]:
 def _batch_contents(output: bytes) -> Iterator[bytes | None]:
     stream = io.BytesIO(output)
     while header := stream.readline():
-        size, _, kind = header.partition(b" ")
-        if not size.isdigit():
+        found = _BATCH_HEADER.fullmatch(header)
+        if found is None:
             yield None
             continue
-        content = stream.read(int(size) + 1)
-        yield content[:-1] if kind == b"blob\n" else None
+        content = stream.read(int(found[1]) + 1)
+        yield content[:-1] if found[2] == b"blob" else None
 
 
 def _text(blob: bytes) -> str:

@@ -352,6 +352,15 @@ def test_blobs_fall_back_to_none_without_a_readable_batch(tmp_path: Path) -> Non
     assert mutation_scope._blobs(tmp_path, []) == []
 
 
+def test_new_source_without_ancestor_blob_keeps_its_scope(scope_repo: Path) -> None:
+    file = "src/app/guard.py"
+    source = "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    import os\n"
+    commit_on_branch(scope_repo, "edit", file, source, "new")
+    lines = {file: {1, 3, 4}}
+
+    assert mutation_scope.mutation_lines(scope_repo, "main", lines, ()) == lines
+
+
 def test_text_matches_universal_newlines() -> None:
     assert mutation_scope._text(b"a\r\nb\rc\n") == "a\nb\nc\n"
 
