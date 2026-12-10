@@ -7,7 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from bob_quality.tools import PythonStarted, ToolError, _coverage_rc, _ensure_combined, _run
+from bob_quality.tools import (
+    PythonStarted,
+    ToolError,
+    _command_label,
+    _coverage_rc,
+    _ensure_combined,
+    _failure_detail,
+    _run,
+)
 from helpers import in_both
 
 
@@ -20,27 +28,73 @@ def test_missing_executable_names_the_tool(tmp_path: Path) -> None:
     assert in_both(caught.value) == (f"missing tool: {missing}", f"ferramenta ausente: {missing}")
 
 
-def test_failure_prefers_stderr_over_stdout() -> None:
+def test_failure_names_the_tool_and_exit_code_and_prefers_stderr() -> None:
     with pytest.raises(ToolError) as caught:
         _run([sys.executable, "-c", "print('out'); raise SystemExit('err')"], cwd=None)
 
-    assert str(caught.value) == "err\n"
+    tool = Path(sys.executable).name
+    assert in_both(caught.value) == (
+        f"{tool} exited 1: err",
+        f"{tool} saiu com código 1: err",
+    )
 
 
 def test_failure_without_stderr_keeps_stdout() -> None:
     with pytest.raises(ToolError) as caught:
         _run([sys.executable, "-c", "print('out'); raise SystemExit(3)"], cwd=None)
 
-    assert str(caught.value) == "out\n"
+    assert in_both(caught.value)[0] == f"{Path(sys.executable).name} exited 3: out"
 
 
-def test_silent_failure_names_the_command_and_exit_status() -> None:
-    args = [sys.executable, "-c", "raise SystemExit(3)"]
+def test_silent_failure_still_names_the_command_and_exit_code() -> None:
+    with pytest.raises(ToolError) as caught:
+        _run([sys.executable, "-c", "raise SystemExit(3)"], cwd=None)
+
+    tool = Path(sys.executable).name
+    assert in_both(caught.value) == (
+        f"{tool} exited 3: no output",
+        f"{tool} saiu com código 3: sem saída",
+    )
+
+
+def test_python_module_failure_names_the_module_and_subcommand(tmp_path: Path) -> None:
+    rc = tmp_path / "missing.rc"
 
     with pytest.raises(ToolError) as caught:
-        _run(args, cwd=None)
+        _run([sys.executable, "-m", "coverage", "json", "--rcfile", str(rc)], cwd=tmp_path)
 
-    assert str(caught.value) == f"Command '{args}' returned non-zero exit status 3."
+    assert in_both(caught.value)[0].startswith("coverage json exited ")
+
+
+def test_long_failure_output_keeps_only_the_tail() -> None:
+    script = "import sys; sys.stderr.write('x' * 1000 + ' END'); raise SystemExit(2)"
+
+    with pytest.raises(ToolError) as caught:
+        _run([sys.executable, "-c", script], cwd=None)
+
+    detail = in_both(caught.value)[0].split(": ", 1)[1]
+    assert detail.startswith("…")
+    assert detail.endswith(" END")
+    assert len(detail) == 401
+
+
+@pytest.mark.parametrize(
+    ("args", "label"),
+    [
+        (["/usr/bin/python3", "-m", "lizard"], "lizard"),
+        (["/usr/bin/python3", "-m", "lizard", "--csv", "src"], "lizard"),
+        (["/usr/bin/python3", "-m", "coverage", "combine", "--rcfile", "x"], "coverage combine"),
+        (["/opt/bin/git", "ls-files", "-z"], "git ls-files"),
+        (["/opt/bin/tool", "--version"], "tool"),
+        (["tool"], "tool"),
+    ],
+)
+def test_command_label_names_the_tool_and_its_subcommand(args: list[str], label: str) -> None:
+    assert _command_label(args) == label
+
+
+def test_failure_detail_keeps_output_up_to_the_limit_whole() -> None:
+    assert _failure_detail("a  b\n" + "x" * 396) == "a b " + "x" * 396
 
 
 def test_success_runs_in_cwd_with_the_extra_env_and_joins_both_streams(tmp_path: Path) -> None:

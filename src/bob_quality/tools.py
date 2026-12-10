@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bob_quality.exit_codes import pytest_passed
-from bob_quality.messages import msg
+from bob_quality.messages import Text, msg
 
 
 class ToolError(Exception):
@@ -174,5 +174,36 @@ def _run(
     except FileNotFoundError as exc:
         raise ToolError(msg("tool.missing", tool=args[0])) from exc
     except subprocess.CalledProcessError as exc:
-        raise ToolError(exc.stderr or exc.stdout or str(exc)) from exc
+        failed = msg(
+            "tool.failed",
+            tool=_command_label(args),
+            code=exc.returncode,
+            detail=_failure_detail(exc.stderr or exc.stdout or ""),
+        )
+        raise ToolError(failed) from exc
     return completed.stdout + completed.stderr
+
+
+_DETAIL_LIMIT = 400
+
+
+def _command_label(args: Sequence[str]) -> str:
+    """`python -m coverage json ...` vira `coverage json`; o resto cita o executável."""
+    if len(args) >= 3 and args[1] == "-m":
+        head = [args[2]]
+        rest = args[3:]
+    else:
+        head = [Path(args[0]).name]
+        rest = args[1:]
+    if rest and not rest[0].startswith("-"):
+        head.append(rest[0])
+    return " ".join(head)
+
+
+def _failure_detail(output: str) -> Text:
+    compact = " ".join(output.split())
+    if not compact:
+        return msg("tool.no_output")
+    if len(compact) > _DETAIL_LIMIT:
+        return "…" + compact[-_DETAIL_LIMIT:]
+    return compact
