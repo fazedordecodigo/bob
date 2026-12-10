@@ -11,7 +11,7 @@ import pytest
 
 from bob_quality.churn import ChurnUnavailable
 from bob_quality.cli import main
-from bob_quality.report import load_saved_report, to_json
+from bob_quality.report import _os_detail, load_saved_report, to_json
 
 
 def _invoke(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -449,7 +449,7 @@ def test_invalid_report_does_not_truncate_an_existing_file(tmp_path: Path) -> No
     result = _invoke(tmp_path, "report")
 
     assert result.returncode == 4
-    assert result.stderr == f"invalid report: {saved}\n"
+    assert result.stderr == f"invalid report: {saved} (must be an object)\n"
     assert destination.read_text() == "keep\n"
     assert not (tmp_path / ".bob" / "report.md.tmp").exists()
 
@@ -1037,196 +1037,216 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "payload",
+    ("payload", "problem"),
     [
-        "not-json",
-        {"schema_version": 2},
-        {**_MINIMAL, "schema_version": True},
-        {**_MINIMAL, "exit_code": 9},
-        {**_MINIMAL, "exit_code": True},
-        {**_MINIMAL, "exit_code": 1.5},
-        {key: value for key, value in _MINIMAL.items() if key != "commit"},
-        {**_MINIMAL, "gates": [{"name": "crap", "status": "nope"}]},
-        {**_MINIMAL, "gates": [{"name": 1, "status": "passed"}]},
-        {**_MINIMAL, "gates": [{"status": "passed"}]},
-        {**_MINIMAL, "gates": "crap"},
-        {**_MINIMAL, "focus": [{"risk": 1}]},
-        {**_MINIMAL, "top_crap": [{"name": "add"}]},
-        {**_MINIMAL, "clones": [{"first_file": "a.py"}]},
-        {**_MINIMAL, "tool_versions": {"lizard": 1}},
-        {**_MINIMAL, "mutation": []},
-        {**_MINIMAL, "mutation": {"no_coverage": {"total": "1", "functions": []}}},
-        {**_MINIMAL, "dependencies": [{"origin": "app"}]},
-        {**_MINIMAL, "old_debt": [{"name": "legacy"}]},
-        {**_MINIMAL, "survivors": [{"id": "x"}]},
-        {**_MINIMAL, "focus": [{"file": "app.py"}]},
-        {**_MINIMAL, "focus": [{"file": "app.py", "risk": 12, "clone": "false"}]},
-        {**_MINIMAL, "focus": [{"file": "app.py", "risk": 12, "clone": 0}]},
-        {**_MINIMAL, "focus": [{"file": "app.py", "risk": 12, "clone": None}]},
-        {**_MINIMAL, "gates": [{"name": "crap", "status": "passed", "reason": 1}]},
-        {**_MINIMAL, "gates": [1]},
-        {**_MINIMAL, "top_crap": [_metric(coverage=True)]},
-        {**_MINIMAL, "top_crap": [_metric(cc="2")]},
-        {**_MINIMAL, "top_crap": [_metric(crap=None)]},
-        {**_MINIMAL, "top_crap": [_metric(delta="up")]},
-        {**_MINIMAL, "top_crap": [_metric(start_line=True)]},
-        {**_MINIMAL, "old_debt": [{"name": "legacy", "file": "old.py", "start_line": 9}]},
-        {**_MINIMAL, "dependencies": [{"origin": "app", "destination": "core"}]},
-        {**_MINIMAL, "clones": [{**_CLONE, "tokens": "10"}]},
-        {**_MINIMAL, "clones": [{**_CLONE, "similarity": "high"}]},
-        {**_MINIMAL, "clones": [{**_CLONE, "kind": None}]},
-        {**_MINIMAL, "mutation": {"no_coverage": 1}},
-        {**_MINIMAL, "mutation": {"no_coverage": {"total": 1, "functions": [{"file": "a.py"}]}}},
-        {**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py"}]},
-        {**_MINIMAL, "tool_versions": []},
-        {**_MINIMAL, "dead_code": "nope"},
-        {**_MINIMAL, "secrets": "nope"},
-        {**_MINIMAL, "security": "nope"},
-        {**_MINIMAL, "security": {}},
-        {**_MINIMAL, "security": {"findings": []}},
-        {**_MINIMAL, "security": {"unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [], "unmeasured": [1]}},
-        {**_MINIMAL, "security": {"findings": [], "unmeasured": "nope"}},
-        {**_MINIMAL, "security": {"findings": {}, "unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [_finding(disposition="nope")], "unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [_finding(waiver="because")], "unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [_finding(disposition="waived", waiver="")], "unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [_finding(disposition="waived", waiver=None)], "unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [_finding(line="4")], "unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [_finding(tool=1)], "unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [_finding(rule=1)], "unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [_finding(file=1)], "unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [_finding(end_line="4")], "unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [_finding(severity=1)], "unmeasured": []}},
-        {**_MINIMAL, "security": {"findings": [_finding(disposition=["fail"])], "unmeasured": []}},
-        {**_MINIMAL, "supply": "nope"},
-        {**_MINIMAL, "supply": {}},
-        {**_MINIMAL, "supply": {"measured": [], "skipped": []}},
-        {**_MINIMAL, "supply": {"measured": [], "findings": []}},
-        {**_MINIMAL, "supply": {"skipped": [], "findings": []}},
-        {**_MINIMAL, "supply": {"measured": "python", "skipped": [], "findings": []}},
-        {**_MINIMAL, "supply": {"measured": [1], "skipped": [], "findings": []}},
-        {**_MINIMAL, "supply": {"measured": ["nope"], "skipped": [], "findings": []}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [1], "findings": []}},
-        {**_MINIMAL, "supply": {"measured": [], "skipped": ["nope"], "findings": []}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": {}}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(kind="nope")]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(effect="warn")]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(effect="waived", waiver="")]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(effect="waived", waiver=None)]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(waiver="because")]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(name=1)]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(index="crates")]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(index=1)]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(file=1)]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(line="14")]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "undeclared", "file": 1, "module": "requests", "line": 3, "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "undeclared", "file": "src/app.py", "module": 1, "line": 3, "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "undeclared", "file": "src/app.py", "module": "requests", "line": "3", "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": 1, "index": "npm", "name": "left", "severity": "HIGH", "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": 1, "name": "left", "severity": "HIGH", "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "crates", "name": "left", "severity": "HIGH", "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "npm", "name": 1, "severity": "HIGH", "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "npm", "name": "left", "severity": 1, "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "npm", "name": "left", "severity": "EXTREME", "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "npm", "name": "left", "severity": "HIGH", "file": 1, "line": 8, "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "npm", "name": "left", "severity": "HIGH", "file": "package.json", "line": "8", "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "nope", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "dns", "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": 1, "name": "left", "file": "pyproject.toml", "line": 6, "cause": "dns", "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "crates", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "dns", "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": 1, "file": "pyproject.toml", "line": 6, "cause": "dns", "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": 1, "line": 6, "cause": "dns", "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": "6", "cause": "dns", "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": 1, "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "nope", "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "no_severity", "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "advisory", "advisory": 1, "index": "npm", "name": "left", "file": "package.json", "line": 9, "cause": "dns", "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "advisory", "advisory": "GHSA-9", "index": "npm", "name": "left", "file": "package.json", "line": 9, "cause": 1, "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "advisory", "advisory": "GHSA-9", "index": "npm", "name": "left", "file": "package.json", "line": 9, "cause": "nope", "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "advisory", "advisory": None, "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "no_severity", "effect": "warn", "waiver": None}]}},
-        {**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "dns", "effect": "block", "waiver": None}]}},
-        {**_MINIMAL, "typing": "nope"},
-        {**_MINIMAL, "typing": {}},
-        {**_MINIMAL, "typing": {"findings": [{"file": 1, "line": 4, "code": "assignment", "disposition": "blocking", "waiver_id": "typing:x"}]}},
-        {**_MINIMAL, "typing": {"findings": [{"file": "src/app.py", "line": "4", "code": "assignment", "disposition": "blocking", "waiver_id": "typing:x"}]}},
-        {**_MINIMAL, "typing": {"findings": [{"file": "src/app.py", "line": 4, "code": 1, "disposition": "blocking", "waiver_id": "typing:x"}]}},
-        {**_MINIMAL, "typing": {"findings": [{"file": "src/app.py", "line": 4, "code": "assignment", "disposition": 1, "waiver_id": "typing:x"}]}},
-        {**_MINIMAL, "typing": {"findings": [{"file": "src/app.py", "line": 4, "code": "assignment", "disposition": "blocking", "waiver_id": 1}]}},
-        {**_MINIMAL, "typing": {"findings": "nope"}},
-        {**_MINIMAL, "secrets": [1]},
-        {**_MINIMAL, "secrets": [_secret(line=0)]},
-        {**_MINIMAL, "secrets": [_secret(line="12")]},
-        {**_MINIMAL, "secrets": [_secret(file=1)]},
-        {**_MINIMAL, "secrets": [_secret(rule_id=1)]},
-        {
-            **_MINIMAL,
-            "secrets": [
-                _secret(file="src/old.py", line=2, rule_id="generic-api-key"),
-                _secret(),
-            ],
-        },
-        {**_MINIMAL, "secrets": [_secret(), _secret()]},
-        {**_MINIMAL, "dead_code": {}},
-        {**_MINIMAL, "dead_code": {"symbols": "nope"}},
-        {**_MINIMAL, "dead_code": {"symbols": [1]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(file=1)]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(kind=1)]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(line=0)]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(line="4")]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(name=1)]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(kind="export")]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(language="ruby")]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(confidence=None)]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(confidence=101)]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(confidence=-1)]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(confidence=True)]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(language="typescript", kind="function")]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(language="typescript", kind="export", confidence=60)]}},
-        {**_MINIMAL, "dead_code": {"symbols": [_dead(waiver=1)]}},
-        {**_MINIMAL, "commit": 1},
-        {**_MINIMAL, "base": 1},
-        {**_MINIMAL, "generated_at": 1},
-        {**_MINIMAL, "reproduce": 1},
-        {**_MINIMAL, "waivers": "nope"},
-        {**_MINIMAL, "focus": "nope"},
-        {**_MINIMAL, "top_crap": "nope"},
-        {**_MINIMAL, "top_crap": [_metric(name=1)]},
-        {**_MINIMAL, "old_debt": "nope"},
-        {**_MINIMAL, "old_debt": [{"name": 1, "file": "old.py", "start_line": 9, "crap": 30}]},
-        {
-            **_MINIMAL,
-            "old_debt": [{"name": "legacy", "file": "old.py", "start_line": "9", "crap": 30}],
-        },
-        {**_MINIMAL, "dependencies": "nope"},
-        {**_MINIMAL, "dependencies": [{"origin": 1, "destination": "core", "rule": "cycle"}]},
-        {**_MINIMAL, "old_dependencies": "nope"},
-        {**_MINIMAL, "clones": "nope"},
-        {**_MINIMAL, "survivors": "nope"},
-        {**_MINIMAL, "survivors": [{"id": 1, "function": "add", "file": "app.py", "line": 4}]},
-        {
-            **_MINIMAL,
-            "survivors": [{"id": "x", "function": "add", "file": 1, "line": 4}],
-        },
-        {**_MINIMAL, "mutation": {"no_coverage": {"total": 1, "functions": "nope"}}},
-        pytest.param({**_MINIMAL, "diff_coverage": []}, id="diff-coverage-object"),
+        ("not-json", "line 1, column 1 (Expecting value)"),
+        ({"schema_version": 2}, "commit (missing)"),
+        ({**_MINIMAL, "schema_version": True}, "schema_version (must be one of 1)"),
+        ({**_MINIMAL, "exit_code": 9}, "exit_code (must be one of 0, 1, 2, 3, 4)"),
+        ({**_MINIMAL, "exit_code": True}, "exit_code (must be one of 0, 1, 2, 3, 4)"),
+        ({**_MINIMAL, "exit_code": 1.5}, "exit_code (must be one of 0, 1, 2, 3, 4)"),
+        ({key: value for key, value in _MINIMAL.items() if key != "commit"}, "commit (missing)"),
+        ({**_MINIMAL, "gates": [{"name": "crap", "status": "nope"}]}, "status (must be one of passed, warn, failed, not_run)"),
+        ({**_MINIMAL, "gates": [{"name": 1, "status": "passed"}]}, "name (must be a string)"),
+        ({**_MINIMAL, "gates": [{"status": "passed"}]}, "name (must be a string)"),
+        ({**_MINIMAL, "gates": "crap"}, "gates (must be a list)"),
+        ({**_MINIMAL, "focus": [{"risk": 1}]}, "file (must be a string)"),
+        ({**_MINIMAL, "top_crap": [{"name": "add"}]}, "file (must be a string)"),
+        ({**_MINIMAL, "clones": [{"first_file": "a.py"}]}, "second_file (must be a string)"),
+        ({**_MINIMAL, "tool_versions": {"lizard": 1}}, "tool_versions.lizard (must be a string)"),
+        ({**_MINIMAL, "mutation": []}, "mutation (must be an object)"),
+        ({**_MINIMAL, "mutation": {"no_coverage": {"total": "1", "functions": []}}}, "total (must be an integer)"),
+        ({**_MINIMAL, "dependencies": [{"origin": "app"}]}, "destination (must be a string)"),
+        ({**_MINIMAL, "old_debt": [{"name": "legacy"}]}, "file (must be a string)"),
+        ({**_MINIMAL, "survivors": [{"id": "x"}]}, "function (must be a string)"),
+        ({**_MINIMAL, "focus": [{"file": "app.py"}]}, "risk (missing)"),
+        ({**_MINIMAL, "focus": [{"file": "app.py", "risk": 12, "clone": "false"}]}, "clone (must be a boolean)"),
+        ({**_MINIMAL, "focus": [{"file": "app.py", "risk": 12, "clone": 0}]}, "clone (must be a boolean)"),
+        ({**_MINIMAL, "focus": [{"file": "app.py", "risk": 12, "clone": None}]}, "clone (must be a boolean)"),
+        ({**_MINIMAL, "gates": [{"name": "crap", "status": "passed", "reason": 1}]}, "reason (must be a string)"),
+        ({**_MINIMAL, "gates": [1]}, "gates[0] (must be an object)"),
+        ({**_MINIMAL, "top_crap": [_metric(coverage=True)]}, "coverage (must be a number)"),
+        ({**_MINIMAL, "top_crap": [_metric(cc="2")]}, "cc (must be a number)"),
+        ({**_MINIMAL, "top_crap": [_metric(crap=None)]}, "crap (must be a number)"),
+        ({**_MINIMAL, "top_crap": [_metric(delta="up")]}, "delta (must be a number)"),
+        ({**_MINIMAL, "top_crap": [_metric(start_line=True)]}, "start_line (must be an integer)"),
+        ({**_MINIMAL, "old_debt": [{"name": "legacy", "file": "old.py", "start_line": 9}]}, "crap (must be a number)"),
+        ({**_MINIMAL, "dependencies": [{"origin": "app", "destination": "core"}]}, "rule (must be a string)"),
+        ({**_MINIMAL, "clones": [{**_CLONE, "tokens": "10"}]}, "tokens (must be an integer)"),
+        ({**_MINIMAL, "clones": [{**_CLONE, "similarity": "high"}]}, "similarity (must be a number)"),
+        ({**_MINIMAL, "clones": [{**_CLONE, "kind": None}]}, "kind (must be a string)"),
+        ({**_MINIMAL, "mutation": {"no_coverage": 1}}, "no_coverage (must be an object)"),
+        ({**_MINIMAL, "mutation": {"no_coverage": {"total": 1, "functions": [{"file": "a.py"}]}}}, "function (must be a string)"),
+        ({**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py"}]}, "line (must be an integer)"),
+        ({**_MINIMAL, "tool_versions": []}, "tool_versions (must be an object)"),
+        ({**_MINIMAL, "dead_code": "nope"}, "dead_code (must have the keys symbols)"),
+        ({**_MINIMAL, "secrets": "nope"}, "secrets (must be a list)"),
+        ({**_MINIMAL, "security": "nope"}, "security (must have the keys findings, unmeasured)"),
+        ({**_MINIMAL, "security": {}}, "security (must have the keys findings, unmeasured)"),
+        ({**_MINIMAL, "security": {"findings": []}}, "security (must have the keys findings, unmeasured)"),
+        ({**_MINIMAL, "security": {"unmeasured": []}}, "security (must have the keys findings, unmeasured)"),
+        ({**_MINIMAL, "security": {"findings": [], "unmeasured": [1]}}, "unmeasured[0] (must be a string)"),
+        ({**_MINIMAL, "security": {"findings": [], "unmeasured": "nope"}}, "unmeasured (must be a list)"),
+        ({**_MINIMAL, "security": {"findings": {}, "unmeasured": []}}, "findings (must be a list)"),
+        ({**_MINIMAL, "security": {"findings": [_finding(disposition="nope")], "unmeasured": []}}, "disposition (must be one of fail, warn, off_diff, waived)"),
+        ({**_MINIMAL, "security": {"findings": [_finding(waiver="because")], "unmeasured": []}}, "waiver (must be null)"),
+        ({**_MINIMAL, "security": {"findings": [_finding(disposition="waived", waiver="")], "unmeasured": []}}, "waiver (must be a string)"),
+        ({**_MINIMAL, "security": {"findings": [_finding(disposition="waived", waiver=None)], "unmeasured": []}}, "waiver (must be a string)"),
+        ({**_MINIMAL, "security": {"findings": [_finding(line="4")], "unmeasured": []}}, "line (must be an integer)"),
+        ({**_MINIMAL, "security": {"findings": [_finding(tool=1)], "unmeasured": []}}, "tool (must be a string)"),
+        ({**_MINIMAL, "security": {"findings": [_finding(rule=1)], "unmeasured": []}}, "rule (must be a string)"),
+        ({**_MINIMAL, "security": {"findings": [_finding(file=1)], "unmeasured": []}}, "file (must be a string)"),
+        ({**_MINIMAL, "security": {"findings": [_finding(end_line="4")], "unmeasured": []}}, "end_line (must be an integer)"),
+        ({**_MINIMAL, "security": {"findings": [_finding(severity=1)], "unmeasured": []}}, "severity (must be a string)"),
+        ({**_MINIMAL, "security": {"findings": [_finding(disposition=["fail"])], "unmeasured": []}}, "disposition (must be one of fail, warn, off_diff, waived)"),
+        ({**_MINIMAL, "supply": "nope"}, "supply (must be an object)"),
+        ({**_MINIMAL, "supply": {}}, "supply.measured (missing)"),
+        ({**_MINIMAL, "supply": {"measured": [], "skipped": []}}, "supply.findings (missing)"),
+        ({**_MINIMAL, "supply": {"measured": [], "findings": []}}, "supply.skipped (missing)"),
+        ({**_MINIMAL, "supply": {"skipped": [], "findings": []}}, "supply.measured (missing)"),
+        ({**_MINIMAL, "supply": {"measured": "python", "skipped": [], "findings": []}}, "supply.measured (must be a list)"),
+        ({**_MINIMAL, "supply": {"measured": [1], "skipped": [], "findings": []}}, "supply.measured[0] (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["nope"], "skipped": [], "findings": []}}, "supply.measured (must be one of python, typescript)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [1], "findings": []}}, "supply.skipped[0] (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": [], "skipped": ["nope"], "findings": []}}, "supply.skipped (must be one of python, typescript)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": {}}}, "findings (must be a list)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(kind="nope")]}}, "kind (must be one of missing, undeclared, advisory, unverified)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(effect="warn")]}}, "effect (unexpected value)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(effect="waived", waiver="")]}}, "waiver (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(effect="waived", waiver=None)]}}, "waiver (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(waiver="because")]}}, "waiver (must be null)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(name=1)]}}, "name (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(index="crates")]}}, "index (must be one of npm, pypi)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(index=1)]}}, "index (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(file=1)]}}, "file (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [_supply_item(line="14")]}}, "line (must be an integer)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "undeclared", "file": 1, "module": "requests", "line": 3, "effect": "block", "waiver": None}]}}, "file (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "undeclared", "file": "src/app.py", "module": 1, "line": 3, "effect": "block", "waiver": None}]}}, "module (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "undeclared", "file": "src/app.py", "module": "requests", "line": "3", "effect": "block", "waiver": None}]}}, "line (must be an integer)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": 1, "index": "npm", "name": "left", "severity": "HIGH", "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}}, "advisory (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": 1, "name": "left", "severity": "HIGH", "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}}, "index (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "crates", "name": "left", "severity": "HIGH", "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}}, "index (must be one of npm, pypi)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "npm", "name": 1, "severity": "HIGH", "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}}, "name (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "npm", "name": "left", "severity": 1, "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}}, "severity (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "npm", "name": "left", "severity": "EXTREME", "file": "package.json", "line": 8, "effect": "block", "waiver": None}]}}, "severity (must be one of CRITICAL, HIGH, LOW, MODERATE)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "npm", "name": "left", "severity": "HIGH", "file": 1, "line": 8, "effect": "block", "waiver": None}]}}, "file (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "advisory", "advisory": "GHSA-1", "index": "npm", "name": "left", "severity": "HIGH", "file": "package.json", "line": "8", "effect": "block", "waiver": None}]}}, "line (must be an integer)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "nope", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "dns", "effect": "warn", "waiver": None}]}}, "question (must be one of existence, advisory)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": 1, "name": "left", "file": "pyproject.toml", "line": 6, "cause": "dns", "effect": "warn", "waiver": None}]}}, "index (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "crates", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "dns", "effect": "warn", "waiver": None}]}}, "index (must be one of npm, pypi)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": 1, "file": "pyproject.toml", "line": 6, "cause": "dns", "effect": "warn", "waiver": None}]}}, "name (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": 1, "line": 6, "cause": "dns", "effect": "warn", "waiver": None}]}}, "file (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": "6", "cause": "dns", "effect": "warn", "waiver": None}]}}, "line (must be an integer)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": 1, "effect": "warn", "waiver": None}]}}, "cause (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "nope", "effect": "warn", "waiver": None}]}}, "cause (must be one of dns, timeout, undecided)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "no_severity", "effect": "warn", "waiver": None}]}}, "cause (must be one of dns, timeout, undecided)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "advisory", "advisory": 1, "index": "npm", "name": "left", "file": "package.json", "line": 9, "cause": "dns", "effect": "warn", "waiver": None}]}}, "advisory (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "advisory", "advisory": "GHSA-9", "index": "npm", "name": "left", "file": "package.json", "line": 9, "cause": 1, "effect": "warn", "waiver": None}]}}, "cause (must be a string)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "advisory", "advisory": "GHSA-9", "index": "npm", "name": "left", "file": "package.json", "line": 9, "cause": "nope", "effect": "warn", "waiver": None}]}}, "cause (must be one of dns, no_severity, timeout, undecided)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "advisory", "advisory": None, "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "no_severity", "effect": "warn", "waiver": None}]}}, "advisory (missing)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "dns", "effect": "block", "waiver": None}]}}, "effect (unexpected value)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "unverified", "question": "existence", "index": "pypi", "name": "left", "file": "pyproject.toml", "line": 6, "cause": "dns", "effect": "waived", "waiver": "ok"}]}}, "effect (unexpected value)"),
+        ({**_MINIMAL, "supply": {"measured": ["python"], "skipped": [], "findings": [{"kind": "undeclared", "file": "src/app.py", "module": "requests", "line": 3, "effect": "nope", "waiver": None}]}}, "effect (must be one of block, warn, waived)"),
+        ({**_MINIMAL, "typing": "nope"}, "typing (must have the keys findings)"),
+        ({**_MINIMAL, "typing": {}}, "typing (must have the keys findings)"),
+        ({**_MINIMAL, "typing": {"findings": [{"file": 1, "line": 4, "code": "assignment", "disposition": "blocking", "waiver_id": "typing:x"}]}}, "file (must be a string)"),
+        ({**_MINIMAL, "typing": {"findings": [{"file": "src/app.py", "line": "4", "code": "assignment", "disposition": "blocking", "waiver_id": "typing:x"}]}}, "line (must be an integer)"),
+        ({**_MINIMAL, "typing": {"findings": [{"file": "src/app.py", "line": 4, "code": 1, "disposition": "blocking", "waiver_id": "typing:x"}]}}, "code (must be a string)"),
+        ({**_MINIMAL, "typing": {"findings": [{"file": "src/app.py", "line": 4, "code": "assignment", "disposition": 1, "waiver_id": "typing:x"}]}}, "disposition (must be a string)"),
+        ({**_MINIMAL, "typing": {"findings": [{"file": "src/app.py", "line": 4, "code": "assignment", "disposition": "blocking", "waiver_id": 1}]}}, "waiver_id (must be a string)"),
+        ({**_MINIMAL, "typing": {"findings": "nope"}}, "findings (must be a list)"),
+        ({**_MINIMAL, "secrets": [1]}, "secrets[0] (must be an object)"),
+        ({**_MINIMAL, "secrets": [_secret(line=0)]}, "secrets (secret line)"),
+        ({**_MINIMAL, "secrets": [_secret(line="12")]}, "line (must be an integer)"),
+        ({**_MINIMAL, "secrets": [_secret(file=1)]}, "file (must be a string)"),
+        ({**_MINIMAL, "secrets": [_secret(rule_id=1)]}, "rule_id (must be a string)"),
+        (
+            {
+                **_MINIMAL,
+                "secrets": [
+                    _secret(file="src/old.py", line=2, rule_id="generic-api-key"),
+                    _secret(),
+                ],
+            },
+            "secrets (secret rows are unsorted)",
+        ),
+        ({**_MINIMAL, "secrets": [_secret(), _secret()]}, "secrets (duplicate secret row)"),
+        ({**_MINIMAL, "dead_code": {}}, "dead_code (must have the keys symbols)"),
+        ({**_MINIMAL, "dead_code": {"symbols": "nope"}}, "symbols (must be a list)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [1]}}, "symbols[0] (must be an object)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(file=1)]}}, "file (must be a string)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(kind=1)]}}, "kind (must be a string)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(line=0)]}}, "line (must be positive)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(line="4")]}}, "line (must be an integer)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(name=1)]}}, "name (must be a string)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(kind="export")]}}, "kind (unexpected value)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(language="ruby")]}}, "language (must be one of python, typescript)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(confidence=None)]}}, "confidence (must be an integer from 0 to 100)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(confidence=101)]}}, "confidence (must be an integer from 0 to 100)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(confidence=-1)]}}, "confidence (must be an integer from 0 to 100)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(confidence=True)]}}, "confidence (must be an integer from 0 to 100)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(language="typescript", kind="function")]}}, "kind (unexpected value)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(language="typescript", kind="export", confidence=60)]}}, "confidence (must be null)"),
+        ({**_MINIMAL, "dead_code": {"symbols": [_dead(waiver=1)]}}, "waiver (must be a string)"),
+        ({**_MINIMAL, "commit": 1}, "commit (must be a string)"),
+        ({**_MINIMAL, "base": 1}, "base (must be a string)"),
+        ({**_MINIMAL, "generated_at": 1}, "generated_at (must be a string)"),
+        ({**_MINIMAL, "reproduce": 1}, "reproduce (must be a string)"),
+        ({**_MINIMAL, "waivers": "nope"}, "waivers (must be a list)"),
+        ({**_MINIMAL, "focus": "nope"}, "focus (must be a list)"),
+        ({**_MINIMAL, "top_crap": "nope"}, "top_crap (must be a list)"),
+        ({**_MINIMAL, "top_crap": [_metric(name=1)]}, "name (must be a string)"),
+        ({**_MINIMAL, "old_debt": "nope"}, "old_debt (must be a list)"),
+        ({**_MINIMAL, "old_debt": [{"name": 1, "file": "old.py", "start_line": 9, "crap": 30}]}, "name (must be a string)"),
+        (
+            {
+                **_MINIMAL,
+                "old_debt": [{"name": "legacy", "file": "old.py", "start_line": "9", "crap": 30}],
+            },
+            "start_line (must be an integer)",
+        ),
+        ({**_MINIMAL, "dependencies": "nope"}, "dependencies (must be a list)"),
+        ({**_MINIMAL, "dependencies": [{"origin": 1, "destination": "core", "rule": "cycle"}]}, "origin (must be a string)"),
+        ({**_MINIMAL, "old_dependencies": "nope"}, "old_dependencies (must be a list)"),
+        ({**_MINIMAL, "clones": "nope"}, "clones (must be a list)"),
+        ({**_MINIMAL, "survivors": "nope"}, "survivors (must be a list)"),
+        ({**_MINIMAL, "survivors": [{"id": 1, "function": "add", "file": "app.py", "line": 4}]}, "id (must be a string)"),
+        (
+            {
+                **_MINIMAL,
+                "survivors": [{"id": "x", "function": "add", "file": 1, "line": 4}],
+            },
+            "file (must be a string)",
+        ),
+        ({**_MINIMAL, "mutation": {"no_coverage": {"total": 1, "functions": "nope"}}}, "functions (must be a list)"),
+        pytest.param(
+            {**_MINIMAL, "diff_coverage": []},
+            "diff_coverage (must be an object)",
+            id="diff-coverage-object",
+        ),
         pytest.param(
             {**_MINIMAL, "diff_coverage": {"python": "85", "uncovered": []}},
+            "python (must be a number)",
             id="diff-coverage-percent",
         ),
         pytest.param(
             {**_MINIMAL, "diff_coverage": {"java": 85, "uncovered": []}},
+            "diff_coverage (must be one of python, typescript)",
             id="diff-coverage-language",
         ),
         pytest.param(
             {**_MINIMAL, "diff_coverage": {"python": 85, "uncovered": None}},
+            "uncovered (must be a list)",
             id="diff-coverage-uncovered-list",
         ),
         pytest.param(
             {**_MINIMAL, "diff_coverage": {"python": 85, "uncovered": [{"file": 1, "line": 2}]}},
+            "file (must be a string)",
             id="diff-coverage-uncovered-file",
         ),
         pytest.param(
             {**_MINIMAL, "diff_coverage": {"python": 85, "uncovered": [{"file": "a.py", "line": "2"}]}},
+            "line (must be an integer)",
             id="diff-coverage-uncovered-line",
         ),
         pytest.param(
@@ -1237,144 +1257,190 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
                     "uncovered": [{"file": "a.py", "line": 2, "extra": True}],
                 },
             },
+            "uncovered (must have the keys file, line)",
             id="diff-coverage-uncovered-extra-field",
         ),
-        pytest.param({**_MINIMAL, "test_smells": None}, id="test-smells-list"),
+        pytest.param(
+            {**_MINIMAL, "test_smells": None},
+            "test_smells (must be a list)",
+            id="test-smells-list",
+        ),
         pytest.param(
             {**_MINIMAL, "test_smells": [{"file": 1, "line": 2, "rule": "smell", "waiver": None}]},
+            "file (must be a string)",
             id="test-smell-file",
         ),
         pytest.param(
             {**_MINIMAL, "test_smells": [{"file": "a.py", "line": "2", "rule": "smell", "waiver": None}]},
+            "line (must be an integer)",
             id="test-smell-line",
         ),
         pytest.param(
             {**_MINIMAL, "test_smells": [{"file": "a.py", "line": 2, "rule": None, "waiver": None}]},
+            "rule (must be a string)",
             id="test-smell-rule",
         ),
         pytest.param(
             {**_MINIMAL, "test_smells": [{"file": "a.py", "line": 2, "rule": "smell", "waiver": 1}]},
+            "waiver (must be a string)",
             id="test-smell-waiver",
         ),
         pytest.param(
             {**_MINIMAL, "test_smells": [{"file": "a.py", "line": 2, "rule": "smell"}]},
+            "waiver (missing)",
             id="test-smell-missing-waiver",
         ),
-        {
-            **_MINIMAL,
-            "mutation": {
-                "no_coverage": {"total": 1, "functions": [{"file": 1, "function": "add", "count": 1}]}
+        (
+            {
+                **_MINIMAL,
+                "mutation": {
+                    "no_coverage": {"total": 1, "functions": [{"file": 1, "function": "add", "count": 1}]}
+                },
             },
-        },
-        {
-            **_MINIMAL,
-            "mutation": {
-                "no_coverage": {
-                    "total": 1,
-                    "functions": [{"file": "a.py", "function": "add", "count": "1"}],
-                }
+            "file (must be a string)",
+        ),
+        (
+            {
+                **_MINIMAL,
+                "mutation": {
+                    "no_coverage": {
+                        "total": 1,
+                        "functions": [{"file": "a.py", "function": "add", "count": "1"}],
+                    }
+                },
             },
-        },
-        {**_MINIMAL, "cognitive": "nope"},
-        {**_MINIMAL, "cognitive": [1]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "file": 1}]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "name": 1}]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "start_line": "2"}]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "end_line": "9"}]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "score": "16"}]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "language": 1}]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "language": "ruby"}]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "file": "../app.py"}]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "name": ""}]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "start_line": 0}]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "end_line": 1}]},
-        {**_MINIMAL, "cognitive": [{**_COGNITIVE, "score": -1}]},
-        {**_MINIMAL, "churn": []},
-        {**_MINIMAL, "churn": {}},
-        {**_MINIMAL, "churn": {"kind": "nope"}},
-        {**_MINIMAL, "churn": {**_MEASURED_CHURN, "window_days": "14"}},
-        {**_MINIMAL, "churn": {**_MEASURED_CHURN, "ends_on": 1}},
-        {**_MINIMAL, "churn": {**_MEASURED_CHURN, "ends_on": "nope"}},
-        {**_MINIMAL, "churn": {**_MEASURED_CHURN, "files": "nope"}},
-        {**_MINIMAL, "churn": {**_MEASURED_CHURN, "files": [1]}},
-        {
-            **_MINIMAL,
-            "churn": {
-                **_MEASURED_CHURN,
-                "files": [{**_CHURN_FILE, "path": 1}],
+            "count (must be an integer)",
+        ),
+        ({**_MINIMAL, "cognitive": "nope"}, "cognitive (must be a list)"),
+        ({**_MINIMAL, "cognitive": [1]}, "cognitive[0] (must be an object)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "file": 1}]}, "file (must be a string)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "name": 1}]}, "name (must be a string)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "start_line": "2"}]}, "start_line (must be an integer)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "end_line": "9"}]}, "end_line (must be an integer)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "score": "16"}]}, "score (must be an integer)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "language": 1}]}, "language (must be a string)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "language": "ruby"}]}, "language (must be one of python, typescript)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "file": "../app.py"}]}, "cognitive (file must not contain ..)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "name": ""}]}, "cognitive (name must not be empty)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "start_line": 0}]}, "cognitive (start_line must be positive)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "end_line": 1}]}, "cognitive (end_line must not precede start_line)"),
+        ({**_MINIMAL, "cognitive": [{**_COGNITIVE, "score": -1}]}, "cognitive (score must not be negative)"),
+        ({**_MINIMAL, "churn": []}, "churn (must have the keys kind)"),
+        ({**_MINIMAL, "churn": {}}, "churn (must have the keys kind)"),
+        ({**_MINIMAL, "churn": {"kind": "nope"}}, "churn.kind (must be one of measured, unavailable)"),
+        ({**_MINIMAL, "churn": {**_MEASURED_CHURN, "window_days": "14"}}, "window_days (must be an integer)"),
+        ({**_MINIMAL, "churn": {**_MEASURED_CHURN, "ends_on": 1}}, "ends_on (must be a string)"),
+        ({**_MINIMAL, "churn": {**_MEASURED_CHURN, "ends_on": "nope"}}, "ends_on (must be an ISO date)"),
+        ({**_MINIMAL, "churn": {**_MEASURED_CHURN, "files": "nope"}}, "files (must be a list)"),
+        ({**_MINIMAL, "churn": {**_MEASURED_CHURN, "files": [1]}}, "files[0] (must be an object)"),
+        (
+            {
+                **_MINIMAL,
+                "churn": {
+                    **_MEASURED_CHURN,
+                    "files": [{**_CHURN_FILE, "path": 1}],
+                },
             },
-        },
-        {
-            **_MINIMAL,
-            "churn": {
-                **_MEASURED_CHURN,
-                "files": [{**_CHURN_FILE, "commits": "3"}],
+            "path (must be a string)",
+        ),
+        (
+            {
+                **_MINIMAL,
+                "churn": {
+                    **_MEASURED_CHURN,
+                    "files": [{**_CHURN_FILE, "commits": "3"}],
+                },
             },
-        },
-        {
-            **_MINIMAL,
-            "churn": {
-                **_MEASURED_CHURN,
-                "files": [{**_CHURN_FILE, "relative": "high"}],
+            "commits (must be an integer)",
+        ),
+        (
+            {
+                **_MINIMAL,
+                "churn": {
+                    **_MEASURED_CHURN,
+                    "files": [{**_CHURN_FILE, "relative": "high"}],
+                },
             },
-        },
-        {**_MINIMAL, "churn": {**_MEASURED_CHURN, "hotspots": "nope"}},
-        {
-            **_MINIMAL,
-            "churn": {
-                **_MEASURED_CHURN,
-                "hotspots": [{**_HOTSPOT, "file": 1}],
+            "relative (must be a number)",
+        ),
+        ({**_MINIMAL, "churn": {**_MEASURED_CHURN, "hotspots": "nope"}}, "hotspots (must be a list)"),
+        (
+            {
+                **_MINIMAL,
+                "churn": {
+                    **_MEASURED_CHURN,
+                    "hotspots": [{**_HOTSPOT, "file": 1}],
+                },
             },
-        },
-        {
-            **_MINIMAL,
-            "churn": {
-                **_MEASURED_CHURN,
-                "hotspots": [{**_HOTSPOT, "function": 1}],
+            "file (must be a string)",
+        ),
+        (
+            {
+                **_MINIMAL,
+                "churn": {
+                    **_MEASURED_CHURN,
+                    "hotspots": [{**_HOTSPOT, "function": 1}],
+                },
             },
-        },
-        {
-            **_MINIMAL,
-            "churn": {
-                **_MEASURED_CHURN,
-                "hotspots": [{**_HOTSPOT, "start_line": "4"}],
+            "function (must be a string)",
+        ),
+        (
+            {
+                **_MINIMAL,
+                "churn": {
+                    **_MEASURED_CHURN,
+                    "hotspots": [{**_HOTSPOT, "start_line": "4"}],
+                },
             },
-        },
-        {
-            **_MINIMAL,
-            "churn": {
-                **_MEASURED_CHURN,
-                "hotspots": [{**_HOTSPOT, "cc": "2"}],
+            "start_line (must be an integer)",
+        ),
+        (
+            {
+                **_MINIMAL,
+                "churn": {
+                    **_MEASURED_CHURN,
+                    "hotspots": [{**_HOTSPOT, "cc": "2"}],
+                },
             },
-        },
-        {
-            **_MINIMAL,
-            "churn": {
-                **_MEASURED_CHURN,
-                "hotspots": [{**_HOTSPOT, "commits": "3"}],
+            "cc (must be an integer)",
+        ),
+        (
+            {
+                **_MINIMAL,
+                "churn": {
+                    **_MEASURED_CHURN,
+                    "hotspots": [{**_HOTSPOT, "commits": "3"}],
+                },
             },
-        },
-        {
-            **_MINIMAL,
-            "churn": {
-                **_MEASURED_CHURN,
-                "files": [
-                    {"path": "src/b.py", "commits": 1, "relative": 0.5},
-                    {"path": "src/a.py", "commits": 1, "relative": 0.5},
-                ],
-                "hotspots": [],
+            "commits (must be an integer)",
+        ),
+        (
+            {
+                **_MINIMAL,
+                "churn": {
+                    **_MEASURED_CHURN,
+                    "files": [
+                        {"path": "src/b.py", "commits": 1, "relative": 0.5},
+                        {"path": "src/a.py", "commits": 1, "relative": 0.5},
+                    ],
+                    "hotspots": [],
+                },
             },
-        },
-        {
-            **_MINIMAL,
-            "churn": {
-                **_MEASURED_CHURN,
-                "hotspots": [{**_HOTSPOT, "commits": 9}],
+            "churn.files (unexpected value)",
+        ),
+        (
+            {
+                **_MINIMAL,
+                "churn": {
+                    **_MEASURED_CHURN,
+                    "hotspots": [{**_HOTSPOT, "commits": 9}],
+                },
             },
-        },
+            "churn.hotspots (unexpected value)",
+        ),
     ],
 )
-def test_invalid_saved_report_exits_4(tmp_path: Path, payload: object) -> None:
+def test_invalid_saved_report_exits_4(tmp_path: Path, payload: object, problem: str) -> None:
     if isinstance(payload, str):
         directory = tmp_path / ".bob"
         directory.mkdir()
@@ -1386,8 +1452,40 @@ def test_invalid_saved_report_exits_4(tmp_path: Path, payload: object) -> None:
     result = _invoke(tmp_path, "report")
 
     assert result.returncode == 4
-    assert result.stderr == f"invalid report: {saved}\n"
+    assert result.stderr == f"invalid report: {saved}: {problem}\n"
     assert not (tmp_path / ".bob" / "report.md").exists()
+
+
+def test_invalid_json_cites_the_line_and_column(tmp_path: Path) -> None:
+    directory = tmp_path / ".bob"
+    directory.mkdir()
+    saved = directory / "report.json"
+    saved.write_text('{\n  "commit":\n}\n')
+
+    result = _invoke(tmp_path, "report")
+
+    assert result.returncode == 4
+    assert result.stderr == f"invalid report: {saved}: line 3, column 1 (Expecting value)\n"
+
+
+def test_unreadable_report_cites_the_os_error(tmp_path: Path) -> None:
+    directory = tmp_path / ".bob"
+    directory.mkdir()
+    saved = directory / "report.json"
+    saved.write_text("{}")
+    saved.chmod(0)
+    if os.access(saved, os.R_OK):
+        pytest.skip("the user reads files without permission")
+
+    result = _invoke(tmp_path, "report")
+
+    assert result.returncode == 4
+    assert result.stderr == f"invalid report: {saved} (Permission denied)\n"
+
+
+def test_os_error_without_strerror_falls_back_to_its_type() -> None:
+    assert _os_detail(PermissionError(13, "Permission denied")) == "Permission denied"
+    assert _os_detail(IsADirectoryError()) == "IsADirectoryError"
 
 
 def test_report_accepts_a_null_mutation_and_empty_tools(tmp_path: Path) -> None:
@@ -1413,7 +1511,7 @@ def test_report_rejects_bytes_that_are_not_utf8(tmp_path: Path) -> None:
     result = _invoke(tmp_path, "report")
 
     assert result.returncode == 4
-    assert result.stderr == f"invalid report: {saved}\n"
+    assert result.stderr == f"invalid report: {saved} (not UTF-8)\n"
     assert not (directory / "report.md").exists()
 
 
@@ -1426,7 +1524,7 @@ def test_report_rejects_an_output_parent_that_is_a_file(tmp_path: Path) -> None:
     result = _invoke(tmp_path, "report", "--in", "saved", "--out", "out/report.md")
 
     assert result.returncode == 4
-    assert result.stderr == f"could not write report: {destination}\n"
+    assert result.stderr == f"could not write report: {destination} (File exists)\n"
     assert blocked.read_text() == "keep\n"
 
 
@@ -1440,7 +1538,7 @@ def test_report_does_not_replace_a_directory_at_the_output_path(tmp_path: Path) 
     result = _invoke(tmp_path, "report", "--in", "saved", "--out", "out")
 
     assert result.returncode == 4
-    assert result.stderr == f"could not write report: {blocked}\n"
+    assert result.stderr == f"could not write report: {blocked} (Is a directory)\n"
     assert blocked.is_dir()
     assert list(blocked.iterdir()) == []
     assert not sentinel.exists()
