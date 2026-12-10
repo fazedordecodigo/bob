@@ -10,7 +10,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from bob_quality.exit_codes import pytest_passed
 from bob_quality.messages import msg
 
 
@@ -62,24 +61,6 @@ def run_lizard_csv(
 class PythonStarted:
     pytest_code: int | None
     rc: Path
-
-
-def run_coverage(
-    cwd: Path,
-    include: list[str],
-    json_path: Path,
-    coverage_file: Path | None,
-) -> int | None:
-    """Roda pytest sob coverage e grava JSON. Devolve o exit code do pytest.
-
-    Se `coverage_file` já existe, só exporta JSON a partir dele e devolve None,
-    porque nenhum pytest rodou.
-    """
-    started = start_python_coverage(cwd, include, json_path.parent, coverage_file)
-    if started.pytest_code is not None and not pytest_passed(started.pytest_code):
-        return started.pytest_code
-    export_coverage_json(cwd, started, json_path)
-    return started.pytest_code
 
 
 def start_python_coverage(
