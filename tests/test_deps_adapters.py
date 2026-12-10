@@ -1,6 +1,8 @@
 import json
 import locale
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,7 +11,9 @@ from bob_quality.adapters.dependency_cruiser import parse_dependency_cruiser
 from bob_quality.adapters.import_linter import broken_contract_name, parse_import_linter
 from bob_quality.config import Config
 from bob_quality.deps_gate import (
+    _PYTHON_RUNNER,
     NodeMissing,
+    _Package,
     UnparsedBreak,
     _cruise_violations,
     _import_linter_violations,
@@ -17,6 +21,7 @@ from bob_quality.deps_gate import (
     _probe_edges,
     _probe_python,
     _probe_runs,
+    _python_env,
     _python_measurement,
     _short,
     run_deps_gate,
@@ -697,6 +702,8 @@ def test_one_python_process_lints_the_user_contract_then_the_cycle_contract(
 
     def probe(cwd: Path, env: dict[str, str], roots: list[str], configs: list[Path]) -> dict:
         calls.append((roots, [path.name for path in configs]))
+        assert cwd == tmp_path
+        assert configs[1].parent.name.startswith("bob-import-linter-")
         assert configs[1].read_text().count("acyclic_siblings") == 1
         return {
             "edges": {"app.left": ["app.right"], "app.right": ["app.left"]},
@@ -738,6 +745,55 @@ def test_python_measurement_without_roots_or_config_lints_nothing(
     assert _python_measurement(tmp_path, Config(), [], versions, "cycle") == ([], [])
     assert seen == [([], [])]
     assert versions == {"import-linter": "2.15"}
+
+
+def test_python_measurement_without_a_version_records_an_empty_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bob_quality.deps_gate._probe_python", lambda *args: {"runs": []})
+    versions: dict[str, str] = {}
+    _python_measurement(tmp_path, Config(), [], versions, "cycle")
+    assert versions == {"import-linter": ""}
+
+
+@pytest.mark.parametrize(("env", "path"), [({"PYTHONPATH": "/repo:/src"}, "/repo:/src"), ({}, "")])
+def test_probe_runs_the_single_runner_in_the_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str], path: str
+) -> None:
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append((argv, kwargs))
+        return _linted(0, '{"runs": []}')
+
+    monkeypatch.setattr("bob_quality.deps_gate.subprocess.run", fake_run)
+    config = tmp_path / ".importlinter"
+    assert _probe_python(tmp_path, env, ["app"], [config]) == {"runs": []}
+    assert calls == [
+        (
+            [sys.executable, "-c", _PYTHON_RUNNER, path, '["app"]', json.dumps([str(config)])],
+            {
+                "cwd": tmp_path,
+                "capture_output": True,
+                "text": True,
+                "stdin": subprocess.DEVNULL,
+                "env": env,
+            },
+        )
+    ]
+
+
+def test_python_env_puts_the_repo_first_and_drops_pytest_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTEST_BOB_PROBE", "1")
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    env = _python_env(tmp_path, [_Package("app", tmp_path / "src")])
+    assert "PYTEST_BOB_PROBE" not in env
+    assert env["PYTHONPATH"].split(os.pathsep) == [
+        str(tmp_path.resolve()),
+        str((tmp_path / "src").resolve()),
+    ]
 
 
 def test_python_measurement_reports_missing_import_linter_after_the_graph(
