@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import ast
+import io
+import os
+import re
+import subprocess
 from collections.abc import Iterator, Sequence
 from copy import copy
 from fnmatch import fnmatchcase
@@ -16,6 +20,7 @@ _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _Node = TypeVar("_Node", bound=ast.AST)
 _SUITES = ("body", "orelse", "finalbody", "handlers", "cases")
 _Position = tuple[tuple[str, str, int], ...]
+_BATCH_HEADER = re.compile(rb"(\d+) (\w+)\n")
 
 
 def mutation_lines(
@@ -33,27 +38,73 @@ def mutation_lines(
         hunks = parse_diff_hunks(_git(cwd, "diff", "--unified=0", f"{ancestor}..HEAD"))
     except GitError:
         return lines
+    files = sorted(set(python).intersection(hunks))
     return {
         **lines,
         **{
-            file: _file_lines(cwd, ancestor, file, lines[file], hunks[file])
-            for file in set(python).intersection(hunks)
+            file: _file_lines(cwd, file, *blobs, lines[file], hunks[file])
+            for file, blobs in zip(files, _blob_pairs(cwd, ancestor, files))
         },
     }
 
 
 def _file_lines(
-    cwd: Path, ancestor: str, file: str, touched: set[int], hunks: Sequence[DiffHunk]
+    cwd: Path,
+    file: str,
+    head: bytes | None,
+    before: bytes | None,
+    touched: set[int],
+    hunks: Sequence[DiffHunk],
 ) -> set[int]:
-    try:
-        head = _git(cwd, "show", f"HEAD:{file}")
-        if head != (cwd / file).read_text():
-            return touched
-        before = ast.parse(_git(cwd, "show", f"{ancestor}:{file}"))
-        after = ast.parse(head)
-    except (GitError, OSError, SyntaxError, UnicodeError, ValueError):
+    if head is None or before is None:
         return touched
-    return _runtime_lines(before, after, touched, hunks)
+    try:
+        text = _text(head)
+        if text != (cwd / file).read_text():
+            return touched
+        old = ast.parse(_text(before))
+        new = ast.parse(text)
+    except (OSError, SyntaxError, UnicodeError, ValueError):
+        return touched
+    return _runtime_lines(old, new, touched, hunks)
+
+
+def _blob_pairs(
+    cwd: Path, ancestor: str, files: Sequence[str]
+) -> Iterator[tuple[bytes | None, bytes | None]]:
+    blobs = iter(_blobs(cwd, [f"{rev}:{file}" for file in files for rev in ("HEAD", ancestor)]))
+    return zip(blobs, blobs)
+
+
+def _blobs(cwd: Path, objects: Sequence[str]) -> list[bytes | None]:
+    """Lê os blobs num único `git cat-file --batch`; `None` quando não há blob legível."""
+    readable = [obj for obj in objects if "\n" not in obj]
+    try:
+        output = subprocess.run(
+            ["git", "cat-file", "--batch=%(objectsize) %(objecttype)"],
+            cwd=cwd,
+            input=b"".join(os.fsencode(obj) + b"\n" for obj in readable),
+            capture_output=True,
+        ).stdout
+    except OSError:
+        return [None] * len(objects)
+    found = dict(zip(readable, _batch_contents(output)))
+    return [found.get(obj) for obj in objects]
+
+
+def _batch_contents(output: bytes) -> Iterator[bytes | None]:
+    stream = io.BytesIO(output)
+    while header := stream.readline():
+        found = _BATCH_HEADER.fullmatch(header)
+        if found is None:
+            yield None
+            continue
+        content = stream.read(int(found[1]) + 1)
+        yield content[:-1] if found[2] == b"blob" else None
+
+
+def _text(blob: bytes) -> str:
+    return io.TextIOWrapper(io.BytesIO(blob)).read()
 
 
 def _runtime_lines(
