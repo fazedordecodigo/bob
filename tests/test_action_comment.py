@@ -265,7 +265,7 @@ def test_forbidden_comment_goes_to_the_job_summary_and_does_not_fail(tmp_path: P
     api.write_status = 403
     server, base = serve(api)
     try:
-        result = _upsert(report, base, cwd=tmp_path, summary=summary)
+        result = _upsert(report, base, cwd=tmp_path, lang="pt-BR", summary=summary)
     finally:
         server.shutdown()
 
@@ -274,6 +274,62 @@ def test_forbidden_comment_goes_to_the_job_summary_and_does_not_fail(tmp_path: P
     written = summary.read_text()
     assert "# Relatório bob" in written
     assert "✅ `crap`: passou" in written
+    assert result.stderr == (
+        "::warning title=bob::GitHub API 403 em POST /repos/fazedordecodigo/bob/issues/8/comments:"
+        " não foi possível comentar no PR #8 de fazedordecodigo/bob."
+        " Dê ao token a permissão `pull-requests: write`. O relatório foi para o resumo do job.\n"
+    )
+    assert "test-token" not in result.stderr
+
+
+def test_forbidden_comment_update_warns_in_english_with_the_patch_call(
+    tmp_path: Path,
+) -> None:
+    report = tmp_path / "report.md"
+    report.write_text("# bob report\n")
+    summary = tmp_path / "summary.md"
+    api = GitHubApi()
+    existing = api.add_comment(f"{MARKER}\n\nold\n")
+    api.write_status = 403
+    server, base = serve(api)
+    try:
+        result = _upsert(report, base, cwd=tmp_path, lang="en", summary=summary)
+    finally:
+        server.shutdown()
+
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == (
+        f"::warning title=bob::GitHub API 403 on PATCH"
+        f" /repos/fazedordecodigo/bob/issues/comments/{existing['id']}:"
+        " could not comment on PR #8 in fazedordecodigo/bob."
+        " Grant the token `pull-requests: write`. The report went to the job summary.\n"
+    )
+    assert "# bob report" in summary.read_text()
+
+
+def test_forbidden_comment_without_job_summary_warns_the_report_was_lost(
+    tmp_path: Path,
+) -> None:
+    report = tmp_path / "report.md"
+    report.write_text("# bob report\n")
+    env = _lang_env()
+    env.pop("GITHUB_STEP_SUMMARY", None)
+    api = GitHubApi()
+    api.write_status = 403
+    server, base = serve(api)
+    try:
+        result = _upsert(report, base, cwd=tmp_path, lang="en", env=env)
+    finally:
+        server.shutdown()
+
+    assert result.returncode == 0, result.stderr
+    lines = result.stderr.splitlines()
+    assert len(lines) == 2
+    assert lines[0].startswith("::warning title=bob::GitHub API 403 on POST ")
+    assert lines[1] == (
+        "::warning title=bob::GITHUB_STEP_SUMMARY is not set:"
+        " the bob report was not published anywhere."
+    )
 
 
 def test_comment_api_failure_other_than_forbidden_still_fails(tmp_path: Path) -> None:
@@ -289,6 +345,10 @@ def test_comment_api_failure_other_than_forbidden_still_fails(tmp_path: Path) ->
 
     assert result.returncode != 0
     assert api.comments == []
+    assert result.stderr.startswith(
+        "GitHub API 500 (POST /repos/fazedordecodigo/bob/issues/8/comments): "
+    )
+    assert "::warning" not in result.stderr
 
 
 def test_missing_repo_pr_or_token_is_an_english_error(tmp_path: Path) -> None:

@@ -378,6 +378,13 @@ _EN: dict[str, str] = {
     "action.required": "repo, pr, and token are required",
     "action.report_missing": "`{path}` was not generated.",
     "action.comments_invalid": "invalid comment list",
+    "action.comment_forbidden": (
+        "GitHub API {status} on {method} {path}: could not comment on PR #{pr} in {repo}."
+        " Grant the token `pull-requests: write`. The report went to the job summary."
+    ),
+    "action.summary_missing": (
+        "GITHUB_STEP_SUMMARY is not set: the bob report was not published anywhere."
+    ),
     "supply.block_missing": "missing {index} package {name} at {file}:{line}",
     "supply.block_undeclared": "undeclared import {module} at {file}:{line}",
     "supply.block_advisory": "{severity} advisory {advisory} on {name} at {file}:{line}",
@@ -846,6 +853,15 @@ _PT_BR: dict[str, str] = {
     "action.required": "repo, pr e token são obrigatórios",
     "action.report_missing": "`{path}` não foi gerado.",
     "action.comments_invalid": "lista de comentários inválida",
+    "action.comment_forbidden": (
+        "GitHub API {status} em {method} {path}: não foi possível comentar no PR #{pr}"
+        " de {repo}. Dê ao token a permissão `pull-requests: write`. O relatório foi"
+        " para o resumo do job."
+    ),
+    "action.summary_missing": (
+        "GITHUB_STEP_SUMMARY não está definido: o relatório do bob não foi publicado"
+        " em lugar nenhum."
+    ),
     "supply.block_missing": "pacote {name} ausente no {index} em {file}:{line}",
     "supply.block_undeclared": "import não declarado {module} em {file}:{line}",
     "supply.block_advisory": "advisory {severity} {advisory} em {name} em {file}:{line}",
