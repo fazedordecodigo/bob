@@ -517,3 +517,24 @@ def test_no_ids_means_no_shows(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(mutate_module, "mutmut_show", fail)
 
     assert _shows_for(tmp_path, [], None) == {}
+
+
+def test_shows_use_the_same_max_workers_as_the_run(monkeypatch, tmp_path: Path) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_shows(cwd: Path, mutant_ids: list[str], max_workers: int | None) -> dict[str, str]:
+        seen["args"] = (cwd, list(mutant_ids), max_workers)
+        return {mutant_id: SHOW for mutant_id in mutant_ids}
+
+    monkeypatch.setattr(mutate_module, "run_mutmut", lambda *_args: None)
+    monkeypatch.setattr(mutate_module, "mutmut_results", lambda _cwd: RESULTS)
+    monkeypatch.setattr(mutate_module, "_shows_for", fake_shows)
+
+    _parsed, failed = _run_and_parse(tmp_path, _changed(), 3, VERSIONS, WAIVERS)
+
+    assert failed is None
+    assert seen["args"] == (
+        tmp_path,
+        ["app.weak.x_classify__mutmut_1", "app.weak.x_classify__mutmut_3"],
+        3,
+    )
