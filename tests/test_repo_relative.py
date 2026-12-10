@@ -7,6 +7,7 @@ import pytest
 from bob_quality.cognitive_gate import _relative as cognitive_relative
 from bob_quality.diff import as_diff_path, repo_relative
 from bob_quality.dry_gate import _relative as dry_relative
+from bob_quality.messages import msg
 from bob_quality.probe import relative_path
 from bob_quality.secrets_gate import GitleaksParseError, _repo_file
 from bob_quality.stryker_gate import _relative as stryker_relative
@@ -88,10 +89,10 @@ def test_cognitive_rejects_an_absolute_path_outside_the_repo(tmp_path: Path) -> 
 
 def test_secrets_normalizes_backslashes_and_rejects_the_outside(tmp_path: Path) -> None:
     assert _repo_file(".\\src\\app.py", tmp_path) == "src/app.py"
-    with pytest.raises(GitleaksParseError):
-        _repo_file("../other.py", tmp_path)
-    with pytest.raises(GitleaksParseError):
-        _repo_file(".", tmp_path)
+    for outside in ("../other.py", "."):
+        with pytest.raises(GitleaksParseError) as raised:
+            _repo_file(outside, tmp_path)
+        assert raised.value.args == (msg("secrets.unreadable"),)
 
 
 def test_stryker_and_probe_keep_their_outside_fallbacks(tmp_path: Path) -> None:
