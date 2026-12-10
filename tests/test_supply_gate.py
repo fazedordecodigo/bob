@@ -92,6 +92,7 @@ def test_run_supply_gate_does_not_run_when_git_cannot_read_the_base(tmp_path: Pa
     )
 
     assert code == 4
+    assert result.name == "supply"
     assert result.status == "not_run"
     assert render(result.reason, "en") == "git could not read the manifests at base no-such-ref"
     assert render(result.reason, "pt-BR") == (

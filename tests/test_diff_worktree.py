@@ -305,13 +305,15 @@ def test_show_at_reads_the_blob_and_returns_none_only_when_it_is_missing(tmp_pat
     repo = init_python_repo(tmp_path / "repo")
     commit_on_main(repo, "pkg/[a].txt", "glob\n", "glob")
     commit_on_main(repo, "pkg/a.txt", "plain\n", "plain")
+    commit_on_main(repo, "./-dash.txt", "dash\n", "dash")
 
+    assert show_at(repo, "main", "-dash.txt") == "dash\n"
     assert show_at(repo, "main", "pkg/[a].txt") == "glob\n"
     assert show_at(repo, "main", "pkg/a.txt") == "plain\n"
     assert show_at(repo / "pkg", "main", "pkg/a.txt") == "plain\n"
     assert show_at(repo, "main", "pkg/missing.txt") is None
     assert show_at(repo, "main", "pkg/../pkg/a.txt") is None
-    assert show_at(repo, "main~1", "pkg/a.txt") is None
+    assert show_at(repo, "main~2", "pkg/a.txt") is None
     with pytest.raises(GitError):
         show_at(repo, "no-such-ref", "pkg/a.txt")
 
