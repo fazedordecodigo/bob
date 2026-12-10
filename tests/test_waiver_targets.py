@@ -14,6 +14,7 @@ from bob_quality.mutate import (
     CACHE_NAME,
     STRYKER_MUTANTS_NAME,
     _finish,
+    untested_targets,
     waivable_targets,
     write_stryker_mutants,
 )
@@ -412,25 +413,14 @@ def test_no_report_means_nothing_to_waive(tmp_path: Path) -> None:
 
 
 _BAD_LINE = _row("app.m.x_f__mutmut_2", "a -> c") | {"line": "dois"}
-_UNREADABLE = [b"{not json", b"\xff\xfe", b"[]"]
+_UNREADABLE = [b"{not json", b"\xff\xfe"]
 
 
 @pytest.mark.parametrize(
     "raw",
-    [
-        *_UNREADABLE,
-        json.dumps({"functions": []}).encode(),
-        json.dumps(
-            {
-                "functions": {
-                    "src/app/m.py::f": {"mutants": [_row("app.m.x_f__mutmut_1", "a -> b")]},
-                    "src/app/m.py::g": {"mutants": [_BAD_LINE]},
-                }
-            }
-        ).encode(),
-    ],
+    [b"[]", json.dumps({"functions": []}).encode()],
 )
-def test_a_broken_cache_contributes_nothing_and_spares_the_stryker_file(
+def test_a_cache_without_functions_contributes_nothing_and_spares_the_stryker_file(
     tmp_path: Path, raw: bytes
 ) -> None:
     out = tmp_path / ".bob"
@@ -444,11 +434,36 @@ def test_a_broken_cache_contributes_nothing_and_spares_the_stryker_file(
     "raw",
     [
         *_UNREADABLE,
-        json.dumps({"mutants": {}}).encode(),
-        json.dumps({"mutants": [_row("src/safe.ts:1", "X@3:3-3:4", file="src/safe.ts"), _BAD_LINE]}).encode(),
+        json.dumps(
+            {
+                "functions": {
+                    "src/app/m.py::f": {"mutants": [_row("app.m.x_f__mutmut_1", "a -> b")]},
+                    "src/app/m.py::g": {"mutants": [_BAD_LINE]},
+                }
+            }
+        ).encode(),
     ],
 )
-def test_a_broken_stryker_file_contributes_nothing_and_spares_the_cache(
+def test_a_broken_cache_is_reported_instead_of_hiding_the_target(
+    tmp_path: Path, raw: bytes
+) -> None:
+    out = tmp_path / ".bob"
+    write_stryker_mutants(out, [Mutant("src/safe.ts:1", "add", "src/safe.ts", 3, "X@3:3-3:4", "survived")])
+    (out / CACHE_NAME).write_bytes(raw)
+
+    with pytest.raises(WaiverError) as caught:
+        waivable_targets(out)
+
+    en, pt = in_both(caught.value)
+    assert en.startswith(f"invalid mutation cache: {CACHE_NAME}: ")
+    assert pt.startswith(f"cache de mutação inválido: {CACHE_NAME}: ")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b"[]", json.dumps({"mutants": {}}).encode()],
+)
+def test_a_stryker_file_without_mutants_contributes_nothing_and_spares_the_cache(
     tmp_path: Path, raw: bytes
 ) -> None:
     out = tmp_path / ".bob"
@@ -456,3 +471,33 @@ def test_a_broken_stryker_file_contributes_nothing_and_spares_the_cache(
     (out / STRYKER_MUTANTS_NAME).write_bytes(raw)
 
     assert waivable_targets(out) == {"src/app/m.py::f", "src/app/m.py::f::a -> b"}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        *_UNREADABLE,
+        json.dumps({"mutants": [_row("src/safe.ts:1", "X@3:3-3:4", file="src/safe.ts"), _BAD_LINE]}).encode(),
+    ],
+)
+def test_a_broken_stryker_file_is_reported_instead_of_hiding_the_target(
+    tmp_path: Path, raw: bytes
+) -> None:
+    out = tmp_path / ".bob"
+    _cache(out, {"src/app/m.py::f": {"mutants": [_row("app.m.x_f__mutmut_1", "a -> b")]}})
+    (out / STRYKER_MUTANTS_NAME).write_bytes(raw)
+
+    with pytest.raises(WaiverError) as caught:
+        waivable_targets(out)
+
+    assert in_both(caught.value)[0].startswith(f"invalid mutation cache: {STRYKER_MUTANTS_NAME}: ")
+
+
+def test_an_unreadable_cache_is_reported(tmp_path: Path) -> None:
+    out = tmp_path / ".bob"
+    (out / CACHE_NAME).mkdir(parents=True)
+
+    with pytest.raises(WaiverError) as caught:
+        untested_targets(out)
+
+    assert in_both(caught.value)[0].startswith(f"invalid mutation cache: {CACHE_NAME}: ")
