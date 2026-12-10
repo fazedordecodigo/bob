@@ -7,6 +7,9 @@ import sys
 from pathlib import Path
 
 from bob_quality.check import run_check
+from bob_quality.cognitive_gate import _run_eslint
+from bob_quality.config import Config
+from bob_quality.npm_tools import npm_prefix
 from helpers import (
     commit_on_branch,
     commit_on_main,
@@ -136,3 +139,21 @@ def test_body_edit_warns_when_a_second_file_does_not_parse(tmp_path: Path) -> No
     ]
     assert payload["tool_versions"]["eslint"] == "9.39.5"
     assert payload["tool_versions"]["eslint-plugin-sonarjs"] == "2.0.4"
+
+
+def test_eslint_lints_only_the_changed_files_inside_the_include(tmp_path: Path) -> None:
+    hot = _method("return 1;")
+    for name in ("src/changed.ts", "src/unchanged.ts", "other/outside.ts"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(hot)
+    diff_lines = {
+        "src/changed.ts": {3},
+        "src/emptied.ts": {1},
+        "other/outside.ts": {3},
+        "src/unchanged.ts": set(),
+    }
+
+    raw = _run_eslint(tmp_path, Config(include=("src",)), npm_prefix(), diff_lines)
+
+    assert [row["file"] for row in json.loads(raw)] == [str((tmp_path / "src/changed.ts").resolve())]
