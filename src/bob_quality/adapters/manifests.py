@@ -262,8 +262,10 @@ def _keep(
 def _manifest_name(filename: str, index: SupplyIndex) -> bool:
     if index == "npm":
         return filename == "package.json"
-    if filename == "pyproject.toml":
-        return True
+    return filename == "pyproject.toml" or _is_requirements(filename)
+
+
+def _is_requirements(filename: str) -> bool:
     return filename.startswith("requirements") and filename.endswith(".txt")
 
 
@@ -294,9 +296,7 @@ def _python_line(
         return header, False, ()
     if not stripped:
         return section, collecting, ()
-    if _opens_requirement_array(section, stripped):
-        return section, "]" not in stripped, _requirement_rows(_strings(stripped), number)
-    if collecting:
+    if collecting or _opens_requirement_array(section, stripped):
         return section, "]" not in stripped, _requirement_rows(_strings(stripped), number)
     poetry = _poetry_row(section, stripped, number)
     if poetry is None:
@@ -317,7 +317,7 @@ def _requirement_declarations(text: str) -> tuple[_Decl, ...]:
 def _declarations(text: str, index: SupplyIndex, filename: str) -> tuple[_Decl, ...]:
     if index == "npm":
         return _npm_declarations(text)
-    if filename.startswith("requirements") and filename.endswith(".txt"):
+    if _is_requirements(filename):
         return _requirement_declarations(text)
     return _python_declarations(text)
 
