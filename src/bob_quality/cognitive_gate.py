@@ -42,7 +42,7 @@ def run_cognitive_gate(
     measured: list[_LanguageFunctions] = []
     misses: list[_LanguageMiss] = []
     for language in config.languages:
-        outcome = _MEASURE[language](cwd, config)
+        outcome = _MEASURE[language](cwd, config, diff_lines)
         if isinstance(outcome, _LanguageMiss):
             misses.append(outcome)
             continue
@@ -69,13 +69,15 @@ def _miss_reason(misses: list[_LanguageMiss]) -> Text:
     return reason
 
 
-def _measure_python(cwd: Path, config: Config) -> _LanguageFunctions | _LanguageMiss:
+def _measure_python(
+    cwd: Path, config: Config, diff_lines: dict[str, set[int]]
+) -> _LanguageFunctions | _LanguageMiss:
     try:
         module = _load_complexipy()
     except ImportError:
         return _LanguageMiss(msg("cognitive.tool_missing", tool="complexipy"))
     try:
-        functions = _python_functions(cwd, config, module)
+        functions = _python_functions(cwd, config, module, diff_lines)
         version = importlib.metadata.version(module.__name__)
     except Exception as exc:
         return _LanguageMiss(msg("cognitive.tool_bad", tool="complexipy", detail=_detail(exc)))
@@ -86,12 +88,14 @@ def _load_complexipy():
     return importlib.import_module("complexipy")
 
 
-def _python_functions(cwd: Path, config: Config, module: object) -> list[CognitiveFunction]:
+def _python_functions(
+    cwd: Path, config: Config, module: object, diff_lines: dict[str, set[int]]
+) -> list[CognitiveFunction]:
     found: list[CognitiveFunction] = []
-    for path in _python_files(cwd, config):
+    for path in _python_files(cwd, config, diff_lines):
         measure_file = getattr(module, "file_complexity")
         measured = measure_file(str(path), no_ignore=True)
-        relative = path.resolve().relative_to(cwd.resolve()).as_posix()
+        relative = _relative_path(cwd, path)
         for item in _items(getattr(measured, "functions", None)):
             name, score, start, end = _function_fields(item)
             found.append(
@@ -107,20 +111,31 @@ def _python_functions(cwd: Path, config: Config, module: object) -> list[Cogniti
     return found
 
 
-def _python_files(cwd: Path, config: Config) -> list[Path]:
+def _python_files(cwd: Path, config: Config, diff_lines: dict[str, set[int]]) -> list[Path]:
+    changed = _changed_files(diff_lines)
     found: list[Path] = []
     for root in config.include:
         base = cwd / root
         if base.is_file() and base.suffix == ".py" and not _excluded(base.relative_to(cwd), config):
-            found.append(base)
+            if _relative_path(cwd, base) in changed:
+                found.append(base)
             continue
         if not base.is_dir():
             continue
         for path in sorted(base.rglob("*.py")):
             if _excluded(path.relative_to(cwd), config):
                 continue
-            found.append(path)
+            if _relative_path(cwd, path) in changed:
+                found.append(path)
     return found
+
+
+def _changed_files(diff_lines: dict[str, set[int]]) -> set[str]:
+    return {file for file, lines in diff_lines.items() if lines}
+
+
+def _relative_path(cwd: Path, path: Path) -> str:
+    return path.resolve().relative_to(cwd.resolve()).as_posix()
 
 
 def _excluded(relative: Path, config: Config) -> bool:
@@ -164,10 +179,12 @@ def _detail(exc: BaseException) -> str:
     return line.replace("{", "(").replace("}", ")")
 
 
-_Measure = Callable[[Path, Config], _LanguageFunctions | _LanguageMiss]
+_Measure = Callable[[Path, Config, dict[str, set[int]]], _LanguageFunctions | _LanguageMiss]
 
 
-def _measure_typescript(cwd: Path, config: Config) -> _LanguageFunctions | _LanguageMiss:
+def _measure_typescript(
+    cwd: Path, config: Config, diff_lines: dict[str, set[int]]
+) -> _LanguageFunctions | _LanguageMiss:
     if node_missing_message() is not None:
         return _LanguageMiss(msg("cognitive.tool_missing", tool="node"))
     try:
@@ -179,13 +196,15 @@ def _measure_typescript(cwd: Path, config: Config) -> _LanguageFunctions | _Lang
     except ToolError:
         return _LanguageMiss(msg("cognitive.tool_missing", tool="eslint"))
     try:
-        functions = _parse_payload(_run_eslint(cwd, config, prefix), cwd)
+        functions = _parse_payload(_run_eslint(cwd, config, prefix, diff_lines), cwd)
     except (OSError, ValueError) as exc:
         return _LanguageMiss(msg("cognitive.tool_bad", tool="eslint", detail=_detail(exc)))
     return _LanguageFunctions(functions, versions)
 
 
-def _run_eslint(cwd: Path, config: Config, prefix: Path) -> str:
+def _run_eslint(
+    cwd: Path, config: Config, prefix: Path, diff_lines: dict[str, set[int]]
+) -> str:
     script = Path(__file__).resolve().parent / "js" / "eslint_cognitive.mjs"
     payload = json.dumps(
         {
@@ -193,6 +212,7 @@ def _run_eslint(cwd: Path, config: Config, prefix: Path) -> str:
             "cwd": str(cwd.resolve()),
             "include": list(config.include),
             "exclude": list(config.exclude),
+            "files": sorted(_changed_files(diff_lines)),
         }
     )
     env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}

@@ -349,7 +349,7 @@ def test_a_miss_still_warns_when_another_language_is_over(
 ) -> None:
     hot = _function("save", score=15, file="src/a.ts", language="typescript")
 
-    def hit(cwd: Path, config: Config) -> _LanguageFunctions:
+    def hit(cwd: Path, config: Config, diff_lines: object) -> _LanguageFunctions:
         return _LanguageFunctions([hot], {"eslint": "9.39.5"})
 
     monkeypatch.setitem(_MEASURE, "python", _missing("complexipy"))
@@ -376,7 +376,7 @@ def test_missing_complexipy_names_the_tool(
 
     monkeypatch.setattr("bob_quality.cognitive_gate._load_complexipy", missing)
 
-    outcome = _measure_python(tmp_path, Config())
+    outcome = _measure_python(tmp_path, Config(), {})
 
     assert isinstance(outcome, _LanguageMiss)
     assert outcome.reason == msg("cognitive.tool_missing", tool="complexipy")
@@ -396,12 +396,12 @@ def test_a_broken_measurer_names_the_tool_and_the_detail(
         raise RuntimeError("   ")
 
     monkeypatch.setattr("bob_quality.cognitive_gate._load_complexipy", _module(broken))
-    outcome = _measure_python(tmp_path, Config())
+    outcome = _measure_python(tmp_path, Config(), {"src/a.py": {1}})
     assert isinstance(outcome, _LanguageMiss)
     assert outcome.reason == msg("cognitive.tool_bad", tool="complexipy", detail="boom (x)")
 
     monkeypatch.setattr("bob_quality.cognitive_gate._load_complexipy", _module(blank))
-    outcome = _measure_python(tmp_path, Config())
+    outcome = _measure_python(tmp_path, Config(), {"src/a.py": {1}})
     assert isinstance(outcome, _LanguageMiss)
     assert outcome.reason == msg("cognitive.tool_bad", tool="complexipy", detail="failed")
 
@@ -412,14 +412,21 @@ def test_python_files_keep_a_py_file_and_skip_the_rest(tmp_path: Path) -> None:
     (tmp_path / "pkg" / "a_skip").mkdir(parents=True)
     (tmp_path / "pkg" / "a_skip" / "hidden.py").write_text("x = 1\n")
     (tmp_path / "pkg" / "z.py").write_text("x = 1\n")
+    (tmp_path / "pkg" / "unchanged.py").write_text("x = 1\n")
+    (tmp_path / "pkg" / "untouched.py").write_text("x = 1\n")
     (tmp_path / "other").mkdir()
     (tmp_path / "other" / "a.py").write_text("x = 1\n")
     config = Config(
         include=("single.py", "notes.txt", "pkg", "missing", "other"),
         exclude=("a_skip",),
     )
+    changed = {
+        name: {1}
+        for name in ("single.py", "pkg/a_skip/hidden.py", "pkg/z.py", "other/a.py")
+    }
+    changed["pkg/untouched.py"] = set()
 
-    found = [path.relative_to(tmp_path).as_posix() for path in _python_files(tmp_path, config)]
+    found = [path.relative_to(tmp_path).as_posix() for path in _python_files(tmp_path, config, changed)]
 
     assert found == ["single.py", "pkg/z.py", "other/a.py"]
 
@@ -443,7 +450,10 @@ def test_python_functions_keep_an_ignored_function_and_skip_the_module(tmp_path:
     )
 
     found = _python_functions(
-        tmp_path, Config(include=("src",)), importlib.import_module("complexipy")
+        tmp_path,
+        Config(include=("src",)),
+        importlib.import_module("complexipy"),
+        {"src/sample.py": {1}},
     )
 
     assert [(item.name, item.language, item.file) for item in found] == [
@@ -494,6 +504,7 @@ def test_python_functions_rejects_a_result_without_functions(tmp_path: Path) -> 
             tmp_path,
             Config(include=("src",)),
             SimpleNamespace(file_complexity=measure),
+            {"src/a.py": {1}},
         )
 
     assert str(caught.value) == "function is missing name, complexity, line_start, or line_end"
@@ -511,7 +522,7 @@ def test_whole_rejects_a_bool_and_items_copy_a_non_list() -> None:
 
 
 def _missing(tool: str):
-    def miss(cwd: Path, config: Config) -> _LanguageMiss:
+    def miss(cwd: Path, config: Config, diff_lines: object) -> _LanguageMiss:
         return _LanguageMiss(msg("cognitive.tool_missing", tool=tool))
 
     return miss
@@ -632,7 +643,7 @@ def test_measure_typescript_misses_when_node_is_absent(
     monkeypatch.setattr("bob_quality.cognitive_gate.node_missing_message", lambda: msg("x"))
     monkeypatch.setattr("bob_quality.cognitive_gate.npm_prefix", prefix)
 
-    outcome = _measure_typescript(tmp_path, Config())
+    outcome = _measure_typescript(tmp_path, Config(), {})
 
     assert isinstance(outcome, _LanguageMiss)
     assert outcome.reason == msg("cognitive.tool_missing", tool="node")
@@ -647,7 +658,7 @@ def test_measure_typescript_misses_when_the_npm_prefix_fails(
     monkeypatch.setattr("bob_quality.cognitive_gate.node_missing_message", lambda: None)
     monkeypatch.setattr("bob_quality.cognitive_gate.npm_prefix", prefix)
 
-    outcome = _measure_typescript(tmp_path, Config())
+    outcome = _measure_typescript(tmp_path, Config(), {})
 
     assert isinstance(outcome, _LanguageMiss)
     assert outcome.reason == msg("cognitive.tool_missing", tool="eslint")
@@ -669,8 +680,9 @@ def test_measure_typescript_returns_the_functions_and_the_versions(
         assert got == prefix
         return {"eslint": "9.39.5", "eslint-plugin-sonarjs": "2.0.4"}[package]
 
-    def eslint(cwd: Path, config: Config, got: Path) -> str:
+    def eslint(cwd: Path, config: Config, got: Path, diff_lines: object) -> str:
         assert cwd == tmp_path
+        assert diff_lines == {"src/foo.ts": {3}}
         assert got == prefix
         assert config.max_cognitive == 15
         return json.dumps([row])
@@ -680,7 +692,7 @@ def test_measure_typescript_returns_the_functions_and_the_versions(
     monkeypatch.setattr("bob_quality.cognitive_gate.installed_npm_version", version)
     monkeypatch.setattr("bob_quality.cognitive_gate._run_eslint", eslint)
 
-    outcome = _measure_typescript(tmp_path, Config(max_cognitive=15))
+    outcome = _measure_typescript(tmp_path, Config(max_cognitive=15), {"src/foo.ts": {3}})
 
     assert isinstance(outcome, _LanguageFunctions)
     assert outcome.versions == {"eslint": "9.39.5", "eslint-plugin-sonarjs": "2.0.4"}
@@ -699,7 +711,7 @@ def test_measure_typescript_returns_the_functions_and_the_versions(
 def test_measure_typescript_wraps_a_bad_eslint(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(cwd: Path, config: Config, prefix: Path) -> str:
+    def broken(cwd: Path, config: Config, prefix: Path, diff_lines: object) -> str:
         raise OSError("disk {full}\nsecond")
 
     monkeypatch.setattr("bob_quality.cognitive_gate.node_missing_message", lambda: None)
@@ -710,7 +722,7 @@ def test_measure_typescript_wraps_a_bad_eslint(
     )
     monkeypatch.setattr("bob_quality.cognitive_gate._run_eslint", broken)
 
-    outcome = _measure_typescript(tmp_path, Config())
+    outcome = _measure_typescript(tmp_path, Config(), {})
 
     assert isinstance(outcome, _LanguageMiss)
     assert outcome.reason == msg("cognitive.tool_bad", tool="eslint", detail="disk (full)")
@@ -719,7 +731,7 @@ def test_measure_typescript_wraps_a_bad_eslint(
 def test_measure_typescript_wraps_a_value_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(cwd: Path, config: Config, prefix: Path) -> str:
+    def broken(cwd: Path, config: Config, prefix: Path, diff_lines: object) -> str:
         raise ValueError("eslint failed")
 
     monkeypatch.setattr("bob_quality.cognitive_gate.node_missing_message", lambda: None)
@@ -730,7 +742,7 @@ def test_measure_typescript_wraps_a_value_error(
     )
     monkeypatch.setattr("bob_quality.cognitive_gate._run_eslint", broken)
 
-    outcome = _measure_typescript(tmp_path, Config())
+    outcome = _measure_typescript(tmp_path, Config(), {})
 
     assert isinstance(outcome, _LanguageMiss)
     assert outcome.reason == msg("cognitive.tool_bad", tool="eslint", detail="eslint failed")
@@ -752,7 +764,7 @@ def test_run_eslint_sends_the_payload_and_returns_stdout(
     monkeypatch.setattr("bob_quality.cognitive_gate.subprocess.run", fake_run)
     config = Config(include=("src",), exclude=("dist",), max_cognitive=15)
 
-    raw = _run_eslint(tmp_path, config, prefix)
+    raw = _run_eslint(tmp_path, config, prefix, {"src/b.ts": {2}, "src/a.ts": {1}, "gone.ts": set()})
 
     script = (
         Path(__file__).resolve().parents[1]
@@ -775,6 +787,7 @@ def test_run_eslint_sends_the_payload_and_returns_stdout(
         "cwd": str(tmp_path.resolve()),
         "include": ["src"],
         "exclude": ["dist"],
+        "files": ["src/a.ts", "src/b.ts"],
     }
     assert "PYTEST_SENTINEL" not in env
     assert "PYTEST_CURRENT_TEST" not in env
@@ -791,7 +804,7 @@ def test_run_eslint_prefers_stderr_and_strips_it(
     monkeypatch.setattr("bob_quality.cognitive_gate.subprocess.run", fake_run)
 
     with pytest.raises(ValueError) as caught:
-        _run_eslint(tmp_path, Config(), tmp_path)
+        _run_eslint(tmp_path, Config(), tmp_path, {})
 
     assert str(caught.value) == "boom"
 
@@ -805,7 +818,7 @@ def test_run_eslint_uses_stdout_when_stderr_is_empty(
     monkeypatch.setattr("bob_quality.cognitive_gate.subprocess.run", fake_run)
 
     with pytest.raises(ValueError) as caught:
-        _run_eslint(tmp_path, Config(), tmp_path)
+        _run_eslint(tmp_path, Config(), tmp_path, {})
 
     assert str(caught.value) == "from stdout"
 
@@ -819,6 +832,6 @@ def test_run_eslint_names_a_blank_failure(
     monkeypatch.setattr("bob_quality.cognitive_gate.subprocess.run", fake_run)
 
     with pytest.raises(ValueError) as caught:
-        _run_eslint(tmp_path, Config(), tmp_path)
+        _run_eslint(tmp_path, Config(), tmp_path, {})
 
     assert str(caught.value) == "eslint failed"
