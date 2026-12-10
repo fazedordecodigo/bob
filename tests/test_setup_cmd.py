@@ -537,7 +537,16 @@ def test_exception_in_a_step_is_an_internal_error(
     project = _folder(tmp_path)
     assert run_setup(project, "en") == 4
     assert capsys.readouterr().err == (
-        "bob setup: a: internal error (KeyError). Open an issue.\n"
+        "bob setup: a: internal error (KeyError: 'x'). Open an issue.\n"
+    )
+
+    def bare(current: SetupContext) -> StepResult:
+        raise ValueError
+
+    monkeypatch.setattr(setup_cmd, "STEPS", (("a", bare),))
+    assert run_setup(project, "pt-BR") == 4
+    assert capsys.readouterr().err == (
+        "bob setup: a: erro interno (ValueError). Abra uma issue.\n"
     )
 
     def interrupt(current: SetupContext) -> StepResult:
