@@ -29,12 +29,12 @@ class GitError(Exception):
 
 
 def current_commit(cwd: Path) -> str:
-    return _git(cwd, "rev-parse", "HEAD").strip()
+    return git_text(cwd, "rev-parse", "HEAD").strip()
 
 
 def changed_lines(cwd: Path, base: str) -> dict[str, set[int]]:
     """Linhas do lado novo por arquivo relativo ao root."""
-    patch = _git(cwd, "diff", "--unified=0", f"{base}...HEAD")
+    patch = git_text(cwd, "diff", "--unified=0", f"{base}...HEAD")
     return parse_unified_diff(patch)
 
 
@@ -109,6 +109,19 @@ def _gained_newline(index: int, hunk: _Hunk) -> bool:
         and index == len(hunk.old_text) - 1
         and hunk.new_text[index : index + 1] == hunk.old_text[index:]
     )
+
+
+def git_literal(cwd: Path, *args: str) -> str:
+    """`git --literal-pathspecs`: um glob no caminho não amplia a seleção."""
+    return os.fsdecode(_git_raw(cwd, *args))
+
+
+def show_at(cwd: Path, rev: str, path: str) -> str | None:
+    """Conteúdo de `path` em `rev`, ou None quando o arquivo não existe em `rev`."""
+    listed = _git_raw(cwd, "ls-tree", "-z", "--name-only", "--full-tree", rev, "--", path)
+    if os.fsencode(path) not in listed.split(b"\0"):
+        return None
+    return git_text(cwd, "show", f"{rev}:{path}")
 
 
 def _git_raw(cwd: Path, *args: str) -> bytes:
@@ -239,7 +252,7 @@ def as_diff_path(cwd: Path, raw: str) -> str | None:
     return relative.as_posix()
 
 
-def _git(cwd: Path, *args: str) -> str:
+def git_text(cwd: Path, *args: str) -> str:
     try:
         completed = subprocess.run(
             ["git", *args],

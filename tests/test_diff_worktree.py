@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from bob_quality.diff import GitError, changed_lines, worktree_lines
+from bob_quality.diff import GitError, changed_lines, git_literal, show_at, worktree_lines
 from helpers import commit_on_branch, commit_on_main, init_python_repo
 
 FILE = "src/app/flow.py"
@@ -299,3 +299,34 @@ def test_code_appended_to_a_file_still_without_final_newline_stays_out(tmp_path:
     )
 
     assert _projected(repo) == {2}
+
+
+def test_show_at_reads_the_blob_and_returns_none_only_when_it_is_missing(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    commit_on_main(repo, "pkg/[a].txt", "glob\n", "glob")
+    commit_on_main(repo, "pkg/a.txt", "plain\n", "plain")
+    commit_on_main(repo, "./-dash.txt", "dash\n", "dash")
+
+    assert show_at(repo, "main", "-dash.txt") == "dash\n"
+    assert show_at(repo, "main", "pkg/[a].txt") == "glob\n"
+    assert show_at(repo, "main", "pkg/a.txt") == "plain\n"
+    assert show_at(repo / "pkg", "main", "pkg/a.txt") == "plain\n"
+    assert show_at(repo, "main", "pkg/missing.txt") is None
+    assert show_at(repo, "main", "pkg/../pkg/a.txt") is None
+    assert show_at(repo, "main~2", "pkg/a.txt") is None
+    with pytest.raises(GitError):
+        show_at(repo, "no-such-ref", "pkg/a.txt")
+
+
+def test_git_literal_ignores_pathspec_modes_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    commit_on_main(repo, "[a].txt", "glob\n", "glob")
+    commit_on_main(repo, "a.txt", "plain\n", "plain")
+    monkeypatch.setenv("GIT_GLOB_PATHSPECS", "1")
+    monkeypatch.setenv("GIT_ICASE_PATHSPECS", "1")
+
+    assert git_literal(repo, "log", "--format=%s", "--", "[a].txt") == "glob\n"
+    with pytest.raises(GitError):
+        git_literal(repo, "log", "no-such-ref")

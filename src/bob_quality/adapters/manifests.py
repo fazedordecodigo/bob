@@ -3,11 +3,11 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from bob_quality.diff import show_at
 from bob_quality.models import SupplyIndex
 
 _NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
@@ -74,8 +74,6 @@ def _from_manifest(
     text = path.read_text()
     head = _declarations(text, index, path.name)
     base_names = _base_names(cwd, base, relative, index, path.name)
-    if base_names is None:
-        return []
     lines = diff_lines.get(relative, set())
     rows: list[AddedPackage] = []
     for decl in head:
@@ -90,36 +88,11 @@ def _from_manifest(
 
 def _base_names(
     cwd: Path, base: str, relative: str, index: SupplyIndex, filename: str
-) -> set[str] | None:
-    shown = _git_show(cwd, base, relative)
-    if shown is None:
-        return None
+) -> set[str]:
     names = set()
-    for decl in _declarations(shown, index, filename):
+    for decl in _declarations(show_at(cwd, base, relative) or "", index, filename):
         names.add(pep503(decl.name) if index == "pypi" else decl.name)
     return names
-
-
-def _git_show(cwd: Path, base: str, relative: str) -> str | None:
-    try:
-        completed = subprocess.run(
-            ["git", "show", f"{base}:{relative}"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError:
-        return None
-    if completed.returncode == 0:
-        return completed.stdout
-    if _missing_blob(completed.stderr):
-        return ""
-    return None
-
-
-def _missing_blob(stderr: str) -> bool:
-    return "does not exist" in stderr or "exists on disk" in stderr
 
 
 def _locked(cwd: Path, manifest: Path, index: SupplyIndex, name: str) -> str | None:

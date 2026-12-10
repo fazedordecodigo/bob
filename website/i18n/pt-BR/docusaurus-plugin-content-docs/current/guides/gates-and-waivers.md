@@ -164,7 +164,7 @@ O id do advisory vem de `POST https://api.osv.dev/v1/querybatch`. A severidade v
 
 Os ids de waiver são `supply:missing:<index>:<name>`, `supply:undeclared:<file>:<module>` e `supply:osv:<advisory>`. O index é `pypi` ou `npm`. O id tem de ser igual. Um achado não verificado não tem waiver.
 
-Qualquer linha que bloqueia deixa o gate `failed` e o exit `1`. Sem linha que bloqueia, um aviso é `warn` e exit `0`. Se uma linguagem configurada mede e a outra não, o veredito é o da que mediu. Exit `4`, com relatório, só acontece quando nenhuma linguagem configurada mediu.
+Qualquer linha que bloqueia deixa o gate `failed` e o exit `1`. Sem linha que bloqueia, um aviso é `warn` e exit `0`. Se uma linguagem configurada mede e a outra não, o veredito é o da que mediu. Exit `4`, com relatório, só acontece quando nenhuma linguagem configurada mediu ou quando o git não consegue ler os manifestos na base.
 
 ## Segurança
 

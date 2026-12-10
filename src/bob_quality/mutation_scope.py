@@ -9,7 +9,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TypeVar
 
-from bob_quality.diff import DiffHunk, GitError, _git, parse_diff_hunks
+from bob_quality.diff import DiffHunk, GitError, git_text, parse_diff_hunks
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -29,8 +29,8 @@ def mutation_lines(
     if not python:
         return lines
     try:
-        ancestor = _git(cwd, "merge-base", base, "HEAD").strip()
-        hunks = parse_diff_hunks(_git(cwd, "diff", "--unified=0", f"{ancestor}..HEAD"))
+        ancestor = git_text(cwd, "merge-base", base, "HEAD").strip()
+        hunks = parse_diff_hunks(git_text(cwd, "diff", "--unified=0", f"{ancestor}..HEAD"))
     except GitError:
         return lines
     return {
@@ -46,10 +46,10 @@ def _file_lines(
     cwd: Path, ancestor: str, file: str, touched: set[int], hunks: Sequence[DiffHunk]
 ) -> set[int]:
     try:
-        head = _git(cwd, "show", f"HEAD:{file}")
+        head = git_text(cwd, "show", f"HEAD:{file}")
         if head != (cwd / file).read_text():
             return touched
-        before = ast.parse(_git(cwd, "show", f"{ancestor}:{file}"))
+        before = ast.parse(git_text(cwd, "show", f"{ancestor}:{file}"))
         after = ast.parse(head)
     except (GitError, OSError, SyntaxError, UnicodeError, ValueError):
         return touched

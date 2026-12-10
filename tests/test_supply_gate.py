@@ -74,6 +74,33 @@ def test_run_supply_gate_blocks_a_missing_package(tmp_path: Path) -> None:
     )
 
 
+def test_run_supply_gate_does_not_run_when_git_cannot_read_the_base(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _pyproject(repo, 'dependencies = [\n]\n')
+    _commit(repo, "base")
+    _git(repo, "checkout", "-b", "head")
+    _pyproject(repo, 'dependencies = [\n  "no-such-pkg==1.2.3",\n]\n')
+    _commit(repo, "head")
+
+    result, code, versions, supply = run_supply_gate(
+        repo,
+        Config(),
+        _diff(repo),
+        "no-such-ref",
+        _deptry("[]"),
+        _status(404),
+    )
+
+    assert code == 4
+    assert result.name == "supply"
+    assert result.status == "not_run"
+    assert render(result.reason, "en") == "git could not read the manifests at base no-such-ref"
+    assert render(result.reason, "pt-BR") == (
+        "o git não conseguiu ler os manifestos na base no-such-ref"
+    )
+    assert supply == SupplyReport((), ("python",), ())
+
+
 def test_run_supply_gate_warns_when_the_registry_and_osv_time_out(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _pyproject(repo, 'dependencies = [\n]\n')

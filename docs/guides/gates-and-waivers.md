@@ -164,7 +164,7 @@ The advisory id comes from `POST https://api.osv.dev/v1/querybatch`. The severit
 
 Waiver ids are `supply:missing:<index>:<name>`, `supply:undeclared:<file>:<module>`, and `supply:osv:<advisory>`. The index is `pypi` or `npm`. The id has to be equal. An unverified finding has no waiver.
 
-Any blocking row leaves the gate `failed` and the exit `1`. With no blocking row, a warning is `warn` and exit `0`. If one configured language measures and the other does not, the verdict is the one that measured. Exit `4`, with a report, happens only when no configured language measured.
+Any blocking row leaves the gate `failed` and the exit `1`. With no blocking row, a warning is `warn` and exit `0`. If one configured language measures and the other does not, the verdict is the one that measured. Exit `4`, with a report, happens only when no configured language measured or when git cannot read the manifests at the base.
 
 ## Security
 
