@@ -113,20 +113,22 @@ def _python_functions(
 
 def _python_files(cwd: Path, config: Config, diff_lines: dict[str, set[int]]) -> list[Path]:
     changed = _changed_files(diff_lines)
+    return [path for path in _included_python(cwd, config) if _relative_path(cwd, path) in changed]
+
+
+def _included_python(cwd: Path, config: Config) -> list[Path]:
     found: list[Path] = []
     for root in config.include:
         base = cwd / root
         if base.is_file() and base.suffix == ".py" and not _excluded(base.relative_to(cwd), config):
-            if _relative_path(cwd, base) in changed:
-                found.append(base)
+            found.append(base)
             continue
         if not base.is_dir():
             continue
         for path in sorted(base.rglob("*.py")):
             if _excluded(path.relative_to(cwd), config):
                 continue
-            if _relative_path(cwd, path) in changed:
-                found.append(path)
+            found.append(path)
     return found
 
 
