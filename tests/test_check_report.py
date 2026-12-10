@@ -137,7 +137,7 @@ def test_a_missing_coverage_file_stays_a_tool_failure(tmp_path: Path) -> None:
         {
             "name": "crap",
             "status": "not_run",
-            "reason": "coverage.py: No data to report.\n",
+            "reason": "coverage.py: coverage json exited 1: No data to report.",
         }
     ]
 
@@ -188,7 +188,7 @@ def test_a_missing_coverage_file_keeps_the_coverage_gate_a_tool_failure(
     gate = _payload(repo)["gates"][0]
     assert gate["name"] == "coverage"
     assert gate["status"] == "not_run"
-    assert gate["reason"].strip() == "No data to report."
+    assert gate["reason"] == "coverage xml exited 1: No data to report."
 
 
 def test_missing_config_keeps_the_requested_base_and_command(tmp_path: Path) -> None:
