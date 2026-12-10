@@ -5,20 +5,28 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 _REDIRECTS = {301, 302, 303, 307, 308}
 
 
 class GitHubStatus(Exception):
-    def __init__(self, status: int, payload: bytes) -> None:
+    def __init__(
+        self, status: int, payload: bytes, method: str = "", url: str = ""
+    ) -> None:
         self.status = status
+        self.method = method
+        self.path = urlsplit(url).path
         detail = payload.decode()[:300]
-        super().__init__(f"GitHub API {status}: {detail}")
+        call = f" ({method} {self.path})" if method and self.path else ""
+        super().__init__(f"GitHub API {status}{call}: {detail}")
 
 
-def raise_for_status(status: int, payload: bytes) -> None:
+def raise_for_status(
+    status: int, payload: bytes, method: str = "", url: str = ""
+) -> None:
     if status >= 400:
-        raise GitHubStatus(status, payload)
+        raise GitHubStatus(status, payload, method, url)
 
 
 def next_link(header: str) -> str | None:
