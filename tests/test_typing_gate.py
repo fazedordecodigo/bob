@@ -215,6 +215,14 @@ def test_unmeasured_keeps_a_code_only_for_an_exit_outside_measurement() -> None:
         Unmeasured("mypy", "crashed", 2)
 
 
+def test_unmeasured_keeps_a_detail_only_for_a_crash() -> None:
+    kept = Unmeasured("mypy", "crashed", detail="Permission denied")
+
+    assert kept.detail == "Permission denied"
+    with pytest.raises(ValueError, match="missing_executable"):
+        Unmeasured("mypy", "missing_executable", detail="Permission denied")
+
+
 def test_checker_spec_rejects_an_exit_in_both_sets() -> None:
     with pytest.raises(ValueError, match="1"):
         _CheckerSpec(
@@ -826,6 +834,43 @@ def test_mypy_exit_2_is_outside_measurement(tmp_path: Path) -> None:
         "findings": [],
     }
     assert payload["tool_versions"] == {"mypy": "mypy 1.8.0"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX exec format error")
+@pytest.mark.parametrize(
+    ("lang", "line"),
+    [("en", "- mypy crashed: Exec format error\n"), ("pt-BR", "- mypy quebrou: Exec format error\n")],
+)
+def test_mypy_os_error_keeps_the_strerror(tmp_path: Path, lang: str, line: str) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    (repo / "mypy.ini").write_text("[mypy]\n")
+    path = _install(repo, "mypy")
+    (repo / "fake-bin" / "mypy").write_bytes(b"\x00\x01not an executable\n")
+
+    result = _bob(
+        repo, "check", "--lang", lang, "--gates", "typing", "--base", "main", path=path, lang=lang
+    )
+
+    assert result.returncode == 4
+    payload = _json(repo)
+    Draft202012Validator(SCHEMA).validate(payload)
+    assert payload["gates"] == [
+        {"name": "typing", "status": "not_run", "reason": "mypy crashed: Exec format error"}
+    ]
+    assert payload["typing"] == {
+        "absent": [],
+        "checkers": [
+            {
+                "language": "python",
+                "tool": "mypy",
+                "outcome": "unmeasured",
+                "reason": "crashed",
+                "detail": "Exec format error",
+            }
+        ],
+        "findings": [],
+    }
+    assert line in (repo / ".bob" / "report.md").read_text()
 
 
 def test_clean_mypy_exit_with_an_error_line_is_unparseable(tmp_path: Path) -> None:

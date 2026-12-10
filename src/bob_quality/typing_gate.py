@@ -114,8 +114,11 @@ class Unmeasured:
     tool: CheckerName
     reason: MissReason
     code: int | None = None
+    detail: str | None = None
 
     def __post_init__(self) -> None:
+        if self.detail is not None and self.reason != "crashed":
+            raise ValueError(self.reason)
         if self.reason == "exit_outside_measurement":
             if self.code is None:
                 raise ValueError(self.reason)
@@ -213,11 +216,15 @@ class MeasuredCheckerJson(TypedDict):
     outcome: Literal["measured"]
 
 
-class UnmeasuredCheckerJson(TypedDict):
+class _UnmeasuredCheckerRequired(TypedDict):
     language: SourceLanguage
     tool: CheckerName
     outcome: Literal["unmeasured"]
     reason: MissReason
+
+
+class UnmeasuredCheckerJson(_UnmeasuredCheckerRequired, total=False):
+    detail: str
 
 
 class DiagnosticFindingJson(TypedDict):
@@ -581,6 +588,10 @@ def _one_checker(
     assert_never(state)
 
 
+def _os_error_detail(exc: OSError) -> str:
+    return exc.strerror or type(exc).__name__
+
+
 def _spawn(
     cwd: Path, config: Config, spec: _CheckerSpec
 ) -> tuple[CheckerRun, str | None]:
@@ -591,8 +602,8 @@ def _spawn(
         completed = _invoke(cwd, executable, spec, config.include)
     except FileNotFoundError:
         return Unmeasured(spec.tool, "missing_executable"), None
-    except OSError:
-        return Unmeasured(spec.tool, "crashed"), None
+    except OSError as exc:
+        return Unmeasured(spec.tool, "crashed", detail=_os_error_detail(exc)), None
     text = _output(completed.stdout, completed.stderr)
     run = _classify(
         spec, completed.returncode, text, cwd, config.include, config.exclude
@@ -1044,6 +1055,8 @@ def _miss_text(miss: Unmeasured) -> Message:
     if miss.reason == "exit_outside_measurement":
         return msg("typing.exited", tool=miss.tool, code=miss.code)
     if miss.reason == "crashed":
+        if miss.detail is not None:
+            return msg("typing.crashed_detail", tool=miss.tool, detail=miss.detail)
         return msg("typing.crashed", tool=miss.tool)
     assert_never(miss.reason)
 
@@ -1072,14 +1085,15 @@ def _checker_rows(
             )
             continue
         if isinstance(run, Unmeasured):
-            rows.append(
-                {
-                    "language": slot.language,
-                    "tool": run.tool,
-                    "outcome": "unmeasured",
-                    "reason": run.reason,
-                }
-            )
+            row: UnmeasuredCheckerJson = {
+                "language": slot.language,
+                "tool": run.tool,
+                "outcome": "unmeasured",
+                "reason": run.reason,
+            }
+            if run.detail is not None:
+                row["detail"] = run.detail
+            rows.append(row)
             continue
         assert_never(run)
     return rows
