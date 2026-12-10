@@ -400,7 +400,7 @@ def _git_detail(completed: subprocess.CompletedProcess[str]) -> str:
 
 def _scan_exit_detail(completed: subprocess.CompletedProcess[str], root: Path) -> str:
     detail = f"exit {completed.returncode}"
-    cause = _scanner_error(completed.stdout or "") or _last_line(completed.stderr or "")
+    cause = _scanner_error(completed.stdout) or _last_line(completed.stderr or "")
     cause = cause.replace(f"{root}{os.sep}", "")
     if not cause:
         return detail
@@ -409,11 +409,11 @@ def _scan_exit_detail(completed: subprocess.CompletedProcess[str], root: Path) -
     return f"{detail}: {cause}"
 
 
-def _scanner_error(stdout: str) -> str:
+def _scanner_error(stdout: str | None) -> str:
     """Primeiro item de `errors` do JSON do scanner; o stderr do semgrep só traz o log do uvx."""
     try:
-        payload = json.loads(stdout)
-    except ValueError:
+        payload = json.loads(stdout)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
         return ""
     errors = payload.get("errors") if isinstance(payload, dict) else None
     first = errors[0] if isinstance(errors, list) and errors else None
