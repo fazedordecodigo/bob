@@ -449,8 +449,7 @@ def _enable_strip_types(env: dict[str, str], user_config: Path) -> None:
 
 
 def _needs_strip_types(user_config: Path, env: dict[str, str]) -> bool:
-    raw = env.get("NODE_OPTIONS")
-    options = raw.split() if isinstance(raw, str) else []
+    options = env.get("NODE_OPTIONS", "").split()
     return (
         user_config.suffix in _TYPESCRIPT_CONFIG_SUFFIXES
         and _STRIP_TYPES_FLAG not in options
