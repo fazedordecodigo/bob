@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, Union
 
@@ -35,6 +36,16 @@ def _rendered(value: object, lang: Language) -> object:
     if isinstance(value, Message):
         return render(value, lang)
     return value
+
+
+def joined(parts: Sequence[Text]) -> Text:
+    """Junta os motivos com probe.joined. Lista vazia é erro: o fallback fica com quem chama."""
+    if not parts:
+        raise ValueError("joined() needs at least one part")
+    folded = parts[0]
+    for part in parts[1:]:
+        folded = msg("probe.joined", first=folded, second=part)
+    return folded
 
 
 def t(lang: Language, key: str, /, **params: object) -> str:
