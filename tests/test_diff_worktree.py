@@ -299,3 +299,41 @@ def test_code_appended_to_a_file_still_without_final_newline_stays_out(tmp_path:
     )
 
     assert _projected(repo) == {2}
+
+
+def _edit_several(tmp_path: Path, files: list[str]) -> Path:
+    repo = init_python_repo(tmp_path / "repo")
+    for index, file in enumerate(files):
+        commit_on_branch(repo, "work", file, f"-- {index}\na = {index}\n", file)
+        (repo / file).write_text(f"# note\n# more\na = {index}\n")
+    return repo
+
+
+def test_every_locally_edited_file_comes_from_one_git_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = ["src/app/a b.py", "src/app/caf\u00e9.py", 'src/app/q"t.py', "src/app/t\tb.py", FILE]
+    repo = _edit_several(tmp_path, files)
+    lines = {file: {1, 2} for file in files}
+    calls: list[list[str]] = []
+    run = subprocess.run
+
+    def counting(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(argv)
+        return run(argv, **kwargs)  # type: ignore[call-overload,no-any-return]
+
+    monkeypatch.setattr(subprocess, "run", counting)
+
+    assert worktree_lines(repo, lines) == {file: {1, 2, 3} for file in files}
+    assert len(calls) == 2
+
+
+def test_the_pathspecs_split_into_batches_that_fit_the_command_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = [f"src/app/m{index}.py" for index in range(5)]
+    repo = _edit_several(tmp_path, files)
+    lines = changed_lines(repo, "main")
+    monkeypatch.setattr("bob_quality.diff._PATHSPEC_BUDGET", 40)
+
+    assert worktree_lines(repo, lines) == {file: {1, 2, 3} for file in files}

@@ -13,6 +13,30 @@ from typing import NamedTuple
 FULL_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _NO_NEWLINE = chr(92)
 _PATHSPEC_MODES = ("GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+# Folga abaixo do limite de 32 767 caracteres da linha de comando do Windows.
+_PATHSPEC_BUDGET = 16_000
+_LOCAL_DIFF = (
+    "diff",
+    "--unified=0",
+    "--inter-hunk-context=0",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "HEAD",
+)
+_C_ESCAPE_RE = re.compile(rb"\\([0-7]{3}|.)", re.DOTALL)
+_C_ESCAPES = {
+    b"a": b"\a",
+    b"b": b"\b",
+    b"t": b"\t",
+    b"n": b"\n",
+    b"v": b"\v",
+    b"f": b"\f",
+    b"r": b"\r",
+}
 
 
 class DiffHunk(NamedTuple):
@@ -72,34 +96,66 @@ def worktree_lines(cwd: Path, lines: dict[str, set[int]]) -> dict[str, set[int]]
     commit: aí a âncora vai para a linha anterior que sobrou.
     """
     names = _git_raw(cwd, "diff", "--name-only", "-z", "--no-renames", "HEAD").split(b"\0")
+    edited = sorted({os.fsdecode(name) for name in names} & lines.keys())
+    local = _local_hunks(cwd, edited)
     projected = dict(lines)
-    for file in {os.fsdecode(name) for name in names} & lines.keys():
-        projected[file] = _shift(lines[file], _local_hunks(cwd, file))
+    for file in edited:
+        projected[file] = _shift(lines[file], local.get(file, []))
     return projected
 
 
-def _local_hunks(cwd: Path, file: str) -> list[_Hunk]:
-    patch = _git_raw(
-        cwd,
-        "diff",
-        "--unified=0",
-        "--inter-hunk-context=0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-renames",
-        "HEAD",
-        "--",
-        file,
-    )
+def _local_hunks(cwd: Path, files: list[str]) -> dict[str, list[_Hunk]]:
+    hunks: dict[str, list[_Hunk]] = {}
+    for batch in _pathspec_batches(files):
+        patch = _git_raw(cwd, *_LOCAL_DIFF, "--", *batch)
+        hunks.update(_parse_local_patch(os.fsdecode(patch)))
+    return hunks
+
+
+def _pathspec_batches(files: list[str]) -> list[list[str]]:
+    batches: list[list[str]] = []
+    size = _PATHSPEC_BUDGET
+    for file in files:
+        if size + len(file) >= _PATHSPEC_BUDGET:
+            batches.append([])
+            size = 0
+        batches[-1].append(file)
+        size += len(file) + 1
+    return batches
+
+
+def _parse_local_patch(patch: str) -> dict[str, list[_Hunk]]:
+    files: dict[str, list[_Hunk]] = {}
     hunks: list[_Hunk] = []
-    for line in os.fsdecode(patch).split("\n"):
-        if match := FULL_HUNK_RE.match(line):
+    header = False
+    for line in patch.split("\n"):
+        if line.startswith("diff --git "):
+            header, hunks = True, []
+        elif header and line.startswith(("--- ", "+++ ")):
+            if (path := _patch_path(line[4:])) is not None:
+                files[path] = hunks
+        elif match := FULL_HUNK_RE.match(line):
+            header = False
             old, old_count, new, new_count = (int(group or "1") for group in match.groups())
             hunks.append(_Hunk(old, old_count, new, new_count))
         elif hunks:
             hunks[-1].take(line)
-    return hunks
+    return files
+
+
+def _patch_path(raw: str) -> str | None:
+    """O caminho de uma linha `---`/`+++`, sem o tab que o git põe quando há espaço."""
+    raw = raw.removesuffix("\t")
+    if raw == "/dev/null":
+        return None
+    if raw.startswith('"'):
+        raw = os.fsdecode(_C_ESCAPE_RE.sub(_unescape, os.fsencode(raw[1:-1])))
+    return raw[2:]
+
+
+def _unescape(match: re.Match[bytes]) -> bytes:
+    code = match.group(1)
+    return bytes([int(code, 8)]) if len(code) == 3 else _C_ESCAPES.get(code, code)
 
 
 def _gained_newline(index: int, hunk: _Hunk) -> bool:
