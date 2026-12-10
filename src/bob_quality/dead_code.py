@@ -12,7 +12,7 @@ from bob_quality.adapters.knip import KnipParseError, typescript_symbols
 from bob_quality.adapters.vulture import VultureParseError, python_symbols
 from bob_quality.config import Config
 from bob_quality.diff import line_is_changed
-from bob_quality.messages import Text, msg, reason
+from bob_quality.messages import Text, joined, msg, reason
 from bob_quality.models import (
     DeadSection,
     DeadSymbol,
@@ -90,7 +90,7 @@ def settle(
 ) -> WarningOnly:
     dark = _dark_reasons(python, typescript)
     if not _any_measured(python, typescript):
-        why = _joined(dark) if dark else msg("dead.no_language")
+        why = joined(dark) if dark else msg("dead.no_language")
         return WarningOnly("not_run", why, DeadSection(), ())
     rows = _ledger(python, typescript, changed, config, waivers)
     versions = _versions(python, typescript)
@@ -99,11 +99,11 @@ def settle(
         key = "dead.one" if unwaived == 1 else "dead.many"
         return WarningOnly(
             "warn",
-            _joined((msg(key, count=unwaived), *dark)),
+            joined((msg(key, count=unwaived), *dark)),
             DeadSection(rows),
             versions,
         )
-    return WarningOnly("passed", _joined(dark) if dark else None, DeadSection(rows), versions)
+    return WarningOnly("passed", joined(dark) if dark else None, DeadSection(rows), versions)
 
 
 def vulture_command(config: Config, include: Sequence[str]) -> list[str]:
@@ -266,13 +266,6 @@ def _versions(
     if isinstance(typescript, MeasuredTypeScript):
         versions.append(("knip", typescript.version))
     return tuple(versions)
-
-
-def _joined(parts: Sequence[Text]) -> Text:
-    joined = parts[0]
-    for part in parts[1:]:
-        joined = msg("probe.joined", first=joined, second=part)
-    return joined
 
 
 def _ledger(

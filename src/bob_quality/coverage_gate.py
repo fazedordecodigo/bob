@@ -13,7 +13,7 @@ from typing import Literal
 from bob_quality.config import Config, SourceLanguage
 from bob_quality.core import below_floor
 from bob_quality.exit_codes import BASELINE_BROKEN, CONFIG_OR_TOOL, GATE_FAILED, PASSED
-from bob_quality.messages import Text, msg, reason
+from bob_quality.messages import Text, joined, msg, reason
 from bob_quality.models import DiffCoverage, DiffLine, GateResult, LanguageDiff
 from bob_quality.suite_memo import (
     HoldBroken,
@@ -294,19 +294,13 @@ def _skip_reason(misses: Sequence[LanguageMiss]) -> Text | None:
     ]
     if not notes:
         return None
-    joined: Text = notes[0]
-    for note in notes[1:]:
-        joined = msg("probe.joined", first=joined, second=note)
-    return joined
+    return joined(notes)
 
 
 def _miss_reason(misses: Sequence[LanguageMiss]) -> Text:
     if not misses:
         return msg("tool.missing", tool="diff-cover")
-    joined: Text = misses[0].reason
-    for miss in misses[1:]:
-        joined = msg("probe.joined", first=joined, second=miss.reason)
-    return joined
+    return joined([miss.reason for miss in misses])
 
 
 def _coverage_drops(waivers: Sequence[Waiver]) -> tuple[Drop, ...]:

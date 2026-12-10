@@ -13,7 +13,7 @@ from bob_quality.adapters.semgrep import SemgrepParseError
 from bob_quality.config import Config
 from bob_quality.diff import function_is_changed
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
-from bob_quality.messages import Text, msg, reason
+from bob_quality.messages import Text, joined, msg, reason
 from bob_quality.models import (
     Fail,
     Finding,
@@ -370,10 +370,7 @@ def _note_dropped(
 def _join(parts: list[Text]) -> Text:
     if not parts:
         return msg("tool.missing", tool="security")
-    folded = parts[0]
-    for part in parts[1:]:
-        folded = msg("probe.joined", first=folded, second=part)
-    return folded
+    return joined(parts)
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:

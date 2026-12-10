@@ -2,7 +2,9 @@
 
 from string import Formatter
 
-from bob_quality.messages import CATALOG, msg, reason, render, t
+import pytest
+
+from bob_quality.messages import CATALOG, joined, msg, reason, render, t
 
 
 def _fields(template: str) -> set[str]:
@@ -72,3 +74,19 @@ def test_reason_keeps_the_message_an_exception_carries() -> None:
 def test_reason_falls_back_to_the_raw_exception_text() -> None:
     assert reason(ValueError("raw stderr")) == "raw stderr"
     assert reason(ValueError()) == ""
+
+
+def test_joined_returns_a_single_part_untouched() -> None:
+    assert joined(["raw"]) == "raw"
+
+
+def test_joined_folds_parts_left_to_right_with_probe_joined() -> None:
+    parts = [msg("doctor.missing"), "b", "c"]
+    expected = msg("probe.joined", first=msg("probe.joined", first=parts[0], second="b"), second="c")
+    assert joined(parts) == expected
+    assert render(joined(parts), "en") == "missing; b; c"
+
+
+def test_joined_rejects_an_empty_list() -> None:
+    with pytest.raises(ValueError, match=r"^joined\(\) needs at least one part$"):
+        joined([])
