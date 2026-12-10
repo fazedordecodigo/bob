@@ -75,6 +75,7 @@ from bob_quality.test_smells import waiver_id
 JSON_LANGUAGE: Language = "en"
 _VULTURE_KIND: dict[str, VultureKind] = {kind: kind for kind in get_args(VultureKind)}
 _KNIP_KIND: dict[str, KnipKind] = {kind: kind for kind in get_args(KnipKind)}
+_GATE_STATUS: dict[str, GateStatus] = {status: status for status in get_args(GateStatus)}
 
 GATE_MARK: dict[GateStatus, str] = {
     "passed": "✅",
@@ -1351,15 +1352,10 @@ def _gate(row: dict[str, object], path: Path) -> GateResult:
 
 
 def _status(value: object, path: Path) -> GateStatus:
-    if value == "passed":
-        return "passed"
-    if value == "warn":
-        return "warn"
-    if value == "failed":
-        return "failed"
-    if value == "not_run":
-        return "not_run"
-    raise _invalid_saved(path)
+    found = _GATE_STATUS.get(value) if isinstance(value, str) else None
+    if found is None:
+        raise _invalid_saved(path)
+    return found
 
 
 def _focus_rows(value: object, path: Path) -> list[FocusRow]:
