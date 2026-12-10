@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
 import bob_quality.mutate as mutate
+import bob_quality.mutation_scope as mutation_scope
 from bob_quality.check import run_check
 from helpers import commit_on_branch, commit_on_main, init_python_repo, run_bob
 
@@ -325,3 +327,58 @@ def test_gate_keeps_original_scope_for_new_and_dirty_sources(scope_repo: Path) -
     assert _report_after_check(scope_repo)["mutation"]["remutated"] == [
         "src/app/new.py::new", f"{_FILE}::f",
     ]
+
+
+def test_blobs_reads_every_object_in_one_batch(scope_repo: Path) -> None:
+    commit_on_main(scope_repo, "src/app/a b.py", "x = 1\r\n", "spaced")
+    commit_on_main(scope_repo, "src/app/empty.py", "", "empty")
+    objects = [
+        "HEAD:src/app/a b.py",
+        "HEAD:src/app/empty.py",
+        "HEAD:src/app",
+        "HEAD:src/app/gone.py",
+        "HEAD:src/app/gone file.py",
+        "HEAD:src/app/a\nb.py",
+        "HEAD:src/app/a b.py",
+    ]
+
+    assert mutation_scope._blobs(scope_repo, objects) == [
+        b"x = 1\r\n", b"", None, None, None, None, b"x = 1\r\n",
+    ]
+
+
+def test_blobs_fall_back_to_none_without_a_readable_batch(tmp_path: Path) -> None:
+    assert mutation_scope._blobs(tmp_path, ["HEAD:a.py"]) == [None]
+    assert mutation_scope._blobs(tmp_path / "missing", ["HEAD:a.py"]) == [None]
+    assert mutation_scope._blobs(tmp_path, ["HEAD:a\r.py"]) == [None]
+    assert mutation_scope._blobs(tmp_path, []) == []
+
+
+def test_text_matches_universal_newlines() -> None:
+    assert mutation_scope._text(b"a\r\nb\rc\n") == "a\nb\nc\n"
+
+
+def test_gate_reads_all_changed_sources_with_one_git_process(
+    scope_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = [f"src/app/scope_{index}.py" for index in range(3)]
+    for file in files:
+        commit_on_main(scope_repo, file, _FUTURE + "def f(x: int):\n    return x\n", "base")
+    for file in files:
+        commit_on_branch(
+            scope_repo, "edit", file, _FUTURE + "def f(x: str):\n    return x\n", "edit"
+        )
+    lines = {file: {2} for file in files}
+    calls: list[list[str]] = []
+    real_run = subprocess.run
+
+    def spy(argv: list[str], *args: object, **kwargs: object) -> object:
+        calls.append(argv)
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+
+    assert mutation_scope.mutation_lines(scope_repo, "main", lines, ()) == dict.fromkeys(
+        files, set()
+    )
+    assert [argv[1] for argv in calls] == ["merge-base", "diff", "cat-file"]
