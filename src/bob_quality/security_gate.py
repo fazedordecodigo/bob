@@ -56,6 +56,7 @@ _JUDGED: tuple[_JudgedRow, ...] = (
     _JudgedRow(OffDiff, "passed", 0),
 )
 _RANK = {row.kind: row.rank for row in _JUDGED}
+_STATUS_BY_RANK = {row.rank: row.status for row in _JUDGED}
 
 
 @dataclass(frozen=True)
@@ -119,16 +120,9 @@ def security_verdict(judged: tuple[Judged, ...]) -> tuple[GateResult, int]:
     if not judged:
         return GateResult("security", "passed"), PASSED
     worst = max(_RANK[type(item)] for item in judged)
-    status = _status(worst)
+    status = _STATUS_BY_RANK[worst]
     exit_code = GATE_FAILED if status == "failed" else PASSED
     return GateResult("security", status, _verdict_reason(judged, status)), exit_code
-
-
-def _status(rank: int) -> GateStatus:
-    for row in _JUDGED:
-        if row.rank == rank:
-            return row.status
-    raise KeyError(rank)
 
 
 def _verdict_reason(judged: tuple[Judged, ...], status: GateStatus) -> Text | None:
@@ -270,12 +264,9 @@ def _scan_at(root: Path, config: Config, row: Scanner, baseline: str) -> Measure
 
 
 def _rules_ready(directory: Path) -> bool:
-    if not directory.is_dir():
-        return False
-    for path in directory.rglob("*"):
-        if path.is_file() and path.suffix in {".yml", ".yaml"}:
-            return True
-    return False
+    return directory.is_dir() and any(
+        path.is_file() and path.suffix in {".yml", ".yaml"} for path in directory.rglob("*")
+    )
 
 
 def _targets(root: Path, include: tuple[str, ...]) -> tuple[str, ...]:
