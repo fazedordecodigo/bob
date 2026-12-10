@@ -88,5 +88,5 @@ def test_joined_folds_parts_left_to_right_with_probe_joined() -> None:
 
 
 def test_joined_rejects_an_empty_list() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^joined\(\) needs at least one part$"):
         joined([])
