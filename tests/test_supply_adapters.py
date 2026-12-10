@@ -27,6 +27,7 @@ from bob_quality.adapters.registries import (
     UndecidedRecord,
     probe_advisories,
     probe_existence,
+    probe_existences,
 )
 from bob_quality.adapters.runner import ProcessExit, ProcessFault
 from bob_quality.diff import changed_lines, normalize_include_root
@@ -301,7 +302,7 @@ def test_probe_advisories_posts_one_batch_per_index_and_skips_an_unpinned_name()
 
     probes = probe_advisories(packages, 30, transport)
 
-    assert calls == [
+    assert [call for call in calls if call[0] == "POST"] == [
         (
             "POST",
             "https://api.osv.dev/v1/querybatch",
@@ -313,10 +314,6 @@ def test_probe_advisories_posts_one_batch_per_index_and_skips_an_unpinned_name()
                 ]
             },
         ),
-        ("GET", f"{_VULN}CVE-2024-0001", 30, None),
-        ("GET", f"{_VULN}GHSA-aaaa-bbbb-cccc", 30, None),
-        ("GET", f"{_VULN}PYSEC-1", 30, None),
-        ("GET", f"{_VULN}GHSA-0000-0000-0000", 30, None),
         (
             "POST",
             "https://api.osv.dev/v1/querybatch",
@@ -328,6 +325,14 @@ def test_probe_advisories_posts_one_batch_per_index_and_skips_an_unpinned_name()
             },
         ),
     ]
+    assert sorted(call for call in calls if call[0] == "GET") == sorted(
+        [
+            ("GET", f"{_VULN}CVE-2024-0001", 30, None),
+            ("GET", f"{_VULN}GHSA-aaaa-bbbb-cccc", 30, None),
+            ("GET", f"{_VULN}PYSEC-1", 30, None),
+            ("GET", f"{_VULN}GHSA-0000-0000-0000", 30, None),
+        ]
+    )
     assert probes[0] == AdvisoriesFound(
         (
             DecidedAdvisory("GHSA-1111-2222-3333", "CRITICAL"),
@@ -339,6 +344,75 @@ def test_probe_advisories_posts_one_batch_per_index_and_skips_an_unpinned_name()
     assert probes[1] == AdvisoriesFound(())
     assert probes[2] == AdvisoriesUndecided("undecided")
     assert probes[3] == AdvisoriesFound(())
+
+
+def test_probe_advisories_fetches_a_shared_advisory_once_and_keeps_the_order() -> None:
+    gets: list[str] = []
+    documents = {
+        "GHSA-crit-0000-0001": (VULNS / "GHSA-crit-0000-0001.json").read_bytes(),
+        "GHSA-0000-0000-0000": (VULNS / "GHSA-0000-0000-0000.json").read_bytes(),
+    }
+
+    def transport(method: str, url: str, body: bytes | None, timeout: int) -> HttpOk:
+        if method == "GET":
+            gets.append(url.removeprefix(_VULN))
+            return HttpOk(200, documents[url.removeprefix(_VULN)])
+        shared = {"id": "GHSA-crit-0000-0001", "modified": "2024-06-01T00:00:00Z"}
+        other = {"id": "GHSA-0000-0000-0000", "modified": "2024-01-04T00:00:00Z"}
+        count = len(json.loads(body or b"{}")["queries"])
+        results = [{"vulns": [shared, other]}, {"vulns": [other, shared]}][:count]
+        return HttpOk(200, json.dumps({"results": results}).encode())
+
+    packages = (
+        AddedPackage("npm", "left", "1.0.0", "package.json", 2),
+        AddedPackage("npm", "right", "2.0.0", "package.json", 3),
+        AddedPackage("pypi", "flask", "3.0.0", "pyproject.toml", 4),
+    )
+
+    assert probe_advisories(packages, 30, transport) == (
+        AdvisoriesFound(
+            (
+                DecidedAdvisory("GHSA-crit-0000-0001", "CRITICAL"),
+                UndecidedRecord("no_severity", "GHSA-0000-0000-0000"),
+            )
+        ),
+        AdvisoriesFound(
+            (
+                UndecidedRecord("no_severity", "GHSA-0000-0000-0000"),
+                DecidedAdvisory("GHSA-crit-0000-0001", "CRITICAL"),
+            )
+        ),
+        AdvisoriesFound(
+            (
+                DecidedAdvisory("GHSA-crit-0000-0001", "CRITICAL"),
+                UndecidedRecord("no_severity", "GHSA-0000-0000-0000"),
+            )
+        ),
+    )
+    assert sorted(gets) == ["GHSA-0000-0000-0000", "GHSA-crit-0000-0001"]
+
+
+def test_probe_existences_keeps_the_package_order() -> None:
+    def transport(method: str, url: str, body: bytes | None, timeout: int) -> HttpOk | HttpFault:
+        assert (method, body, timeout) == ("GET", None, 7)
+        if url.endswith("/ghost"):
+            return HttpOk(404, b"")
+        if url.endswith("/slow"):
+            return HttpFault("timeout")
+        return HttpOk(200, b'{"name":"left-pad"}')
+
+    packages = (
+        AddedPackage("npm", "ghost", None, "package.json", 1),
+        AddedPackage("npm", "left-pad", None, "package.json", 2),
+        AddedPackage("npm", "slow", None, "package.json", 3),
+    )
+
+    assert probe_existences(packages, 7, transport) == (
+        PackageMissing(),
+        PackageExists(),
+        PackageUndecided("timeout"),
+    )
+    assert probe_existences((), 7, transport) == ()
 
 
 def test_probe_advisories_leaves_the_id_undecided_when_the_vuln_document_fails() -> None:

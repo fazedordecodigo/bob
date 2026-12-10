@@ -19,7 +19,7 @@ from bob_quality.adapters.registries import (
     Transport,
     UndecidedRecord,
     probe_advisories,
-    probe_existence,
+    probe_existences,
 )
 from bob_quality.adapters.runner import Runner, default_runner
 from bob_quality.config import Config
@@ -372,10 +372,8 @@ def _registry_findings(
         return ()
     timeout = config.supply_timeout_seconds
     rows: list[SupplyFinding] = []
-    existences: list[Existence] = []
-    for package in packages:
-        existence = probe_existence(package, timeout, transport)
-        existences.append(existence)
+    existences = probe_existences(packages, timeout, transport)
+    for package, existence in zip(packages, existences):
         rows.extend(_existence_finding(package, existence))
     probes = probe_advisories(packages, timeout, transport)
     for package, existence, probe in zip(packages, existences, probes):
