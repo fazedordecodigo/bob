@@ -609,7 +609,7 @@ def test_bob_debug_prints_the_internal_error_traceback(
     assert err.startswith("Traceback (most recent call last):\n")
     assert 'raise KeyError("x")' in err
     assert err.endswith(
-        f"bob setup: a: internal error (KeyError: 'x') at test_setup_cmd.py:"
+        f"\nKeyError: 'x'\nbob setup: a: internal error (KeyError: 'x') at test_setup_cmd.py:"
         f"{step_a.__code__.co_firstlineno + 1}. Open an issue.\n"
     )
     monkeypatch.setenv("BOB_DEBUG", "0")
