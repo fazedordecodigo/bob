@@ -446,7 +446,7 @@ _EN: dict[str, str] = {
     "setup.profile_on_path": "~/.local/bin is already on PATH; nothing changed",
     "setup.profile_marked": "{path} already has the bob line; nothing changed",
     "setup.profile_failed": "could not write {path}; see the warning above",
-    "setup.internal_error": "{step}: internal error ({kind}). Open an issue.",
+    "setup.internal_error": "{step}: internal error ({kind}) at {where}. Open an issue.",
     "setup.step_reason": "{step}: {reason}",
     "setup.git_missing": "projeto: git not found. Install git and run again.",
     "setup.not_git_root": (
@@ -914,7 +914,7 @@ _PT_BR: dict[str, str] = {
     "setup.profile_on_path": "~/.local/bin já está no PATH; nada mudou",
     "setup.profile_marked": "{path} já tem a linha do bob; nada mudou",
     "setup.profile_failed": "não consegui gravar {path}; veja o aviso acima",
-    "setup.internal_error": "{step}: erro interno ({kind}). Abra uma issue.",
+    "setup.internal_error": "{step}: erro interno ({kind}) em {where}. Abra uma issue.",
     "setup.step_reason": "{step}: {reason}",
     "setup.git_missing": "projeto: git não encontrado. Instale o git e rode de novo.",
     "setup.not_git_root": (

@@ -57,6 +57,7 @@ _SAMPLES = {
     "item": "item",
     "code": "0",
     "kind": "KeyError",
+    "where": "setup_cmd.py:42",
     "reason": "motivo",
     "path": "caminho",
     "value": "valor",
@@ -92,8 +93,8 @@ _MESSAGES = (
     ("setup.tools_not_run", "not run", "não rodou"),
     (
         "setup.internal_error",
-        "{step}: internal error ({kind}). Open an issue.",
-        "{step}: erro interno ({kind}). Abra uma issue.",
+        "{step}: internal error ({kind}) at {where}. Open an issue.",
+        "{step}: erro interno ({kind}) em {where}. Abra uma issue.",
     ),
     ("setup.step_reason", "{step}: {reason}", "{step}: {reason}"),
     (
@@ -530,14 +531,23 @@ def test_exception_in_a_step_is_an_internal_error(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
+    monkeypatch.delenv("BOB_DEBUG", raising=False)
+
     def step_a(current: SetupContext) -> StepResult:
         raise KeyError("x")
 
     monkeypatch.setattr(setup_cmd, "STEPS", (("a", step_a),))
     project = _folder(tmp_path)
+    line = step_a.__code__.co_firstlineno + 1
     assert run_setup(project, "en") == 4
     assert capsys.readouterr().err == (
-        "bob setup: a: internal error (KeyError). Open an issue.\n"
+        f"bob setup: a: internal error (KeyError: 'x') at test_setup_cmd.py:{line}. "
+        "Open an issue.\n"
+    )
+    assert run_setup(project, "pt-BR") == 4
+    assert capsys.readouterr().err == (
+        f"bob setup: a: erro interno (KeyError: 'x') em test_setup_cmd.py:{line}. "
+        "Abra uma issue.\n"
     )
 
     def interrupt(current: SetupContext) -> StepResult:
@@ -546,6 +556,65 @@ def test_exception_in_a_step_is_an_internal_error(
     monkeypatch.setattr(setup_cmd, "STEPS", (("a", interrupt),))
     with pytest.raises(KeyboardInterrupt):
         run_setup(project, "en")
+
+
+def test_internal_error_detail_is_one_truncated_line(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("BOB_DEBUG", raising=False)
+
+    def long_message(current: SetupContext) -> StepResult:
+        raise ValueError("a\n  b " + "c" * 300)
+
+    monkeypatch.setattr(setup_cmd, "STEPS", (("a", long_message),))
+    project = _folder(tmp_path)
+    assert run_setup(project, "en") == 4
+    detail = ("a b " + "c" * 300)[:200]
+    line = long_message.__code__.co_firstlineno + 1
+    assert capsys.readouterr().err == (
+        f"bob setup: a: internal error (ValueError: {detail}) at test_setup_cmd.py:{line}. "
+        "Open an issue.\n"
+    )
+
+    def deep() -> StepResult:
+        raise TypeError()
+
+    def no_message(current: SetupContext) -> StepResult:
+        return deep()
+
+    monkeypatch.setattr(setup_cmd, "STEPS", (("a", no_message),))
+    assert run_setup(project, "en") == 4
+    line = deep.__code__.co_firstlineno + 1
+    assert capsys.readouterr().err == (
+        f"bob setup: a: internal error (TypeError) at test_setup_cmd.py:{line}. "
+        "Open an issue.\n"
+    )
+
+
+def test_bob_debug_prints_the_internal_error_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    def step_a(current: SetupContext) -> StepResult:
+        raise KeyError("x")
+
+    monkeypatch.setattr(setup_cmd, "STEPS", (("a", step_a),))
+    project = _folder(tmp_path)
+    monkeypatch.setenv("BOB_DEBUG", "1")
+    assert run_setup(project, "en") == 4
+    err = capsys.readouterr().err
+    assert err.startswith("Traceback (most recent call last):\n")
+    assert 'raise KeyError("x")' in err
+    assert err.endswith(
+        f"\nKeyError: 'x'\nbob setup: a: internal error (KeyError: 'x') at test_setup_cmd.py:"
+        f"{step_a.__code__.co_firstlineno + 1}. Open an issue.\n"
+    )
+    monkeypatch.setenv("BOB_DEBUG", "0")
+    assert run_setup(project, "en") == 4
+    assert "Traceback" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
