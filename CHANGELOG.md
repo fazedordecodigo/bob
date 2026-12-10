@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+The `supply` gate no longer passes in silence when `git show <base>:<manifest>` fails for a reason other than a missing file.
+The manifest is still left out, and the gate warns with the manifest, the command and the git error; the exit does not change.
+
+O gate `supply` não passa mais em silêncio quando `git show <base>:<manifesto>` falha por um motivo que não é arquivo ausente.
+O manifesto continua fora da análise, e o gate avisa com o manifesto, o comando e o erro do git; o exit não muda.
+
 Python mutation skips annotation-only edits and typing-only `TYPE_CHECKING` imports. Runtime changes, including body deletions and annotations on decorated signatures, stay in scope. Use `mutation.runtime_annotation_globs` in `bob.yaml` for other modules that read annotations at runtime. An annotation-only edit still remutates a function with an unwaived cached survivor, even with `--since-last-run`.
 
 A mutação Python ignora edições só de anotação e imports de `TYPE_CHECKING` usados só para tipagem. Mudanças de comportamento, incluindo remoções no corpo e anotações de assinatura em funções decoradas, continuam no escopo. Use `mutation.runtime_annotation_globs` no `bob.yaml` para outros módulos que leem anotações em execução. Uma edição só de anotação ainda remuta funções com sobrevivente sem waiver no cache, mesmo com `--since-last-run`.

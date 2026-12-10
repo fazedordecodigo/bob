@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 
 from helpers import _git
+from bob_quality.messages import msg, render
+from bob_quality.tools import ToolError
 from bob_quality.adapters.manifests import (
     AddedPackage,
     _Decl,
@@ -394,12 +396,93 @@ def test_git_show_passes_the_blob_args_and_an_empty_missing_file(
 
     assert _git_show(tmp_path, "main", "pyproject.toml") == "flask==1.0.0\n"
     assert _git_show(tmp_path, "main", "missing.txt") == ""
-    assert _git_show(tmp_path, "main", "bad.txt") is None
+    with pytest.raises(ToolError) as failed:
+        _git_show(tmp_path, "main", "bad.txt")
+    assert failed.value.args[0] == msg(
+        "git.command_failed", command="show main:bad.txt", detail="fatal: bad revision"
+    )
     assert seen == [
         (["git", "show", "main:pyproject.toml"], tmp_path, False),
         (["git", "show", "main:missing.txt"], tmp_path, False),
         (["git", "show", "main:bad.txt"], tmp_path, False),
     ]
+
+
+def test_git_show_raises_the_os_error_with_the_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fake_run(args: list[str], **_kwargs: object):
+        raise FileNotFoundError(2, "No such file or directory", "git")
+
+    monkeypatch.setattr("bob_quality.adapters.manifests.subprocess.run", fake_run)
+
+    with pytest.raises(ToolError) as failed:
+        _git_show(tmp_path, "origin/main", "package.json")
+    assert render(failed.value.args[0], "en") == (
+        "git show origin/main:package.json failed: "
+        "[Errno 2] No such file or directory: 'git'"
+    )
+    assert isinstance(failed.value.__cause__, FileNotFoundError)
+
+
+def test_git_show_flattens_and_truncates_a_long_stderr(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    stderrs = {"long.txt": "fatal:\n  " + "x" * 300, "edge.txt": "y" * 200}
+
+    def fake_run(args: list[str], **_kwargs: object):
+        name = str(args[-1]).partition(":")[2]
+        return subprocess.CompletedProcess(args, 128, "", stderrs[name])
+
+    monkeypatch.setattr("bob_quality.adapters.manifests.subprocess.run", fake_run)
+
+    with pytest.raises(ToolError) as long:
+        _git_show(tmp_path, "main", "long.txt")
+    detail = dict(long.value.args[0].params)["detail"]
+    assert detail == "fatal: " + "x" * 192 + "…"
+    assert len(detail) == 200
+    with pytest.raises(ToolError) as edge:
+        _git_show(tmp_path, "main", "edge.txt")
+    assert dict(edge.value.args[0].params)["detail"] == "y" * 200
+
+
+def test_added_packages_reports_an_unread_manifest_and_keeps_the_others(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repo = _repo(tmp_path)
+    (repo / "requirements.txt").write_text("")
+    (repo / "pyproject.toml").write_text("[project]\ndependencies = [\n]\n")
+    _commit(repo, "base")
+    (repo / "requirements.txt").write_text("left==1.0.0\n")
+    (repo / "pyproject.toml").write_text(
+        '[project]\ndependencies = [\n  "right==2.0.0",\n]\n'
+    )
+    real_run = subprocess.run
+
+    def fake_run(args: list[str], **kwargs: object):
+        if args[:2] == ["git", "show"] and str(args[2]).endswith("pyproject.toml"):
+            return subprocess.CompletedProcess(args, 128, "", "fatal: bad object main\n")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr("bob_quality.adapters.manifests.subprocess.run", fake_run)
+    lines = {"requirements.txt": {1}, "pyproject.toml": {3}}
+    unread: list[object] = []
+
+    found = added_packages(repo, "main", lines, "pypi", (), (), unread)
+
+    assert found == (AddedPackage("pypi", "left", "1.0.0", "requirements.txt", 1),)
+    assert unread == [
+        msg(
+            "supply.manifest_unread",
+            file="pyproject.toml",
+            detail=msg(
+                "git.command_failed",
+                command="show main:pyproject.toml",
+                detail="fatal: bad object main",
+            ),
+        )
+    ]
+    assert added_packages(repo, "main", lines, "pypi", (), ()) == found
 
 
 def test_base_names_keep_npm_spelling_and_normalize_pypi(tmp_path: Path) -> None:

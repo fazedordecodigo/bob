@@ -8,7 +8,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from bob_quality.messages import Message, msg
 from bob_quality.models import SupplyIndex
+from bob_quality.tools import ToolError
 
 _NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
 _EXACT = re.compile(r"^={2,3}\s*([^\s,*]+)\s*$")
@@ -24,6 +26,7 @@ _NPM_SECTIONS = (
 _NPM_SKIP = ("file:", "link:", "workspace:", "git+", "git:", "github:", "http:", "https:")
 _NPM_SCAN = (0, False)
 _IDLE_SECTION = ("", False)
+_DETAIL_LIMIT = 200
 
 
 @dataclass(frozen=True)
@@ -49,12 +52,17 @@ def added_packages(
     index: SupplyIndex,
     include: tuple[str, ...],
     exclude: tuple[str, ...],
+    unread: list[Message] | None = None,
 ) -> tuple[AddedPackage, ...]:
     found: list[AddedPackage] = []
     seen: set[tuple[str, str]] = set()
     for path in _manifests(cwd, index, include, exclude):
         relative = path.relative_to(cwd).as_posix()
-        found.extend(_from_manifest(cwd, base, diff_lines, index, path, relative, seen))
+        try:
+            found.extend(_from_manifest(cwd, base, diff_lines, index, path, relative, seen))
+        except ToolError as exc:
+            if unread is not None:
+                unread.append(msg("supply.manifest_unread", file=relative, detail=exc.args[0]))
     return tuple(found)
 
 
@@ -74,8 +82,6 @@ def _from_manifest(
     text = path.read_text()
     head = _declarations(text, index, path.name)
     base_names = _base_names(cwd, base, relative, index, path.name)
-    if base_names is None:
-        return []
     lines = diff_lines.get(relative, set())
     rows: list[AddedPackage] = []
     for decl in head:
@@ -90,17 +96,16 @@ def _from_manifest(
 
 def _base_names(
     cwd: Path, base: str, relative: str, index: SupplyIndex, filename: str
-) -> set[str] | None:
+) -> set[str]:
     shown = _git_show(cwd, base, relative)
-    if shown is None:
-        return None
     names = set()
     for decl in _declarations(shown, index, filename):
         names.add(pep503(decl.name) if index == "pypi" else decl.name)
     return names
 
 
-def _git_show(cwd: Path, base: str, relative: str) -> str | None:
+def _git_show(cwd: Path, base: str, relative: str) -> str:
+    command = f"show {base}:{relative}"
     try:
         completed = subprocess.run(
             ["git", "show", f"{base}:{relative}"],
@@ -109,13 +114,24 @@ def _git_show(cwd: Path, base: str, relative: str) -> str | None:
             text=True,
             check=False,
         )
-    except OSError:
-        return None
+    except OSError as exc:
+        raise ToolError(_git_failed(command, str(exc))) from exc
     if completed.returncode == 0:
         return completed.stdout
     if _missing_blob(completed.stderr):
         return ""
-    return None
+    raise ToolError(_git_failed(command, completed.stderr))
+
+
+def _git_failed(command: str, detail: str) -> Message:
+    return msg("git.command_failed", command=command, detail=_truncated(detail))
+
+
+def _truncated(detail: str) -> str:
+    flat = " ".join(detail.split())
+    if len(flat) <= _DETAIL_LIMIT:
+        return flat
+    return flat[: _DETAIL_LIMIT - 1] + "…"
 
 
 def _missing_blob(stderr: str) -> bool:
