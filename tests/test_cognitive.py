@@ -361,11 +361,53 @@ def test_a_miss_still_warns_when_another_language_is_over(
         {"src/a.ts": {1}},
     )
 
-    assert result.name == "cognitive"
-    assert result.status == "warn"
+    assert result == GateResult(
+        "cognitive",
+        "warn",
+        msg(
+            "probe.joined",
+            first=msg("cognitive.over", count=1),
+            second=msg(
+                "cognitive.language_skipped",
+                reason=msg("cognitive.tool_missing", tool="complexipy"),
+            ),
+        ),
+    )
     assert code == 0
     assert found == [hot]
     assert versions == {"eslint": "9.39.5"}
+
+
+def test_a_miss_turns_a_pass_of_the_other_language_into_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calm = _function("save", score=3)
+
+    def hit(cwd: Path, config: Config) -> _LanguageFunctions:
+        return _LanguageFunctions([calm], {"complexipy": "8.0.1"})
+
+    monkeypatch.setitem(_MEASURE, "python", hit)
+    monkeypatch.setitem(_MEASURE, "typescript", _missing("eslint"))
+
+    result, found, code, versions = run_cognitive_gate(
+        tmp_path,
+        Config(languages=("python", "typescript")),
+        {"src/app.py": {1}},
+    )
+
+    assert result == GateResult(
+        "cognitive",
+        "warn",
+        msg(
+            "cognitive.language_skipped",
+            reason=msg("cognitive.tool_missing", tool="eslint"),
+        ),
+    )
+    assert render(result.reason, "en") == "language skipped: eslint is not installed"
+    assert render(result.reason, "pt-BR") == "linguagem pulada: eslint não está instalado"
+    assert code == 0
+    assert found == []
+    assert versions == {"complexipy": "8.0.1"}
 
 
 def test_missing_complexipy_names_the_tool(
