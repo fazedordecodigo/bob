@@ -11,9 +11,11 @@ from typing import cast
 
 import pytest
 
-from helpers import commit_on_branch, commit_on_main, init_python_repo, init_ts_repo
+from helpers import commit_on_branch, commit_on_main, init_python_repo, init_ts_repo, run_bob
 from jsonschema import Draft202012Validator
 
+from bob_quality.config import Config
+from bob_quality.messages import render
 from bob_quality.models import GateResult, Report
 from bob_quality.report import to_markdown
 from bob_quality.typing_gate import (
@@ -33,9 +35,15 @@ from bob_quality.typing_gate import (
     NothingMeasured,
     OffDiff,
     Unmeasured,
+    Unscanned,
     Waived,
     _heading,
+    _python_tokens,
+    _scan_escapes,
+    _scanner,
     _subject_key,
+    _typescript_text,
+    _unscanned_text,
     typing_verdict,
     waiver_id,
 )
@@ -382,17 +390,7 @@ def _checker_output(repo: Path, name: str, stdout: str, exit_code: int, stderr: 
 
 
 def _bob(repo: Path, *args: str, path: str, lang: str | None = None) -> subprocess.CompletedProcess[str]:
-    env = {key: value for key, value in os.environ.items() if key != "BOB_LANG"}
-    env["PATH"] = path
-    if lang is not None:
-        env["BOB_LANG"] = lang
-    return subprocess.run(
-        [sys.executable, "-m", "bob_quality", *args],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
+    return run_bob(repo, *args, bob_lang=lang, env={**os.environ, "PATH": path})
 
 
 def _json(repo: Path) -> dict[str, object]:
@@ -1154,6 +1152,7 @@ def test_a_token_error_still_blocks_an_escape_on_the_diff_line(tmp_path: Path) -
             _escape("src/app/broken.py", 4, "Any"),
             _escape("src/app/broken.py", 4, "type: ignore"),
         ],
+        "unscanned": [{"file": "src/app/broken.py", "reason": "tokenize_error"}],
     }
 
 
@@ -1206,3 +1205,67 @@ def _escape(file: str, line: int, code: str) -> dict[str, object]:
         "code": code,
         "waiver_id": f"typing:{file}:{line}:{code}",
     }
+
+
+def test_a_non_utf8_file_is_unscanned_and_warns(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    (repo / "mypy.ini").write_text("[mypy]\n")
+    path = _install(repo, "mypy")
+    commit_on_branch(repo, "latin", "src/app/latin.py", "label = 'cafe'\n", "add label")
+    (repo / "src" / "app" / "latin.py").write_bytes(b"label = 'caf\xe9'  # type: ignore\n")
+    _checker_output(repo, "mypy", "", 0)
+
+    result = _bob(repo, "check", "--gates", "typing", "--base", "main", path=path)
+
+    assert result.returncode == 0
+    payload = _json(repo)
+    Draft202012Validator(SCHEMA).validate(payload)
+    assert payload["gates"] == [
+        {
+            "name": "typing",
+            "status": "warn",
+            "reason": "1 changed file(s) not scanned for escapes: src/app/latin.py",
+        }
+    ]
+    assert payload["typing"] == {
+        "absent": [],
+        "checkers": [{"language": "python", "tool": "mypy", "outcome": "measured"}],
+        "findings": [],
+        "unscanned": [{"file": "src/app/latin.py", "reason": "unreadable"}],
+    }
+
+
+def test_unscanned_reason_renders_in_portuguese() -> None:
+    text = _unscanned_text(
+        (Unscanned("src/a.py", "unreadable"), Unscanned("web/b.ts", "unreadable"))
+    )
+
+    assert render(text, "pt-BR") == (
+        "2 arquivo(s) alterado(s) sem varredura de escapes: src/a.py, web/b.ts"
+    )
+
+
+def test_scanner_needs_the_suffix_and_the_configured_language() -> None:
+    assert _scanner(".py", frozenset({"python"})) is _python_tokens
+    assert _scanner(".ts", frozenset({"typescript"})) is _typescript_text
+    assert _scanner(".ts", frozenset({"python"})) is None
+    assert _scanner(".py", frozenset({"typescript"})) is None
+
+
+def test_unscanned_files_come_sorted_by_path(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    for name in ("b.py", "a.py"):
+        (tmp_path / "src" / name).write_bytes(b"x = 'caf\xe9'\n")
+
+    escapes, unscanned = _scan_escapes(
+        tmp_path,
+        Config(),
+        {"src/b.py": {1}, "src/a.py": {1}},
+        frozenset({"python"}),
+    )
+
+    assert escapes == ()
+    assert unscanned == (
+        Unscanned("src/a.py", "unreadable"),
+        Unscanned("src/b.py", "unreadable"),
+    )

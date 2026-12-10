@@ -718,6 +718,7 @@ def test_report_renders_saved_security_and_types(tmp_path: Path) -> None:
                 "waiver_id": "typing:src/app.py:4:assignment",
             }
         ],
+        "unscanned": [{"file": "src/old.py", "reason": "unreadable"}],
     }
     _save(tmp_path, payload)
 
@@ -730,6 +731,17 @@ def test_report_renders_saved_security_and_types(tmp_path: Path) -> None:
     assert "| semgrep | rule | src/app.py:2 | MEDIUM | waived | because |" in markdown
     assert "| semgrep | other | src/old.py:9 | INFO | off diff | — |" in markdown
     assert "| `src/app.py` | 4 | `assignment` | blocking | `typing:src/app.py:4:assignment` |" in markdown
+
+
+def test_report_accepts_saved_typing_without_unscanned(tmp_path: Path) -> None:
+    payload = dict(_MINIMAL)
+    payload["typing"] = {"absent": [], "checkers": [], "findings": []}
+    _save(tmp_path, payload)
+
+    result = _invoke(tmp_path, "report")
+
+    assert result.returncode == 0
+    assert result.stderr == ""
 
 
 def test_report_renders_an_empty_security_report(tmp_path: Path) -> None:
@@ -1153,6 +1165,10 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
         {**_MINIMAL, "typing": {"findings": [{"file": "src/app.py", "line": 4, "code": "assignment", "disposition": 1, "waiver_id": "typing:x"}]}},
         {**_MINIMAL, "typing": {"findings": [{"file": "src/app.py", "line": 4, "code": "assignment", "disposition": "blocking", "waiver_id": 1}]}},
         {**_MINIMAL, "typing": {"findings": "nope"}},
+        {**_MINIMAL, "typing": {"findings": [], "unscanned": "nope"}},
+        {**_MINIMAL, "typing": {"findings": [], "unscanned": [1]}},
+        {**_MINIMAL, "typing": {"findings": [], "unscanned": [{"file": 1, "reason": "unreadable"}]}},
+        {**_MINIMAL, "typing": {"findings": [], "unscanned": [{"file": "src/a.py", "reason": 1}]}},
         {**_MINIMAL, "secrets": [1]},
         {**_MINIMAL, "secrets": [_secret(line=0)]},
         {**_MINIMAL, "secrets": [_secret(line="12")]},
