@@ -1,6 +1,8 @@
 import json
 import locale
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,11 +11,18 @@ from bob_quality.adapters.dependency_cruiser import parse_dependency_cruiser
 from bob_quality.adapters.import_linter import broken_contract_name, parse_import_linter
 from bob_quality.config import Config
 from bob_quality.deps_gate import (
+    _PYTHON_RUNNER,
     NodeMissing,
+    _Package,
     UnparsedBreak,
     _cruise_violations,
     _import_linter_violations,
     _ini_roots,
+    _probe_edges,
+    _probe_python,
+    _probe_runs,
+    _python_env,
+    _python_measurement,
     _short,
     run_deps_gate,
 )
@@ -308,6 +317,13 @@ def _linted(returncode: int, stdout: str = "", stderr: str = "") -> subprocess.C
     )
 
 
+EMPTY_REPORT = "Contracts: 1 kept, 0 broken.\n"
+
+
+def _run(returncode: int, stdout: str = "", stderr: str = "") -> dict[str, object]:
+    return {"returncode": returncode, "stdout": stdout, "stderr": stderr}
+
+
 def test_linter_clean_exit_returns_no_violation() -> None:
     assert _import_linter_violations(_linted(0, "Contracts: 1 kept, 0 broken.\n")) == []
 
@@ -402,12 +418,12 @@ def _linter_gate(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stdout: str
 ) -> tuple[GateResult, int, dict[str, str], list[DepViolation]]:
     def measure(
-        cwd: Path, config: Config, versions: dict[str, str], cycle_rule: str
-    ) -> list[DepViolation]:
+        cwd: Path, config: Config, packages: object, versions: dict[str, str], cycle_rule: str
+    ) -> tuple[list[frozenset[str]], list[DepViolation]]:
         versions["import-linter"] = "2.15"
-        return _import_linter_violations(_linted(0, stdout))
+        return [], _import_linter_violations(_linted(0, stdout))
 
-    monkeypatch.setattr("bob_quality.deps_gate._python_violations", measure)
+    monkeypatch.setattr("bob_quality.deps_gate._python_measurement", measure)
     return run_deps_gate(tmp_path, Config(languages=("python",)))
 
 
@@ -526,7 +542,7 @@ def test_typescript_only_measurement_stays_in_the_repo_and_skips_python_cycles(
     seen: dict[str, object] = {}
     config = Config(languages=("typescript",))
 
-    def forbid_python_graph(cwd: Path, measured: Config) -> list[frozenset[str]]:
+    def forbid_python_graph(*args: object) -> tuple[list[frozenset[str]], list[DepViolation]]:
         raise ToolError(msg("deps.grimp_failed", detail="python graph"))
 
     def measure(cwd: Path, measured: Config, versions: dict[str, str]) -> list[DepViolation]:
@@ -535,7 +551,7 @@ def test_typescript_only_measurement_stays_in_the_repo_and_skips_python_cycles(
         versions["dependency-cruiser"] = "18.6.0"
         return []
 
-    monkeypatch.setattr("bob_quality.deps_gate._cycle_components", forbid_python_graph)
+    monkeypatch.setattr("bob_quality.deps_gate._python_measurement", forbid_python_graph)
     monkeypatch.setattr("bob_quality.deps_gate._typescript_violations", measure)
     result, code, versions, rows = run_deps_gate(tmp_path, config)
 
@@ -564,9 +580,11 @@ def test_python_cycle_contract_is_named_from_the_catalog(
         seen["rule"] = cycle_rule
         return "[importlinter]\n"
 
-    monkeypatch.setattr("bob_quality.deps_gate._cycle_components", lambda cwd, config: [])
+    def probe(cwd: Path, env: dict[str, str], roots: list[str], configs: list[Path]) -> dict:
+        return {"edges": {}, "version": "2.15", "runs": [_run(0, EMPTY_REPORT)]}
+
     monkeypatch.setattr("bob_quality.deps_gate._cycle_ini", ini)
-    monkeypatch.setattr("bob_quality.deps_gate._lint", lambda cwd, config, path: [])
+    monkeypatch.setattr("bob_quality.deps_gate._probe_python", probe)
     result, code, _, rows = run_deps_gate(tmp_path, Config(languages=("python",)))
 
     assert (code, result.status, rows) == (0, "passed", [])
@@ -577,17 +595,16 @@ def test_python_cycle_contract_is_named_from_the_catalog(
 def test_a_changed_module_in_the_cycle_marks_the_untouched_edge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def components(cwd: Path, config: Config) -> list[frozenset[str]]:
-        return [frozenset({"app.a", "app.b", "app.c"})]
-
     def measure(
-        cwd: Path, config: Config, versions: dict[str, str], cycle_rule: str
-    ) -> list[DepViolation]:
+        cwd: Path, config: Config, packages: object, versions: dict[str, str], cycle_rule: str
+    ) -> tuple[list[frozenset[str]], list[DepViolation]]:
         versions["import-linter"] = "2.15"
-        return [DepViolation("app.a", "app.c", "cycle", False)]
+        return (
+            [frozenset({"app.a", "app.b", "app.c"})],
+            [DepViolation("app.a", "app.c", "cycle", False)],
+        )
 
-    monkeypatch.setattr("bob_quality.deps_gate._cycle_components", components)
-    monkeypatch.setattr("bob_quality.deps_gate._python_violations", measure)
+    monkeypatch.setattr("bob_quality.deps_gate._python_measurement", measure)
     result, code, _, rows = run_deps_gate(
         tmp_path, Config(languages=("python",)), {"app/b.py"}
     )
@@ -603,13 +620,12 @@ def test_changed_python_module_file_blocks_its_dependency_edge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def measure(
-        cwd: Path, config: Config, versions: dict[str, str], cycle_rule: str
-    ) -> list[DepViolation]:
+        cwd: Path, config: Config, packages: object, versions: dict[str, str], cycle_rule: str
+    ) -> tuple[list[frozenset[str]], list[DepViolation]]:
         versions["import-linter"] = "2.15"
-        return [DepViolation("app.api", "app.domain", "layers", False)]
+        return [], [DepViolation("app.api", "app.domain", "layers", False)]
 
-    monkeypatch.setattr("bob_quality.deps_gate._cycle_components", lambda cwd, config: [])
-    monkeypatch.setattr("bob_quality.deps_gate._python_violations", measure)
+    monkeypatch.setattr("bob_quality.deps_gate._python_measurement", measure)
     result, code, _, rows = run_deps_gate(
         tmp_path, Config(languages=("python",)), {"app/api.py"}
     )
@@ -624,13 +640,12 @@ def test_unparsed_break_fails_the_gate_with_the_contract_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken(
-        cwd: Path, config: Config, versions: dict[str, str], cycle_rule: str
-    ) -> list[DepViolation]:
+        cwd: Path, config: Config, packages: object, versions: dict[str, str], cycle_rule: str
+    ) -> tuple[list[frozenset[str]], list[DepViolation]]:
         versions["import-linter"] = "2.15"
         raise UnparsedBreak(msg("deps.contract_broken", name="Layers"))
 
-    monkeypatch.setattr("bob_quality.deps_gate._cycle_components", lambda cwd, config: [])
-    monkeypatch.setattr("bob_quality.deps_gate._python_violations", broken)
+    monkeypatch.setattr("bob_quality.deps_gate._python_measurement", broken)
     result, code, versions, rows = run_deps_gate(tmp_path, Config(languages=("python",)))
 
     assert (code, result.name, result.status, rows) == (1, "deps", "failed", [])
@@ -645,18 +660,17 @@ def test_missing_node_on_a_mixed_repo_warns_instead_of_skipping_the_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def python_ok(
-        cwd: Path, config: Config, versions: dict[str, str], cycle_rule: str
-    ) -> list[DepViolation]:
+        cwd: Path, config: Config, packages: object, versions: dict[str, str], cycle_rule: str
+    ) -> tuple[list[frozenset[str]], list[DepViolation]]:
         versions["import-linter"] = "2.15"
-        return []
+        return [], []
 
     def typescript_missing(
         cwd: Path, config: Config, versions: dict[str, str]
     ) -> list[DepViolation]:
         raise NodeMissing(msg("deps.node_missing"))
 
-    monkeypatch.setattr("bob_quality.deps_gate._cycle_components", lambda cwd, config: [])
-    monkeypatch.setattr("bob_quality.deps_gate._python_violations", python_ok)
+    monkeypatch.setattr("bob_quality.deps_gate._python_measurement", python_ok)
     monkeypatch.setattr("bob_quality.deps_gate._typescript_violations", typescript_missing)
     result, code, _, rows = run_deps_gate(
         tmp_path, Config(languages=("python", "typescript"))
@@ -669,3 +683,257 @@ def test_missing_node_on_a_mixed_repo_warns_instead_of_skipping_the_gate(
         "TypeScript pulado: Node ausente: instale Node.js para o gate de dependências "
         "(dependency-cruiser via npx)",
     )
+
+
+def _python_app(tmp_path: Path) -> None:
+    package = tmp_path / "src" / "app"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+
+
+def test_one_python_process_lints_the_user_contract_then_the_cycle_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _python_app(tmp_path)
+    (tmp_path / ".importlinter").write_text("[importlinter]\nroot_packages =\n    app\n")
+    calls: list[tuple[list[str], list[str]]] = []
+    forbidden = (RAW / "import-linter-forbidden.txt").read_text()
+    cycle = (RAW / "import-linter-cycle.txt").read_text()
+
+    def probe(cwd: Path, env: dict[str, str], roots: list[str], configs: list[Path]) -> dict:
+        calls.append((roots, [path.name for path in configs]))
+        assert cwd == tmp_path
+        assert configs[1].parent.name.startswith("bob-import-linter-")
+        assert configs[1].read_text().count("acyclic_siblings") == 1
+        return {
+            "edges": {"app.left": ["app.right"], "app.right": ["app.left"]},
+            "version": " 2.15\n",
+            "runs": [_run(1, forbidden), _run(1, cycle)],
+        }
+
+    monkeypatch.setattr("bob_quality.deps_gate._probe_python", probe)
+    versions: dict[str, str] = {}
+    components, found = _python_measurement(
+        tmp_path, Config(languages=("python",)), [], versions, "Forbidden dependency cycle"
+    )
+
+    assert calls == [(["app"], [".importlinter", ".importlinter"])]
+    assert versions == {"import-linter": "2.15"}
+    assert components == [frozenset({"app.left", "app.right"})]
+    assert [(item.origin, item.destination) for item in found] == [
+        ("app.api", "app.domain"),
+        ("app.right", "app.left"),
+    ]
+    assert found[0].rule == "API não importa domínio"
+    assert in_both(found[1].rule) == (
+        "Forbidden dependency cycle",
+        "Proibido ciclo de dependência",
+    )
+
+
+def test_python_measurement_without_roots_or_config_lints_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[list[str], list[Path]]] = []
+
+    def probe(cwd: Path, env: dict[str, str], roots: list[str], configs: list[Path]) -> dict:
+        seen.append((roots, configs))
+        return {"version": "2.15", "runs": []}
+
+    monkeypatch.setattr("bob_quality.deps_gate._probe_python", probe)
+    versions: dict[str, str] = {}
+    assert _python_measurement(tmp_path, Config(), [], versions, "cycle") == ([], [])
+    assert seen == [([], [])]
+    assert versions == {"import-linter": "2.15"}
+
+
+def test_python_measurement_without_a_version_records_an_empty_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bob_quality.deps_gate._probe_python", lambda *args: {"runs": []})
+    versions: dict[str, str] = {}
+    _python_measurement(tmp_path, Config(), [], versions, "cycle")
+    assert versions == {"import-linter": ""}
+
+
+@pytest.mark.parametrize(("env", "path"), [({"PYTHONPATH": "/repo:/src"}, "/repo:/src"), ({}, "")])
+def test_probe_runs_the_single_runner_in_the_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict[str, str], path: str
+) -> None:
+    calls: list[tuple[list[str], dict[str, object]]] = []
+
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append((argv, kwargs))
+        return _linted(0, '{"runs": []}')
+
+    monkeypatch.setattr("bob_quality.deps_gate.subprocess.run", fake_run)
+    config = tmp_path / ".importlinter"
+    assert _probe_python(tmp_path, env, ["app"], [config]) == {"runs": []}
+    assert calls == [
+        (
+            [sys.executable, "-c", _PYTHON_RUNNER, path, '["app"]', json.dumps([str(config)])],
+            {
+                "cwd": tmp_path,
+                "capture_output": True,
+                "text": True,
+                "stdin": subprocess.DEVNULL,
+                "env": env,
+            },
+        )
+    ]
+
+
+def test_python_env_puts_the_repo_first_and_drops_pytest_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTEST_BOB_PROBE", "1")
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    env = _python_env(tmp_path, [_Package("app", tmp_path / "src")])
+    assert "PYTEST_BOB_PROBE" not in env
+    assert env["PYTHONPATH"].split(os.pathsep) == [
+        str(tmp_path.resolve()),
+        str((tmp_path / "src").resolve()),
+    ]
+
+
+def test_python_measurement_reports_missing_import_linter_after_the_graph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _python_app(tmp_path)
+    monkeypatch.setattr(
+        "bob_quality.deps_gate._probe_python",
+        lambda *args: {"edges": {}, "import_linter_missing": True},
+    )
+    versions: dict[str, str] = {}
+    with pytest.raises(ToolError) as caught:
+        _python_measurement(tmp_path, Config(), [], versions, "cycle")
+    assert in_both(caught.value.args[0]) == in_both(msg("tool.missing", tool="import-linter"))
+    assert versions == {}
+
+
+def test_probe_graph_error_is_a_grimp_failure() -> None:
+    with pytest.raises(ToolError) as caught:
+        _probe_edges({"graph_error": "Traceback\n  boom", "edges": {}})
+    assert in_both(caught.value.args[0])[0] == "grimp could not build the graph: Traceback boom"
+
+
+def test_probe_without_edges_has_an_empty_graph() -> None:
+    assert _probe_edges({"version": "2.15"}) == {}
+    assert _probe_edges({"edges": {"a": ["b", 1]}}) == {"a": ["b", "1"]}
+
+
+@pytest.mark.parametrize("edges", [[], {"a": "b"}, None])
+def test_probe_with_unreadable_edges_is_a_tool_failure(edges: object) -> None:
+    with pytest.raises(ToolError) as caught:
+        _probe_edges({"edges": edges})
+    assert in_both(caught.value.args[0])[0] == "grimp returned an unreadable graph"
+
+
+def test_probe_runs_become_completed_processes_in_order() -> None:
+    runs = _probe_runs(
+        {"runs": [_run(1, "out", "err"), {"returncode": "x"}]}, 2
+    )
+    assert [(run.returncode, run.stdout, run.stderr) for run in runs] == [
+        (1, "out", "err"),
+        (1, "", ""),
+    ]
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [{}, {"runs": [_run(0)]}, {"runs": "x"}, {"runs": ["x", "y"]}],
+)
+def test_probe_runs_that_do_not_match_the_configs_are_a_tool_failure(probe: dict) -> None:
+    with pytest.raises(ToolError) as caught:
+        _probe_runs(probe, 2)
+    assert in_both(caught.value.args[0])[0] == in_both(msg("deps.tool_failed"))[0]
+
+
+def test_probe_runs_accept_no_configs() -> None:
+    assert _probe_runs({}, 0) == []
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "stderr", "expected"),
+    [
+        (1, "", "Traceback boom", "Traceback boom"),
+        (1, "only stdout", "", "only stdout"),
+        (0, "not json", "", "not json"),
+        (0, "not json", "warning", "warning"),
+    ],
+)
+def test_probe_process_failure_reports_stderr_first(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    returncode: int,
+    stdout: str,
+    stderr: str,
+    expected: str,
+) -> None:
+    monkeypatch.setattr(
+        "bob_quality.deps_gate.subprocess.run",
+        lambda *args, **kwargs: _linted(returncode, stdout, stderr),
+    )
+    with pytest.raises(ToolError, match=f"^{expected}$"):
+        _probe_python(tmp_path, {}, [], [])
+
+
+def test_probe_process_json_that_is_not_an_object_is_a_tool_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "bob_quality.deps_gate.subprocess.run",
+        lambda *args, **kwargs: _linted(0, "[]"),
+    )
+    with pytest.raises(ToolError) as caught:
+        _probe_python(tmp_path, {}, [], [])
+    assert in_both(caught.value.args[0])[0] == in_both(msg("deps.tool_failed"))[0]
+
+
+def test_python_deps_run_in_a_single_process_that_builds_one_graph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = tmp_path / "src" / "app"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "a.py").write_text("from app import b\n")
+    (package / "b.py").write_text("from app import a\n")
+    (package / "api.py").write_text("from app import domain\n")
+    (package / "domain.py").write_text("VALUE = 1\n")
+    (tmp_path / ".importlinter").write_text(
+        "[importlinter]\nroot_packages =\n    app\n\n"
+        "[importlinter:contract:api]\nname = API\ntype = forbidden\n"
+        "source_modules =\n    app.api\nforbidden_modules =\n    app.domain\n"
+    )
+    (tmp_path / "sitecustomize.py").write_text(
+        "import grimp, os\n"
+        "_build = grimp.build_graph\n"
+        "def build_graph(*args, **kwargs):\n"
+        "    with open(os.environ['BOB_GRAPH_LOG'], 'a') as log:\n"
+        "        log.write('built\\n')\n"
+        "    return _build(*args, **kwargs)\n"
+        "grimp.build_graph = build_graph\n"
+    )
+    log = tmp_path / "graphs.log"
+    monkeypatch.setenv("BOB_GRAPH_LOG", str(log))
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    real_run = subprocess.run
+    spawned: list[object] = []
+
+    def run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        spawned.append(args[0])
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr("bob_quality.deps_gate.subprocess.run", run)
+    result, code, versions, rows = run_deps_gate(
+        tmp_path, Config(languages=("python",)), {"src/app/api.py"}
+    )
+
+    assert len(spawned) == 1
+    assert log.read_text() == "built\n"
+    assert (code, result.status) == (1, "failed")
+    assert versions["import-linter"] == "2.15"
+    assert sorted((item.origin, item.destination, item.in_diff) for item in rows) == [
+        ("app.api", "app.domain", True),
+        ("app.b", "app.a", False),
+    ]

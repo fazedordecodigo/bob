@@ -24,32 +24,98 @@ from bob_quality.models import DepViolation, GateResult
 from bob_quality.npm_tools import node_missing_message, npm_prefix
 from bob_quality.tools import ToolError
 
-_LINT_RUNNER = """\
-import sys
-from importlinter.cli import lint_imports
-raise SystemExit(
-    lint_imports(config_filename=sys.argv[1], no_cache=True, no_logo=True)
-)
-"""
 _TS_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 _NODE_MISSING = msg("deps.node_missing")
 _CRUISER_MISSING = msg("tool.missing", tool="dependency-cruiser")
-_GRAPH_RUNNER = """\
-import json, os, sys, grimp
+_PYTHON_RUNNER = """\
+import contextlib, io, json, os, sys, traceback
 for entry in sys.argv[1].split(os.pathsep):
     if entry and entry not in sys.path:
         sys.path.insert(0, entry)
 roots = json.loads(sys.argv[2])
-graph = grimp.build_graph(*roots, cache_dir=None)
-edges = {}
-for module in graph.modules:
-    imported = [
-        name
-        for name in graph.find_modules_directly_imported_by(module)
-        if name in graph.modules
-    ]
-    edges[module] = imported
-sys.stdout.write(json.dumps(edges))
+configs = json.loads(sys.argv[3])
+result = {}
+graphs = {}
+
+
+def emit():
+    sys.stdout.write(json.dumps(result))
+    raise SystemExit(0)
+
+
+if roots:
+    try:
+        import grimp
+        graph = grimp.build_graph(*roots, cache_dir=None)
+    except Exception:
+        result["graph_error"] = traceback.format_exc()
+        emit()
+    graphs[(tuple(roots), False, False)] = graph
+    result["edges"] = {
+        module: [
+            name
+            for name in graph.find_modules_directly_imported_by(module)
+            if name in graph.modules
+        ]
+        for module in graph.modules
+    }
+try:
+    import importlinter
+    from importlinter.application.app_config import settings
+    from importlinter.cli import lint_imports
+    result["version"] = importlinter.__version__
+except Exception:
+    result["import_linter_missing"] = True
+    emit()
+builder = settings.GRAPH_BUILDER
+
+
+class SharedGraphs:
+    def build(
+        self,
+        root_package_names,
+        cache_dir,
+        include_external_packages=False,
+        exclude_type_checking_imports=False,
+    ):
+        key = (
+            tuple(root_package_names),
+            bool(include_external_packages),
+            bool(exclude_type_checking_imports),
+        )
+        if cache_dir is not None or key not in graphs:
+            built = builder.build(
+                root_package_names=root_package_names,
+                cache_dir=cache_dir,
+                include_external_packages=include_external_packages,
+                exclude_type_checking_imports=exclude_type_checking_imports,
+            )
+            if cache_dir is not None:
+                return built
+            graphs[key] = built
+        return graphs[key]
+
+
+settings.configure(GRAPH_BUILDER=SharedGraphs())
+runs = []
+for path in configs:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            code = lint_imports(config_filename=path, no_cache=True, no_logo=True)
+        except SystemExit as exc:
+            code = exc.code
+            if code is None:
+                code = 0
+            elif not isinstance(code, int):
+                print(code, file=sys.stderr)
+                code = 1
+        except Exception:
+            traceback.print_exc()
+            code = 1
+    runs.append({"returncode": code, "stdout": out.getvalue(), "stderr": err.getvalue()})
+result["runs"] = runs
+emit()
 """
 
 
@@ -67,14 +133,14 @@ def run_deps_gate(
     violations: list[DepViolation] = []
     versions: dict[str, str] = {}
     python_measured = "python" in config.languages
+    packages = _discover_packages(cwd, config.include)
+    components: list[frozenset[str]] = []
     try:
-        components = _cycle_components(cwd, config) if python_measured else []
         if python_measured:
-            violations.extend(
-                _python_violations(
-                    cwd, config, versions, t(DEFAULT_LANGUAGE, "deps.cycle_rule")
-                )
+            components, found = _python_measurement(
+                cwd, config, packages, versions, t(DEFAULT_LANGUAGE, "deps.cycle_rule")
             )
+            violations.extend(found)
         skip = _collect_typescript(
             enabled="typescript" in config.languages,
             python_measured=python_measured,
@@ -89,7 +155,7 @@ def run_deps_gate(
         violations,
         changed_files or set(),
         components,
-        _source_roots(cwd, config),
+        _source_roots(cwd, packages),
     )
     verdict, code = deps_verdict(marked)
     verdict, code = _note_typescript_skipped(verdict, code, skip)
@@ -185,39 +251,7 @@ def _component_in_diff(
     )
 
 
-def _cycle_components(cwd: Path, config: Config) -> list[frozenset[str]]:
-    roots = _python_roots(cwd, config)
-    return strongly_connected(_import_edges(cwd, config, roots))
-
-
-def _import_edges(cwd: Path, config: Config, roots: list[str]) -> dict[str, list[str]]:
-    if not roots:
-        return {}
-    env = _python_env(cwd, config)
-    completed = subprocess.run(
-        [sys.executable, "-c", _GRAPH_RUNNER, env.get("PYTHONPATH", ""), json.dumps(roots)],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        env=env,
-    )
-    if completed.returncode != 0:
-        detail = _short(completed.stderr or completed.stdout)
-        raise ToolError(msg("deps.grimp_failed", detail=detail))
-    try:
-        return _parse_edges(completed.stdout)
-    except ValueError as exc:
-        raise ToolError(msg("deps.grimp_unreadable")) from exc
-
-
-def _parse_edges(raw: str) -> dict[str, list[str]]:
-    if not raw.strip():
-        raise ValueError("grafo vazio")
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise ValueError("grafo ilegível") from exc
+def _parse_edges(data: object) -> dict[str, list[str]]:
     if not isinstance(data, dict):
         raise ValueError("grafo ilegível")
     edges: dict[str, list[str]] = {}
@@ -248,9 +282,9 @@ def _module_paths(module: str, source_roots: list[str]) -> list[str]:
     return paths
 
 
-def _source_roots(cwd: Path, config: Config) -> list[str]:
+def _source_roots(cwd: Path, packages: list[_Package]) -> list[str]:
     found: list[str] = []
-    for package in _discover_packages(cwd, config.include):
+    for package in packages:
         relative = _relative_root(cwd, package.source_root)
         if relative not in found:
             found.append(relative)
@@ -265,21 +299,98 @@ def _relative_root(cwd: Path, source_root: Path) -> str:
     return "" if relative == "." else relative
 
 
-def _python_violations(
+def _python_measurement(
     cwd: Path,
     config: Config,
+    packages: list[_Package],
     versions: dict[str, str],
     cycle_rule: str,
-) -> list[DepViolation]:
-    versions["import-linter"] = _import_linter_version()
-    found: list[DepViolation] = []
+) -> tuple[list[frozenset[str]], list[DepViolation]]:
+    """Mede o Python num só processo: um grafo grimp para as arestas e os contratos."""
     user = _resolve(cwd, config.python_deps_config)
-    if user.is_file():
-        found.extend(_lint(cwd, config, user))
-    roots = _python_roots(cwd, config)
+    has_user = user.is_file()
+    roots = _python_roots(cwd, config, packages)
+    with tempfile.TemporaryDirectory(prefix="bob-import-linter-") as tmp:
+        configs: list[Path] = [user] if has_user else []
+        if roots:
+            cycle = Path(tmp) / ".importlinter"
+            cycle.write_text(_cycle_ini(roots, cycle_rule), encoding="utf-8")
+            configs.append(cycle)
+        probe = _probe_python(cwd, _python_env(cwd, packages), roots, configs)
+    components = strongly_connected(_probe_edges(probe))
+    if probe.get("import_linter_missing"):
+        raise ToolError(msg("tool.missing", tool="import-linter"))
+    versions["import-linter"] = str(probe.get("version", "")).strip()
+    runs = _probe_runs(probe, len(configs))
+    found: list[DepViolation] = []
+    if has_user:
+        found.extend(_import_linter_violations(runs.pop(0)))
     if roots:
-        found.extend(_lint_cycles(cwd, config, roots, cycle_rule))
-    return unique_violations(found)
+        found.extend(_cycle_named(item) for item in _import_linter_violations(runs.pop(0)))
+    return components, unique_violations(found)
+
+
+def _probe_python(
+    cwd: Path, env: dict[str, str], roots: list[str], configs: list[Path]
+) -> dict[str, object]:
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _PYTHON_RUNNER,
+            env.get("PYTHONPATH", ""),
+            json.dumps(roots),
+            json.dumps([str(path) for path in configs]),
+        ],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        env=env,
+    )
+    if completed.returncode != 0:
+        raise ToolError(_short(completed.stderr or completed.stdout))
+    try:
+        probe = json.loads(completed.stdout)
+    except json.JSONDecodeError as exc:
+        raise ToolError(_short(completed.stderr or completed.stdout)) from exc
+    if not isinstance(probe, dict):
+        raise ToolError(msg("deps.tool_failed"))
+    return probe
+
+
+def _probe_edges(probe: dict[str, object]) -> dict[str, list[str]]:
+    error = probe.get("graph_error")
+    if error is not None:
+        raise ToolError(msg("deps.grimp_failed", detail=_short(str(error))))
+    if "edges" not in probe:
+        return {}
+    try:
+        return _parse_edges(probe["edges"])
+    except ValueError as exc:
+        raise ToolError(msg("deps.grimp_unreadable")) from exc
+
+
+def _probe_runs(
+    probe: dict[str, object], expected: int
+) -> list[subprocess.CompletedProcess[str]]:
+    raw = probe.get("runs", [])
+    if not isinstance(raw, list) or len(raw) != expected:
+        raise ToolError(msg("deps.tool_failed"))
+    runs: list[subprocess.CompletedProcess[str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ToolError(msg("deps.tool_failed"))
+        code = item.get("returncode")
+        runs.append(
+            subprocess.CompletedProcess(
+                args=[],
+                returncode=code if isinstance(code, int) else 1,
+                stdout=str(item.get("stdout", "")),
+                stderr=str(item.get("stderr", "")),
+            )
+        )
+    return runs
 
 
 def _typescript_violations(
@@ -299,43 +410,6 @@ def _typescript_violations(
         config_path = Path(tmp) / "deps.cjs"
         config_path.write_text(_cruiser_config(user), encoding="utf-8")
         return _cruise(cwd, config, prefix, config_path, patterns)
-
-
-def _import_linter_version() -> str:
-    completed = subprocess.run(
-        [sys.executable, "-c", "import importlinter; print(importlinter.__version__)"],
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-    )
-    if completed.returncode != 0:
-        raise ToolError(msg("tool.missing", tool="import-linter"))
-    return completed.stdout.strip()
-
-
-def _lint(cwd: Path, config: Config, config_path: Path) -> list[DepViolation]:
-    completed = _run_linter(cwd, config, config_path)
-    return _import_linter_violations(completed)
-
-
-def _lint_cycles(
-    cwd: Path, config: Config, roots: list[str], cycle_rule: str
-) -> list[DepViolation]:
-    with tempfile.TemporaryDirectory(prefix="bob-import-linter-") as tmp:
-        path = Path(tmp) / ".importlinter"
-        path.write_text(_cycle_ini(roots, cycle_rule), encoding="utf-8")
-        return [_cycle_named(item) for item in _lint(cwd, config, path)]
-
-
-def _run_linter(cwd: Path, config: Config, config_path: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, "-c", _LINT_RUNNER, str(config_path)],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        env=_python_env(cwd, config),
-    )
 
 
 class NodeMissing(ToolError):
@@ -381,13 +455,13 @@ def _linter_failed(text: str, code: int) -> bool:
     return code not in {0, 1}
 
 
-def _python_roots(cwd: Path, config: Config) -> list[str]:
+def _python_roots(cwd: Path, config: Config, packages: list[_Package]) -> list[str]:
     user = _resolve(cwd, config.python_deps_config)
     if user.is_file():
         declared = _ini_roots(user)
         if declared:
             return declared
-    return [package.name for package in _discover_packages(cwd, config.include)]
+    return [package.name for package in packages]
 
 
 def _ini_roots(path: Path) -> list[str]:
@@ -440,10 +514,9 @@ def _cycle_ini(roots: list[str], cycle_rule: str) -> str:
     )
 
 
-def _python_env(cwd: Path, config: Config) -> dict[str, str]:
+def _python_env(cwd: Path, packages: list[_Package]) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
     roots = [str(cwd.resolve())]
-    packages = _discover_packages(cwd, config.include)
     roots.extend(str(package.source_root.resolve()) for package in packages)
     previous = env.get("PYTHONPATH", "")
     if previous:
