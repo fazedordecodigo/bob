@@ -210,7 +210,7 @@ def step_skills(ctx: SetupContext) -> StepResult:
     try:
         result = install_skills.install_project_skills(ctx.project, ctx.version)
     except SourceError as exc:
-        return StepResult(_FAILED, error=msg(_SKILLS_SOURCE, detail=str(exc)))
+        return StepResult(_FAILED, error=msg(_SKILLS_SOURCE, detail=reason(exc)))
     except OSError as exc:
         return StepResult(_FAILED, error=_skills_write_error(exc))
     return _skills_outcome(ctx, result)

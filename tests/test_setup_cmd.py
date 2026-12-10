@@ -956,14 +956,18 @@ def test_skills_step_bad_source(
     ctx: Callable[..., SetupContext],
     tmp_path: Path,
 ) -> None:
+    invalid = msg("skills.manifest_invalid", path="/p/plugin.json")
+
     def bad(project: Path, version: str) -> SkillsResult:
-        raise SourceError("manifesto inválido")
+        raise SourceError(invalid)
 
     monkeypatch.setattr(install_skills, "install_project_skills", bad)
     result = step_skills(ctx(_folder(tmp_path)))
-    assert result == StepResult(
-        "failed",
-        error=msg("setup.skills_source", detail="manifesto inválido"),
+    assert result == StepResult("failed", error=msg("setup.skills_source", detail=invalid))
+    assert result.error is not None
+    assert render(result.error, "en") == (
+        "skills: invalid manifest (skills must be a list of folders): /p/plugin.json. "
+        "Reinstall bob."
     )
 
 
