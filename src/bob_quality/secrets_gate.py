@@ -134,8 +134,8 @@ def run_secrets_gate(
         return _unmeasured(reason(exc), versions)
     with tempfile.TemporaryDirectory(prefix="bob-gitleaks-") as tmp:
         found = _scan_roots(Path(tmp), binary, roots, cwd, config)
-    if found is None:
-        return _unmeasured(msg("secrets.unreadable"), versions)
+    if not isinstance(found, tuple):
+        return _unmeasured(found, versions)
     judgment = judge_secrets(found, diff_lines, waiver_ids)
     return SecretsRun(judgment.result, judgment.ledger, judgment.exit_code, versions)
 
@@ -194,7 +194,7 @@ def _scan_roots(
     roots: list[Path],
     cwd: Path,
     config: Config,
-) -> tuple[SecretRow, ...] | None:
+) -> tuple[SecretRow, ...] | Text:
     config_file = tmp / "scope.toml"
     config_file.write_text(_scope_toml(config))
     ignore_dir = tmp / "ignore"
@@ -203,10 +203,16 @@ def _scan_roots(
     rows: list[SecretRow] = []
     for source in roots:
         found = _scan(binary, source, report, config_file, ignore_dir, cwd)
-        if found is None:
-            return None
+        if not isinstance(found, tuple):
+            if len(roots) == 1:
+                return found
+            return msg("secrets.at_root", root=_shown_root(source, cwd), why=found)
         rows.extend(found)
     return tuple(rows)
+
+
+def _shown_root(source: Path, cwd: Path) -> str:
+    return Path(os.path.relpath(source, cwd.resolve())).as_posix()
 
 
 def _scan(
@@ -216,7 +222,7 @@ def _scan(
     config_file: Path,
     ignore_dir: Path,
     cwd: Path,
-) -> tuple[SecretRow, ...] | None:
+) -> tuple[SecretRow, ...] | Text:
     if report.exists():
         report.unlink()
     try:
@@ -229,8 +235,8 @@ def _scan(
             stdin=subprocess.DEVNULL,
             env=_child_env(),
         )
-    except OSError:
-        return None
+    except OSError as exc:
+        return msg("secrets.start", detail=exc.strerror or type(exc).__name__)
     raw = _read_report(report)
     return _classify(completed.returncode, raw, cwd)
 
@@ -273,13 +279,15 @@ def _read_report(path: Path) -> str | None:
         return None
 
 
-def _classify(code: int, raw: str | None, cwd: Path) -> tuple[SecretRow, ...] | None:
-    if code not in {0, 1} or raw is None:
-        return None
+def _classify(code: int, raw: str | None, cwd: Path) -> tuple[SecretRow, ...] | Text:
+    if code not in {0, 1}:
+        return msg("secrets.bad_exit", code=code)
+    if raw is None:
+        return msg("secrets.no_report")
     try:
         return _parse_gitleaks_json(raw, cwd)
-    except GitleaksParseError:
-        return None
+    except GitleaksParseError as exc:
+        return msg("secrets.unparsed", detail=reason(exc))
 
 
 def _parse_gitleaks_json(raw: str, cwd: Path) -> tuple[SecretRow, ...]:
@@ -296,15 +304,15 @@ def _json_array(raw: str) -> list[object]:
     try:
         body = json.loads(raw)
     except json.JSONDecodeError:
-        raise GitleaksParseError(msg("secrets.unreadable")) from None
+        raise GitleaksParseError(msg("secrets.parse_json")) from None
     if not isinstance(body, list):
-        raise GitleaksParseError(msg("secrets.unreadable"))
+        raise GitleaksParseError(msg("secrets.parse_list"))
     return body
 
 
 def _finding_row(item: object, cwd: Path) -> SecretRow | None:
     if not isinstance(item, dict):
-        raise GitleaksParseError(msg("secrets.unreadable"))
+        raise GitleaksParseError(msg("secrets.parse_item"))
     file_name = _required_text(item, "File")
     rule_id = _required_text(item, "RuleID")
     start = _start_line(item)
@@ -316,16 +324,16 @@ def _finding_row(item: object, cwd: Path) -> SecretRow | None:
 def _required_text(item: dict[str, object], key: str) -> str:
     value = item.get(key)
     if not isinstance(value, str) or value == "":
-        raise GitleaksParseError(msg("secrets.unreadable"))
+        raise GitleaksParseError(msg("secrets.parse_field", field=key))
     return value
 
 
 def _start_line(item: dict[str, object]) -> int | None:
     if "StartLine" not in item:
-        raise GitleaksParseError(msg("secrets.unreadable"))
+        raise GitleaksParseError(msg("secrets.parse_field", field="StartLine"))
     start = item["StartLine"]
     if isinstance(start, bool) or not isinstance(start, int):
-        raise GitleaksParseError(msg("secrets.unreadable"))
+        raise GitleaksParseError(msg("secrets.parse_field", field="StartLine"))
     if start < 1:
         return None
     return start
@@ -342,10 +350,10 @@ def _repo_file(name: str, cwd: Path) -> str:
     try:
         relative = path.resolve().relative_to(root)
     except (ValueError, OSError, RuntimeError):
-        raise GitleaksParseError(msg("secrets.unreadable")) from None
+        raise GitleaksParseError(msg("secrets.parse_outside")) from None
     shown = relative.as_posix()
     if shown == ".":
-        raise GitleaksParseError(msg("secrets.unreadable"))
+        raise GitleaksParseError(msg("secrets.parse_outside"))
     return shown
 
 

@@ -291,7 +291,9 @@ def test_gitleaks_null_is_exit_4_and_still_writes_the_report(
         {
             "name": "secrets",
             "status": "not_run",
-            "reason": "gitleaks did not return a usable report",
+            "reason": (
+                "gitleaks report is not the JSON list this gate parses: top level is not a list"
+            ),
         }
     ]
     assert (repo / ".bob" / "report.md").is_file()
