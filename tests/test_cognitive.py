@@ -23,7 +23,6 @@ from bob_quality.cognitive_gate import (
     _python_functions,
     _relative,
     _run_eslint,
-    _whole,
     run_cognitive_gate,
 )
 from bob_quality.config import SOURCE_LANGUAGES, Config
@@ -499,10 +498,7 @@ def test_python_functions_rejects_a_result_without_functions(tmp_path: Path) -> 
     assert str(caught.value) == "function is missing name, complexity, line_start, or line_end"
 
 
-def test_whole_rejects_a_bool_and_items_copy_a_non_list() -> None:
-    assert _whole(1) is True
-    assert _whole(True) is False
-    assert _whole(1.0) is False
+def test_items_copy_a_non_list() -> None:
     assert _items([1]) == [1]
     assert _items((1, 2)) == [1, 2]
     with pytest.raises(ValueError) as caught:

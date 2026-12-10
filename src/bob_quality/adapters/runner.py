@@ -5,6 +5,7 @@ import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeGuard
 
 from bob_quality.messages import Text, msg
 
@@ -24,6 +25,16 @@ class ProcessFault:
 ProcessResult = ProcessExit | ProcessFault
 Runner = Callable[[list[str], Path, int], ProcessResult]
 
+_VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
+
+
+def is_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def optional_int(value: object) -> int | None:
+    return value if is_int(value) else None
+
 
 def banner_version(result: ProcessExit, pattern: re.Pattern[str]) -> str:
     match = pattern.search(result.stdout)
@@ -32,6 +43,13 @@ def banner_version(result: ProcessExit, pattern: re.Pattern[str]) -> str:
     if match is None:
         return "unknown"
     return match.group(0)
+
+
+def tool_version(args: list[str], cwd: Path, timeout: int, runner: Runner) -> str:
+    result = runner(args, cwd, timeout)
+    if not isinstance(result, ProcessExit):
+        return "unknown"
+    return banner_version(result, _VERSION)
 
 
 def default_runner(args: list[str], cwd: Path, timeout: int) -> ProcessResult:

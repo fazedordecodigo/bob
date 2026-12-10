@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from bob_quality.adapters.runner import is_int
 from bob_quality.config import Config, SourceLanguage
 from bob_quality.core import cognitive_verdict
 from bob_quality.messages import Text, msg
@@ -19,6 +20,8 @@ from bob_quality.tools import ToolError
 from bob_quality.waivers import load_waivers
 
 __all__ = ["run_cognitive_gate"]
+
+_MISSING_FIELDS = "function is missing name, complexity, line_start, or line_end"
 
 _Outcome = tuple[GateResult, list[CognitiveFunction], Literal[0], dict[str, str]]
 
@@ -133,21 +136,15 @@ def _function_fields(item: object) -> tuple[str, int, int, int]:
     start = getattr(item, "line_start", None)
     end = getattr(item, "line_end", None)
     if not isinstance(name, str) or name == "":
-        raise ValueError("function is missing name, complexity, line_start, or line_end")
-    if not _whole(score) or not _whole(start) or not _whole(end):
-        raise ValueError("function is missing name, complexity, line_start, or line_end")
+        raise ValueError(_MISSING_FIELDS)
+    if not is_int(score) or not is_int(start) or not is_int(end):
+        raise ValueError(_MISSING_FIELDS)
     return name, score, start, end
-
-
-def _whole(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _items(value: object) -> list[object]:
     if value is None:
-        raise ValueError("function is missing name, complexity, line_start, or line_end")
-    if isinstance(value, list):
-        return value
+        raise ValueError(_MISSING_FIELDS)
     return list(value)
 
 
@@ -242,7 +239,7 @@ def _required_text(item: dict[str, object], key: str) -> str:
 
 def _required_int(item: dict[str, object], key: str) -> int:
     value = item.get(key)
-    if isinstance(value, int) and not isinstance(value, bool):
+    if is_int(value):
         return value
     raise ValueError(f"function is missing {key}")
 
