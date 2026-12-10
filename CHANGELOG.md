@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+The `supply` and `dead_code` gates now read knip through one parser, one command and one version source.
+Both run `knip --reporter json --no-progress`, report the version from knip's installed `package.json`,
+and reject the same malformed documents: a non-positive or non-integer `line`, a nested list outside
+`duplicates` and `cycles`, a hit without a string `name`, or a non-string `namespace`.
+
+Os gates `supply` e `dead_code` agora leem o knip por um único parser, um único comando e uma única fonte de versão.
+Os dois rodam `knip --reporter json --no-progress`, informam a versão pelo `package.json` instalado do knip
+e rejeitam os mesmos documentos malformados: `line` não inteiro ou menor que 1, lista aninhada fora de
+`duplicates` e `cycles`, item sem `name` em texto ou `namespace` que não é texto.
+
 Python mutation skips annotation-only edits and typing-only `TYPE_CHECKING` imports. Runtime changes, including body deletions and annotations on decorated signatures, stay in scope. Use `mutation.runtime_annotation_globs` in `bob.yaml` for other modules that read annotations at runtime. An annotation-only edit still remutates a function with an unwaived cached survivor, even with `--since-last-run`.
 
 A mutação Python ignora edições só de anotação e imports de `TYPE_CHECKING` usados só para tipagem. Mudanças de comportamento, incluindo remoções no corpo e anotações de assinatura em funções decoradas, continuam no escopo. Use `mutation.runtime_annotation_globs` no `bob.yaml` para outros módulos que leem anotações em execução. Uma edição só de anotação ainda remuta funções com sobrevivente sem waiver no cache, mesmo com `--since-last-run`.
