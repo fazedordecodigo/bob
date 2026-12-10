@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -71,20 +72,20 @@ def run_check(
     if isinstance(opened, Report):
         return _written(opened, chosen_out, fmt, lang)
     config, chosen_base, max_crap, commit, diff_lines = opened
+    context = _CheckContext(
+        cwd=cwd,
+        config=config,
+        base=chosen_base,
+        diff_lines=diff_lines,
+        max_crap=max_crap,
+        coverage_file=coverage_file,
+        out_dir=chosen_out,
+        max_workers=max_workers,
+        dry_fail=dry_fail,
+        max_new_clones=max_new_clones,
+    )
     try:
-        measured = _measure(
-            cwd,
-            config,
-            chosen_base,
-            diff_lines,
-            max_crap,
-            coverage_file,
-            chosen_gates,
-            chosen_out,
-            max_workers,
-            dry_fail,
-            max_new_clones,
-        )
+        measured = _measure(context, chosen_gates)
     except WaiverError as exc:
         return _written(
             _fail_early(CONFIG_OR_TOOL, reason(exc), chosen_base, command, chosen_gates),
@@ -162,40 +163,31 @@ class _Measured:
     memo: SuiteMemo = field(default_factory=lambda: SuiteMemo(False))
 
 
-def _measure(
-    cwd: Path,
-    config: Config,
-    base: str,
-    diff_lines: dict[str, set[int]],
-    max_crap: float,
-    coverage_file: Path | None,
-    gates: list[str],
-    out_dir: Path,
-    max_workers: int | None,
-    dry_fail: bool,
-    max_new_clones: int | None,
-) -> _Measured:
+@dataclass(frozen=True)
+class _CheckContext:
+    """O que todo gate pode ler: vem do `run_check` e não muda entre gates."""
+
+    cwd: Path
+    config: Config
+    base: str
+    diff_lines: dict[str, set[int]]
+    max_crap: float
+    coverage_file: Path | None
+    out_dir: Path
+    max_workers: int | None
+    dry_fail: bool
+    max_new_clones: int | None
+
+
+def _measure(context: _CheckContext, gates: list[str]) -> _Measured:
     state = _Measured()
     memo = SuiteMemo(want_lcov="coverage" in gates, want_json="crap" in gates)
     state.memo = memo
     try:
         for gate in gates:
-            if _skipped_without_code(state, gate, cwd, config):
+            if _skipped_without_code(state, gate, context.cwd, context.config):
                 continue
-            _absorb(
-                state,
-                gate,
-                cwd,
-                config,
-                base,
-                diff_lines,
-                max_crap,
-                coverage_file,
-                out_dir,
-                max_workers,
-                dry_fail,
-                max_new_clones,
-            )
+            _absorb(state, gate, context)
     finally:
         memo.close()
     return state
@@ -211,135 +203,145 @@ def _skipped_without_code(state: _Measured, gate: str, cwd: Path, config: Config
     return True
 
 
-def _absorb(
-    state: _Measured,
-    gate: str,
-    cwd: Path,
-    config: Config,
-    base: str,
-    diff_lines: dict[str, set[int]],
-    max_crap: float,
-    coverage_file: Path | None,
-    out_dir: Path,
-    max_workers: int | None,
-    dry_fail: bool,
-    max_new_clones: int | None,
-) -> None:
-    if gate == "crap":
-        result, metrics, code, versions, baseline = run_crap_gate(
-            cwd=cwd,
-            config=config,
-            diff_lines=diff_lines,
-            max_crap=max_crap,
-            coverage_file=coverage_file,
-            memo=state.memo,
+def _absorb(state: _Measured, gate: str, context: _CheckContext) -> None:
+    handler = _HANDLERS.get(gate)
+    if handler is None:
+        _record(
+            state,
+            GateResult(gate, "not_run", msg("check.gate_not_implemented")),
+            PASSED,
+            {},
         )
-        state.metrics = metrics
-        state.baseline = baseline
-        _record(state, result, code, versions)
         return
-    if gate == "dry":
-        result, found, code, versions = run_dry_gate(
-            cwd=cwd,
-            config=config,
-            diff_lines=diff_lines,
-            dry_fail=dry_fail,
-            max_new_clones=max_new_clones,
-        )
-        state.clones = found
-        _record(state, result, code, versions)
-        return
-    if gate == "test_smells":
-        result, smells, code, versions = run_test_smells_gate(cwd, config, diff_lines)
-        state.test_smells = smells
-        _record(state, result, code, versions)
-        return
-    if gate == "deps":
-        _absorb_deps(state, cwd, config, diff_lines)
-        return
-    if gate == "mutate":
-        mutation = run_mutate_gate(
-            cwd=cwd,
-            config=config,
-            diff_lines=mutation_lines(cwd, base, diff_lines, config.runtime_annotation_globs),
-            out_dir=out_dir,
-            max_workers=max_workers,
-            baseline=state.baseline,
-        )
-        state.mutation = mutation
-        _record(state, mutation.result, mutation.exit_code, mutation.versions)
-        return
-    if gate == "coverage":
-        outcome = run_coverage_gate(cwd, config, base, coverage_file, state.memo)
-        state.diff_coverage = outcome.diff_coverage
-        _record(state, outcome.result, outcome.exit_code, outcome.versions)
-        return
-    _absorb_rest(state, gate, cwd, config, base, diff_lines)
+    handler(state, context)
 
 
-def _absorb_rest(
-    state: _Measured,
-    gate: str,
-    cwd: Path,
-    config: Config,
-    base: str,
-    diff_lines: dict[str, set[int]],
-) -> None:
-    if gate == "cognitive":
-        result, found, code, versions = run_cognitive_gate(cwd, config, diff_lines)
-        state.cognitive = found
-        _record(state, result, code, versions)
-        return
-    if gate == "supply":
-        result, code, versions, supply = run_supply_gate(cwd, config, diff_lines, base)
-        state.supply = supply
-        _record(state, result, code, versions)
-        return
-    if gate == "security":
-        result, code, versions, security = run_security_gate(cwd, config, base, diff_lines)
-        state.security = security
-        _record(state, result, code, versions)
-        return
-    if gate == "typing":
-        result, code, versions, found = run_typing_gate(cwd, config, diff_lines)
-        state.typing = found
-        _record(state, result, code, versions)
-        return
-    if gate == "secrets":
-        outcome = run_secrets_gate(cwd=cwd, config=config, diff_lines=diff_lines)
-        state.secrets = outcome.ledger
-        _record(state, outcome.result, outcome.exit_code, outcome.versions)
-        return
-    _absorb_remaining(state, gate, cwd, config, diff_lines)
-
-
-def _absorb_remaining(
-    state: _Measured,
-    gate: str,
-    cwd: Path,
-    config: Config,
-    diff_lines: dict[str, set[int]],
-) -> None:
-    if gate == "dead_code":
-        _record_dead(state, run_dead_code_gate(cwd, config, diff_lines))
-        return
-    _record(
-        state,
-        GateResult(gate, "not_run", msg("check.gate_not_implemented")),
-        PASSED,
-        {},
+def _absorb_crap(state: _Measured, context: _CheckContext) -> None:
+    result, metrics, code, versions, baseline = run_crap_gate(
+        cwd=context.cwd,
+        config=context.config,
+        diff_lines=context.diff_lines,
+        max_crap=context.max_crap,
+        coverage_file=context.coverage_file,
+        memo=state.memo,
     )
+    state.metrics = metrics
+    state.baseline = baseline
+    _record(state, result, code, versions)
 
 
-def _absorb_deps(
-    state: _Measured,
-    cwd: Path,
-    config: Config,
-    diff_lines: dict[str, set[int]],
-) -> None:
-    result, code, versions, found = run_deps_gate(cwd, config, set(diff_lines))
+def _absorb_dry(state: _Measured, context: _CheckContext) -> None:
+    result, found, code, versions = run_dry_gate(
+        cwd=context.cwd,
+        config=context.config,
+        diff_lines=context.diff_lines,
+        dry_fail=context.dry_fail,
+        max_new_clones=context.max_new_clones,
+    )
+    state.clones = found
+    _record(state, result, code, versions)
+
+
+def _absorb_test_smells(state: _Measured, context: _CheckContext) -> None:
+    result, smells, code, versions = run_test_smells_gate(
+        context.cwd, context.config, context.diff_lines
+    )
+    state.test_smells = smells
+    _record(state, result, code, versions)
+
+
+def _absorb_deps(state: _Measured, context: _CheckContext) -> None:
+    result, code, versions, found = run_deps_gate(
+        context.cwd, context.config, set(context.diff_lines)
+    )
     state.violations = found
     _record(state, result, code, versions)
+
+
+def _absorb_mutate(state: _Measured, context: _CheckContext) -> None:
+    mutation = run_mutate_gate(
+        cwd=context.cwd,
+        config=context.config,
+        diff_lines=mutation_lines(
+            context.cwd,
+            context.base,
+            context.diff_lines,
+            context.config.runtime_annotation_globs,
+        ),
+        out_dir=context.out_dir,
+        max_workers=context.max_workers,
+        baseline=state.baseline,
+    )
+    state.mutation = mutation
+    _record(state, mutation.result, mutation.exit_code, mutation.versions)
+
+
+def _absorb_coverage(state: _Measured, context: _CheckContext) -> None:
+    outcome = run_coverage_gate(
+        context.cwd, context.config, context.base, context.coverage_file, state.memo
+    )
+    state.diff_coverage = outcome.diff_coverage
+    _record(state, outcome.result, outcome.exit_code, outcome.versions)
+
+
+def _absorb_cognitive(state: _Measured, context: _CheckContext) -> None:
+    result, found, code, versions = run_cognitive_gate(
+        context.cwd, context.config, context.diff_lines
+    )
+    state.cognitive = found
+    _record(state, result, code, versions)
+
+
+def _absorb_supply(state: _Measured, context: _CheckContext) -> None:
+    result, code, versions, supply = run_supply_gate(
+        context.cwd, context.config, context.diff_lines, context.base
+    )
+    state.supply = supply
+    _record(state, result, code, versions)
+
+
+def _absorb_security(state: _Measured, context: _CheckContext) -> None:
+    result, code, versions, security = run_security_gate(
+        context.cwd, context.config, context.base, context.diff_lines
+    )
+    state.security = security
+    _record(state, result, code, versions)
+
+
+def _absorb_typing(state: _Measured, context: _CheckContext) -> None:
+    result, code, versions, found = run_typing_gate(
+        context.cwd, context.config, context.diff_lines
+    )
+    state.typing = found
+    _record(state, result, code, versions)
+
+
+def _absorb_secrets(state: _Measured, context: _CheckContext) -> None:
+    outcome = run_secrets_gate(
+        cwd=context.cwd, config=context.config, diff_lines=context.diff_lines
+    )
+    state.secrets = outcome.ledger
+    _record(state, outcome.result, outcome.exit_code, outcome.versions)
+
+
+def _absorb_dead_code(state: _Measured, context: _CheckContext) -> None:
+    _record_dead(state, run_dead_code_gate(context.cwd, context.config, context.diff_lines))
+
+
+_HANDLERS: dict[str, Callable[[_Measured, _CheckContext], None]] = {
+    "crap": _absorb_crap,
+    "dry": _absorb_dry,
+    "test_smells": _absorb_test_smells,
+    "deps": _absorb_deps,
+    "mutate": _absorb_mutate,
+    "coverage": _absorb_coverage,
+    "cognitive": _absorb_cognitive,
+    "supply": _absorb_supply,
+    "security": _absorb_security,
+    "typing": _absorb_typing,
+    "secrets": _absorb_secrets,
+    "dead_code": _absorb_dead_code,
+}
 
 
 def _record_dead(state: _Measured, advisory: WarningOnly) -> None:

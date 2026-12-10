@@ -580,20 +580,15 @@ def test_run_check_forwards_threshold_workers_and_the_command(
         seen["open"] = (threshold, command, tuple(gates))
         return Config(), base or "", 12.5, "c" * 40, {}
 
-    def fake_measure(
-        cwd: Path,
-        config: Config,
-        base: str,
-        diff_lines: dict[str, set[int]],
-        max_crap: float,
-        coverage_file: Path | None,
-        gates: list[str],
-        out_dir: Path,
-        max_workers: int | None,
-        dry_fail: bool,
-        max_new_clones: int | None,
-    ) -> check_mod._Measured:
-        seen["measure"] = (base, max_crap, coverage_file, max_workers, dry_fail, max_new_clones)
+    def fake_measure(context: check_mod._CheckContext, gates: list[str]) -> check_mod._Measured:
+        seen["measure"] = (
+            context.base,
+            context.max_crap,
+            context.coverage_file,
+            context.max_workers,
+            context.dry_fail,
+            context.max_new_clones,
+        )
         return check_mod._Measured()
 
     monkeypatch.setattr(check_mod, "_open", fake_open)
