@@ -44,6 +44,13 @@ class Failure:
 
 
 @dataclass(frozen=True)
+class ToolSchema:
+    schema: dict[str, object]
+    name_pattern: str
+    semver_pattern: str
+
+
+@dataclass(frozen=True)
 class ResolvedSkill:
     raw: str
     directory: Path
@@ -65,24 +72,25 @@ def _schema_text(value: object, detail: str) -> str:
     raise RuntimeError(_schema_error(detail))
 
 
-def _load_tool_schema() -> dict[str, object] | str:
+def _load_tool_schema() -> ToolSchema:
     if not SCHEMA_PATH.is_file():
-        return _schema_error("schema file not found")
+        raise RuntimeError(_schema_error("schema file not found"))
     try:
         loaded = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     except json.JSONDecodeError:
-        return _schema_error("schema file is not valid JSON")
-    if not isinstance(loaded, dict):
-        return _schema_error("schema file is not valid JSON")
-    pattern = loaded.get("properties")
-    name_pattern = pattern.get("name", {}).get("pattern") if isinstance(pattern, dict) else None
-    if not isinstance(name_pattern, str):
-        return _schema_error("schema file has no name pattern")
-    defs = loaded.get("$defs")
-    semver = defs.get("semver", {}).get("pattern") if isinstance(defs, dict) else None
-    if not isinstance(semver, str) or not semver.startswith("^") or not semver.endswith("$"):
-        return _schema_error("schema semver pattern is not anchored")
-    return loaded
+        raise RuntimeError(_schema_error("schema file is not valid JSON")) from None
+    schema = _schema_mapping(loaded, "schema file is not valid JSON")
+    name_detail = "schema file has no name pattern"
+    properties = _schema_mapping(schema.get("properties"), name_detail)
+    name_schema = _schema_mapping(properties.get("name"), name_detail)
+    name_pattern = _schema_text(name_schema.get("pattern"), name_detail)
+    semver_detail = "schema semver pattern is not anchored"
+    defs = _schema_mapping(schema.get("$defs"), semver_detail)
+    semver = _schema_mapping(defs.get("semver"), semver_detail)
+    semver_pattern = _schema_text(semver.get("pattern"), semver_detail)
+    if not semver_pattern.startswith("^") or not semver_pattern.endswith("$"):
+        raise RuntimeError(_schema_error(semver_detail))
+    return ToolSchema(schema, name_pattern, semver_pattern)
 
 
 def _load_manifest(root: Path) -> dict[str, object] | Failure:
@@ -152,7 +160,7 @@ def _version_failures(
     root: Path,
     manifest: dict[str, object],
     tag: str | None,
-    schema: dict[str, object],
+    semver_pattern: str,
 ) -> tuple[Failure, ...]:
     raw_version = manifest.get("version")
     manifest_version = _version_token(raw_version)
@@ -167,10 +175,10 @@ def _version_failures(
                 f"manifest {manifest_version}, pyproject {project_version}",
             ),
         )
-    pattern = _semver_pattern(schema)
-    if re.fullmatch("v" + pattern[1:-1], tag) and manifest_version == project_version == tag[1:]:
+    tag_pattern = "v" + semver_pattern[1:-1]
+    if re.fullmatch(tag_pattern, tag) and manifest_version == project_version == tag[1:]:
         return ()
-    if re.fullmatch("v" + pattern[1:-1], tag):
+    if re.fullmatch(tag_pattern, tag):
         message = f"manifest {manifest_version}, pyproject {project_version}, tag {tag}"
     else:
         message = (
@@ -178,23 +186,6 @@ def _version_failures(
             f"tag {tag} is not v plus a semantic version"
         )
     return (Failure("version", "version", message),)
-
-
-def _semver_pattern(schema: dict[str, object]) -> str:
-    detail = "schema semver pattern is not anchored"
-    defs = _schema_mapping(schema.get("$defs"), detail)
-    semver = _schema_mapping(defs.get("semver"), detail)
-    pattern = _schema_text(semver.get("pattern"), detail)
-    if pattern.startswith("^") and pattern.endswith("$"):
-        return pattern
-    raise RuntimeError(_schema_error(detail))
-
-
-def _name_pattern(schema: dict[str, object]) -> str:
-    detail = "schema file has no name pattern"
-    properties = _schema_mapping(schema.get("properties"), detail)
-    name_schema = _schema_mapping(properties.get("name"), detail)
-    return _schema_text(name_schema.get("pattern"), detail)
 
 
 def _http_uri(value: str) -> bool:
@@ -382,22 +373,23 @@ def _readme_failures(root: Path) -> tuple[Failure, ...]:
     return ()
 
 
-def validate(root: Path, tag: str | None) -> tuple[Failure, ...]:
+def validate(
+    root: Path, tag: str | None, tool_schema: ToolSchema | None = None
+) -> tuple[Failure, ...]:
     loaded = _load_manifest(root)
     if isinstance(loaded, Failure):
         return (loaded,)
-    schema = _load_tool_schema()
-    if isinstance(schema, str):
-        raise RuntimeError(schema)
+    if tool_schema is None:
+        tool_schema = _load_tool_schema()
     path_failures, skills = _paths(root, loaded)
     return (
-        _schema_failures(loaded, schema)
+        _schema_failures(loaded, tool_schema.schema)
         + _name_failures(loaded)
         + _description_failures(loaded)
         + _uri_failures(loaded)
-        + _version_failures(root, loaded, tag, schema)
+        + _version_failures(root, loaded, tag, tool_schema.semver_pattern)
         + path_failures
-        + _frontmatter_failures(skills, re.compile(_name_pattern(schema)))
+        + _frontmatter_failures(skills, re.compile(tool_schema.name_pattern))
         + _logo_failures(root, loaded)
         + _readme_failures(root)
     )
@@ -444,11 +436,12 @@ def main(argv: list[str]) -> int:
     if not root.is_dir():
         sys.stderr.write(f"root is not a directory: {root_text}\n")
         return 2
-    schema = _load_tool_schema()
-    if isinstance(schema, str):
-        sys.stderr.write(schema + "\n")
+    try:
+        tool_schema = _load_tool_schema()
+    except RuntimeError as exc:
+        sys.stderr.write(f"{exc}\n")
         return 2
-    failures = validate(root, tag)
+    failures = validate(root, tag, tool_schema)
     sys.stdout.write(_dump(failures))
     if failures:
         return 1
