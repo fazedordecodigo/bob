@@ -461,12 +461,12 @@ def _carry(entry: dict[str, object], waivers: list[Waiver]) -> bool:
     return bool(survived) and all(item.waiver for item in survived)
 
 
-def _cached_mutants(entry: dict[str, object]) -> list[Mutant]:
+def _cached_mutants(entry: dict[str, object], file_start: int | None = None) -> list[Mutant]:
     mutants = entry.get("mutants")
     if not isinstance(mutants, list):
         return []
     return [
-        _mutant_from_row(item)
+        _mutant_from_row(item, file_start)
         for item in mutants
         if isinstance(item, dict) and isinstance(item.get("id"), str)
     ]
@@ -487,26 +487,25 @@ def _view_cache(raw: object, key: dict[str, str]) -> _CacheView:
         if isinstance(functions, dict)
         else {}
     )
-    for entry in held.values():
-        _cached_mutants(entry)
+    _validate_cache_rows(held)
     may_reuse = all(raw.get(field) == key[field] for field in key)
     return _CacheView(held, may_reuse)
+
+
+def _validate_cache_rows(held: dict[str, dict[str, object]]) -> None:
+    for entry in held.values():
+        _cached_mutants(entry)
 
 
 def _mutants_from_cache(
     reuse: list[tuple[str, dict[str, object]]],
     functions: dict[str, CyclomaticFunction] | None = None,
 ) -> list[Mutant]:
-    mutants: list[Mutant] = []
-    for key, entry in reuse:
-        rows = entry.get("mutants")
-        if not isinstance(rows, list):
-            continue
-        start = _reuse_start(key, entry, functions or {})
-        for row in rows:
-            if isinstance(row, dict) and isinstance(row.get("id"), str):
-                mutants.append(_mutant_from_row(row, start))
-    return mutants
+    return [
+        mutant
+        for key, entry in reuse
+        for mutant in _cached_mutants(entry, _reuse_start(key, entry, functions or {}))
+    ]
 
 
 def _reuse_start(
