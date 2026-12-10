@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from bob_quality.adapters.registries import DecidedAdvisory, HttpFault, Undecide
 from bob_quality.adapters.runner import ProcessExit, ProcessFault
 from bob_quality.config import Config
 from bob_quality.diff import changed_lines
-from bob_quality.messages import msg
+from bob_quality.messages import Message, msg
 from bob_quality.models import (
     Advisory,
     GateResult,
@@ -273,6 +274,50 @@ def test_measure_typescript_keeps_the_npm_package_and_the_registry_timeout(tmp_p
     assert versions == {"knip": "6.41.0"}
     assert findings == [
         UnverifiedExistence("npm", "left-pad", "package.json", 3, "dns"),
+    ]
+
+
+def test_measure_typescript_reports_a_package_json_the_base_cannot_show(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    (repo / "package.json").write_text('{\n  "name": "demo"\n}\n')
+    _commit(repo, "base")
+    _git(repo, "checkout", "-b", "head")
+    (repo / "package.json").write_text(
+        '{\n  "dependencies": {\n    "left-pad": "1.2.3"\n  }\n}\n'
+    )
+    _commit(repo, "head")
+    lines = changed_lines(repo, "main")
+
+    def runner(args: list[str], cwd: Path, timeout: int) -> ProcessExit:
+        if args[-1] == "--version":
+            return ProcessExit(0, "6.41.0\n", "")
+        return ProcessExit(0, '{"issues": []}', "")
+
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 128, "", "fatal: bad object main")
+
+    monkeypatch.setattr("bob_quality.adapters.manifests.subprocess.run", fake_run)
+    findings: list[SupplyFinding] = []
+    unread: list[Message] = []
+
+    measured = _measure_language(
+        "typescript", repo, Config(), lines, "main", runner, None, findings, {}, unread
+    )
+
+    assert measured is True
+    assert findings == []
+    assert unread == [
+        msg(
+            "supply.manifest_unread",
+            file="package.json",
+            detail=msg(
+                "git.command_failed",
+                command="show main:package.json",
+                detail="fatal: bad object main",
+            ),
+        )
     ]
 
 
