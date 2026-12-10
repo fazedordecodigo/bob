@@ -177,8 +177,8 @@ def test_baseline_pytest_returns_the_exit_and_the_output_tail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(args, 1, stdout="F\n1 failed in 0.01s\n", stderr="")
+        return subprocess.CompletedProcess(args, 1, stdout="F\n1 failed in 0.01s\n", stderr="E boom\n")
 
     monkeypatch.setattr(mutmut_tool.subprocess, "run", fake_run)
 
-    assert mutmut_tool.pytest_exit_code(tmp_path) == SuiteRun(1, "F 1 failed in 0.01s")
+    assert mutmut_tool.pytest_exit_code(tmp_path) == SuiteRun(1, "E boom F 1 failed in 0.01s")

@@ -70,7 +70,7 @@ class SuiteRun:
 
 def output_tail(stdout: str | None, stderr: str | None) -> str:
     """Resumo de uma linha do fim da saída. O stdout vem por último: o pytest termina nele."""
-    blob = _ANSI.sub("", f"{stderr or ''}\n{stdout or ''}").replace("\r", "\n")
+    blob = _ANSI.sub("", f"{stderr or ''}\n{stdout or ''}")
     compact = " ".join(line.strip() for line in blob.splitlines() if line.strip())
     if len(compact) > _TAIL_LIMIT:
         return "…" + compact[-_TAIL_LIMIT:]

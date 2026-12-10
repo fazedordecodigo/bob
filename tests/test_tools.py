@@ -117,11 +117,16 @@ def test_output_tail_truncates_from_the_start() -> None:
     assert len(tail) == 401
 
 
+def test_output_tail_keeps_a_tail_of_exactly_the_limit() -> None:
+    assert output_tail("x" * 400, "") == "x" * 400
+
+
 def test_python_coverage_keeps_the_pytest_tail_without_coverage_warnings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stderr = (
         "ERROR: usage: pytest --no-such-flag\n"
+        "  inifile: None\n"
         "/venv/coverage/inorout.py:1: CoverageWarning: No data was collected.\n"
         '  self._warn("No data was collected.", slug="no-data-collected")\n'
     )
@@ -134,4 +139,15 @@ def test_python_coverage_keeps_the_pytest_tail_without_coverage_warnings(
     started = start_python_coverage(tmp_path, ["src"], tmp_path, None)
 
     assert started.pytest_code == 4
-    assert started.tail == "ERROR: usage: pytest --no-such-flag"
+    assert started.tail == "ERROR: usage: pytest --no-such-flag inifile: None"
+
+
+def test_python_coverage_tail_without_stderr_is_the_stdout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 1, stdout="1 failed in 0.01s\n", stderr=None)
+
+    monkeypatch.setattr(tools.subprocess, "run", fake_run)
+
+    assert start_python_coverage(tmp_path, ["src"], tmp_path, None).tail == "1 failed in 0.01s"
