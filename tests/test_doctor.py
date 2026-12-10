@@ -340,6 +340,14 @@ def test_doctor_reports_semgrep_run_by_uvx(
             "exit 2: " + "x" * 197 + "...",
         ),
         (subprocess.CalledProcessError(3, ["uvx"], output=b"", stderr=b" \n"), "exit 3"),
+        (
+            subprocess.CalledProcessError(2, ["uvx"], output=b"", stderr=b"y" * 200),
+            "exit 2: " + "y" * 200,
+        ),
+        (
+            subprocess.CalledProcessError(2, ["uvx"], output=b"", stderr=b"\xff boom"),
+            "exit 2: \ufffd boom",
+        ),
         (PermissionError(13, "Permission denied"), "PermissionError: [Errno 13] Permission denied"),
     ],
 )
