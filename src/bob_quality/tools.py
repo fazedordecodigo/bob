@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,15 +18,36 @@ class ToolError(Exception):
     """Ferramenta pinada ausente ou falhou de forma inesperada."""
 
 
+def clean_env(
+    drop: Iterable[str] = (),
+    extra: Mapping[str, str] | None = None,
+    prefix: Path | None = None,
+) -> dict[str, str]:
+    """Copia `os.environ` sem PYTEST_* (nem `drop`), aplica `extra` e, com
+    `prefix`, põe `prefix/node_modules/.bin` na frente do PATH.
+
+    O pytest do usuário não pode vazar para os subprocessos das ferramentas.
+    """
+    dropped = frozenset(drop)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("PYTEST_") and key not in dropped
+    }
+    if extra is not None:
+        env.update(extra)
+    if prefix is not None:
+        bindir = prefix / "node_modules" / ".bin"
+        env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def spawn_clean(
     cwd: Path,
     args: Sequence[str],
     prefix: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
-    if prefix is not None:
-        bindir = prefix / "node_modules" / ".bin"
-        env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+    env = clean_env(prefix=prefix)
     return subprocess.run(
         args,
         cwd=cwd,
@@ -91,14 +112,9 @@ def start_python_coverage(
     if coverage_file is not None:
         return PythonStarted(pytest_code=None, rc=coverage_file)
     rc = _coverage_rc(work, include, cwd)
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith("PYTEST_")
-    }
     # coverage apaga COVERAGE_PROCESS_START no processo medido. O conftest
     # do repo copia BOB_COVERAGE_RC para os subprocessos (a CLI sob teste).
-    env["BOB_COVERAGE_RC"] = str(rc)
+    env = clean_env(extra={"BOB_COVERAGE_RC": str(rc)})
     pytest_run = subprocess.run(
         [sys.executable, "-m", "coverage", "run", "--rcfile", str(rc), "-m", "pytest"],
         cwd=cwd,
@@ -159,6 +175,8 @@ def _run(
     cwd: Path | None,
     extra_env: dict[str, str] | None = None,
 ) -> str:
+    # Herda o ambiente sem filtrar PYTEST_*: daqui só saem lizard e os
+    # comandos de exportação do coverage, que não rodam o pytest.
     env = None
     if extra_env is not None:
         env = {**os.environ, **extra_env}

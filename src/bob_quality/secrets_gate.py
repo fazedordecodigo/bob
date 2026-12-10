@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import tempfile
@@ -14,6 +13,7 @@ from bob_quality.diff import function_is_changed
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import Text, msg, reason
 from bob_quality.models import SECRET_PREFIX, GateResult, SecretLedger, SecretRow
+from bob_quality.tools import clean_env
 from bob_quality.waivers import WaiverError, load_waivers
 
 _VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
@@ -350,11 +350,7 @@ def _repo_file(name: str, cwd: Path) -> str:
 
 
 def _child_env() -> dict[str, str]:
-    return {
-        key: value
-        for key, value in os.environ.items()
-        if key not in _DROPPED_ENV and not key.startswith("PYTEST_")
-    }
+    return clean_env(drop=_DROPPED_ENV)
 
 
 def _scope_toml(config: Config) -> str:

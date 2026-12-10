@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from pathlib import Path
 
@@ -21,7 +20,7 @@ from bob_quality.npm_tools import (
     npm_prefix,
 )
 from bob_quality.probe import relative_path
-from bob_quality.tools import ToolError, run_lizard_csv
+from bob_quality.tools import ToolError, clean_env, run_lizard_csv
 from bob_quality.waivers import Waiver, WaiverError, apply_waivers, load_waivers
 
 INCREMENTAL_NAME = "stryker-incremental.json"
@@ -302,7 +301,7 @@ def _invoke(
     cwd: Path, report_path: Path, argv: list[str]
 ) -> subprocess.CompletedProcess[str]:
     report_path.unlink(missing_ok=True)
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+    env = clean_env()
     _preload_vitest_hook(env)
     return subprocess.run(
         argv,

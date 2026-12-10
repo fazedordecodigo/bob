@@ -22,7 +22,7 @@ from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import DEFAULT_LANGUAGE, Text, msg, reason, t
 from bob_quality.models import DepViolation, GateResult
 from bob_quality.npm_tools import node_missing_message, npm_prefix
-from bob_quality.tools import ToolError
+from bob_quality.tools import ToolError, clean_env
 
 _LINT_RUNNER = """\
 import sys
@@ -441,7 +441,7 @@ def _cycle_ini(roots: list[str], cycle_rule: str) -> str:
 
 
 def _python_env(cwd: Path, config: Config) -> dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+    env = clean_env()
     roots = [str(cwd.resolve())]
     packages = _discover_packages(cwd, config.include)
     roots.extend(str(package.source_root.resolve()) for package in packages)
@@ -559,10 +559,7 @@ def _exclude_pattern(exclude: list[str]) -> str:
 
 
 def _node_env(prefix: Path) -> dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
-    bindir = prefix / "node_modules" / ".bin"
-    env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
-    return env
+    return clean_env(prefix=prefix)
 
 
 def _resolve(cwd: Path, configured: str) -> Path:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import sys
@@ -10,7 +9,7 @@ from pathlib import Path
 
 from bob_quality.adapters.mutmut import suite_failed
 from bob_quality.messages import msg
-from bob_quality.tools import ToolError
+from bob_quality.tools import ToolError, clean_env
 
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+)")
 _SPINNER_CHAR = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -66,15 +65,9 @@ def mutmut_show(cwd: Path, mutant_id: str) -> str:
 
 
 def _clean_env() -> dict[str, str]:
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith("PYTEST_") and key != "MUTANT_UNDER_TEST"
-    }
     # A suíte deste repo inclui um teste que dispara o mutmut. Sem esta marca,
     # a baseline e a coleta reentram nele.
-    env["BOB_SKIP_MUTMUT_DOGFOOD"] = "1"
-    return env
+    return clean_env(drop={"MUTANT_UNDER_TEST"}, extra={"BOB_SKIP_MUTMUT_DOGFOOD": "1"})
 
 
 def _invoke(args: list[str], cwd: Path | None, timeout: int = 180) -> str:
