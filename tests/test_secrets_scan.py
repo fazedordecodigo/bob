@@ -346,29 +346,6 @@ def test_a_detect_that_cannot_spawn_keeps_the_version(
     assert [call["argv"] for call in _calls(bin_dir)] == [[str(bin_dir / "gitleaks"), "--version"]]
 
 
-def test_a_waiver_file_that_is_not_a_mapping_keeps_the_version(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (repo / ".bob").mkdir()
-    (repo / ".bob" / "waivers.yaml").write_text("- secret:aws-access-token:src/a.py:1\n")
-    bin_dir = _install(tmp_path, monkeypatch, Gitleaks((Detect("[]", 0),)))
-
-    run = run_secrets_gate(repo, Config(), {})
-
-    assert _seen(run) == {
-        "exit_code": 4,
-        "name": "secrets",
-        "status": "not_run",
-        "reason": (
-            ".bob/waivers.yaml must be a mapping",
-            ".bob/waivers.yaml deve ser um mapeamento",
-        ),
-        "ledger": None,
-        "versions": {"gitleaks": "8.30.1"},
-    }
-    assert [call["argv"] for call in _calls(bin_dir)] == [[str(bin_dir / "gitleaks"), "--version"]]
-
-
 @pytest.mark.parametrize(
     "detect",
     [

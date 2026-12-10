@@ -22,7 +22,7 @@ from bob_quality.npm_tools import (
 )
 from bob_quality.probe import relative_path
 from bob_quality.tools import ToolError, run_lizard_csv
-from bob_quality.waivers import Waiver, WaiverError, apply_waivers, load_waivers
+from bob_quality.waivers import Waiver, apply_waivers, load_waivers
 
 INCREMENTAL_NAME = "stryker-incremental.json"
 REPORT_NAME = "stryker-report.json"
@@ -70,7 +70,7 @@ def _with_loaded_waivers(
 ) -> tuple[MutationOutcome | None, Text | None]:
     try:
         versions, waivers, waiver_rows = _loaded(cwd)
-    except (ToolError, WaiverError) as exc:
+    except ToolError as exc:
         return _not_run(reason(exc), {}), None
     return _with_spans(cwd, config, diff_lines, out_dir, versions, waivers, waiver_rows, max_workers)
 

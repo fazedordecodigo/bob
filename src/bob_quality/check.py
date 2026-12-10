@@ -43,7 +43,7 @@ from bob_quality.security_gate import run_security_gate
 from bob_quality.suite_memo import SuiteMemo
 from bob_quality.supply import run_supply_gate
 from bob_quality.test_smells import run_test_smells_gate
-from bob_quality.waivers import WaiverError, load_waivers
+from bob_quality.waivers import WaiverError, load_waivers, reject_waiver_syntax
 
 DEFAULT_GATES = ("crap", "dry", "deps")
 _NEEDS_CODE = ("crap", "coverage")
@@ -71,27 +71,19 @@ def run_check(
     if isinstance(opened, Report):
         return _written(opened, chosen_out, fmt, lang)
     config, chosen_base, max_crap, commit, diff_lines = opened
-    try:
-        measured = _measure(
-            cwd,
-            config,
-            chosen_base,
-            diff_lines,
-            max_crap,
-            coverage_file,
-            chosen_gates,
-            chosen_out,
-            max_workers,
-            dry_fail,
-            max_new_clones,
-        )
-    except WaiverError as exc:
-        return _written(
-            _fail_early(CONFIG_OR_TOOL, reason(exc), chosen_base, command, chosen_gates),
-            chosen_out,
-            fmt,
-            lang,
-        )
+    measured = _measure(
+        cwd,
+        config,
+        chosen_base,
+        diff_lines,
+        max_crap,
+        coverage_file,
+        chosen_gates,
+        chosen_out,
+        max_workers,
+        dry_fail,
+        max_new_clones,
+    )
     if measured.mutation is None:
         loaded = _load_idle_waivers(cwd, chosen_base, command, chosen_gates)
         if isinstance(loaded, Report):
@@ -131,6 +123,10 @@ def _open(
     except ConfigError as exc:
         return _fail_early(CONFIG_OR_TOOL, reason(exc), base, command, gates)
     chosen_base = base or config.base
+    try:
+        reject_waiver_syntax(cwd)
+    except WaiverError as exc:
+        return _fail_early(CONFIG_OR_TOOL, reason(exc), chosen_base, command, gates)
     max_crap = config.max_crap if threshold is None else threshold
     try:
         commit = current_commit(cwd)

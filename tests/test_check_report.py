@@ -291,6 +291,46 @@ def test_invalid_waivers_replace_the_measured_report(tmp_path: Path) -> None:
     assert payload["churn"] == {"kind": "unavailable"}
 
 
+_WAIVER_GATES = ["secrets", "security", "coverage", "mutate", "typing", "test_smells"]
+
+
+@pytest.mark.parametrize("gates", [_WAIVER_GATES, list(reversed(_WAIVER_GATES))])
+def test_invalid_waivers_stop_every_gate_before_measuring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gates: list[str]
+) -> None:
+    from bob_quality import check as check_mod
+
+    def measured(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("no gate runs with an invalid waivers file")
+
+    for runner in (
+        "run_secrets_gate",
+        "run_security_gate",
+        "run_coverage_gate",
+        "run_mutate_gate",
+        "run_typing_gate",
+        "run_test_smells_gate",
+    ):
+        monkeypatch.setattr(check_mod, runner, measured)
+    repo, base, _tip = _function_repo(tmp_path)
+    bob = repo / ".bob"
+    bob.mkdir()
+    (bob / "waivers.yaml").write_text("waivers: x\n")
+
+    assert run_check(repo, base=base, gates=gates) == 4
+
+    payload = _payload(repo)
+    assert payload["exit_code"] == 4
+    assert payload["gates"] == [
+        {
+            "name": name,
+            "status": "not_run",
+            "reason": ".bob/waivers.yaml: waivers must be a list",
+        }
+        for name in gates
+    ]
+
+
 def test_max_workers_and_mutation_fields_reach_the_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
