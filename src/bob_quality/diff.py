@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
+from bob_quality.messages import msg
+
 FULL_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _NO_NEWLINE = chr(92)
 _PATHSPEC_MODES = ("GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
@@ -121,8 +123,10 @@ def _git_raw(cwd: Path, *args: str) -> bytes:
             capture_output=True,
             env=env,
         ).stdout
-    except (OSError, subprocess.CalledProcessError) as exc:
-        raise GitError(str(exc)) from exc
+    except subprocess.CalledProcessError as exc:
+        raise _command_failed(args, exc) from exc
+    except OSError as exc:
+        raise GitError(msg("tool.missing", tool="git")) from exc
 
 
 def _shift(touched: set[int], hunks: list[_Hunk]) -> set[int]:
@@ -248,6 +252,23 @@ def _git(cwd: Path, *args: str) -> str:
             capture_output=True,
             text=True,
         )
-    except (OSError, subprocess.CalledProcessError) as exc:
-        raise GitError(str(exc)) from exc
+    except subprocess.CalledProcessError as exc:
+        raise _command_failed(args, exc) from exc
+    except OSError as exc:
+        raise GitError(msg("tool.missing", tool="git")) from exc
     return completed.stdout
+
+
+def _command_failed(args: tuple[str, ...], exc: subprocess.CalledProcessError) -> GitError:
+    """O stderr do git (`fatal: ...`) é o motivo; o `str(exc)` só traz o argv e o exit."""
+    output = exc.stderr or exc.stdout or ""
+    if isinstance(output, bytes):
+        output = output.decode(errors="replace")
+    detail = output.strip() or str(exc)
+    return GitError(
+        msg(
+            "git.command_failed",
+            command=args[0],
+            detail=msg("git.exit_detail", detail=detail, code=exc.returncode),
+        )
+    )
