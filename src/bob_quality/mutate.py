@@ -65,6 +65,7 @@ class MutationOutcome:
     waivers: list[WaiverRow]
     survivors: list[dict[str, object]]
     summary: dict[str, object]
+    notes: tuple[Text, ...] = ()
 
 
 _SINCE_LAST_RUN: ContextVar[bool] = ContextVar("since_last_run", default=False)
@@ -115,14 +116,16 @@ def run_mutation_gate(
     )
     if isinstance(fresh, MutationOutcome):
         return fresh
-    _write_cache(cache, _publish_body(plan, _cache_body(cwd, plan.remutate, fresh, plan.source)))
+    mutants, unshown = fresh
+    _write_cache(cache, _publish_body(plan, _cache_body(cwd, plan.remutate, mutants, plan.source)))
     return _finish(
-        fresh + plan.reused_mutants,
+        mutants + plan.reused_mutants,
         diff_lines,
         plan.remutated_labels,
         plan.reused_labels,
         versions,
         waiver_rows,
+        unshown,
     )
 
 
@@ -314,16 +317,16 @@ def _collect_fresh(
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
     waivers: list[Waiver],
-) -> list[Mutant] | MutationOutcome:
+) -> tuple[list[Mutant], list[str]] | MutationOutcome:
     try:
         work = _mutmut_workdir(cwd, out_dir, config.include)
     except OSError as exc:
         failed = msg("mutate.workdir_failed", path=str(out_dir / _WORKDIR), detail=str(exc))
         return _tool_outcome(failed, versions, waiver_rows)
-    parsed, failed = _run_and_parse(work, remutate, max_workers, versions, waiver_rows)
+    parsed, failed, unshown = _run_and_parse(work, remutate, max_workers, versions, waiver_rows)
     if failed is not None:
         return failed
-    return apply_waivers([item for item in parsed if _belongs(item, remutate)], waivers)
+    return apply_waivers([item for item in parsed if _belongs(item, remutate)], waivers), unshown
 
 
 def _run_and_parse(
@@ -332,7 +335,7 @@ def _run_and_parse(
     max_workers: int | None,
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
-) -> tuple[list[Mutant], MutationOutcome | None]:
+) -> tuple[list[Mutant], MutationOutcome | None, list[str]]:
     patterns = [
         pattern for item in remutate for pattern in mutmut_run_patterns(item.file, item.name)
     ]
@@ -341,13 +344,13 @@ def _run_and_parse(
         raw_results = mutmut_results(cwd)
         parsed = mutants_from_raw(raw_results, {})
     except (ToolError, MutmutParseError) as exc:
-        return [], _tool_outcome(reason(exc), versions, waiver_rows)
+        return [], _tool_outcome(reason(exc), versions, waiver_rows), []
     belonging = [item for item in parsed if _belongs(item, remutate)]
-    shows = _shows_for(cwd, ids_for_show(belonging))
+    shows, unshown = _shows_for(cwd, ids_for_show(belonging))
     try:
-        return _with_file_lines(mutants_from_raw(raw_results, shows), remutate), None
+        return _with_file_lines(mutants_from_raw(raw_results, shows), remutate), None, unshown
     except MutmutParseError as exc:
-        return [], _tool_outcome(reason(exc), versions, waiver_rows)
+        return [], _tool_outcome(reason(exc), versions, waiver_rows), unshown
 
 
 def _with_file_lines(mutants: list[Mutant], functions: list[CyclomaticFunction]) -> list[Mutant]:
@@ -369,13 +372,17 @@ def _start_line(mutant: Mutant, functions: list[CyclomaticFunction]) -> int | No
     return None
 
 
-def _shows_for(cwd: Path, mutant_ids: list[str]) -> dict[str, str]:
+def _shows_for(cwd: Path, mutant_ids: list[str]) -> tuple[dict[str, str], list[str]]:
+    """Devolve os shows e, em ordem, os ids cujo `mutmut show` falhou."""
     shows: dict[str, str] = {}
+    unshown: list[str] = []
     for mutant_id in mutant_ids:
         shown = _one_show(cwd, mutant_id)
-        if shown is not None:
+        if shown is None:
+            unshown.append(mutant_id)
+        else:
             shows[mutant_id] = shown
-    return shows
+    return shows, unshown
 
 
 def _one_show(cwd: Path, mutant_id: str) -> str | None:
@@ -588,7 +595,9 @@ def _finish(
     reused: list[str],
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
+    unshown: list[str] | None = None,
 ) -> MutationOutcome:
+    notes = _show_notes(unshown or [])
     visible = [item for item in mutants if item.status == "survived"]
     targets = survivor_targets(mutants)
     judged = [(item, _blocks(item, diff_lines)) for item in visible]
@@ -600,22 +609,39 @@ def _finish(
         result = _passing_result(int(uncovered["total"]))
         code = UNWAIVED_SURVIVOR if result.status == "failed" else PASSED
         return _outcome(
-            result,
+            with_notes(result, notes),
             code,
             versions,
             waivers=waiver_rows,
             survivors=rows,
             summary=summary,
+            notes=notes,
         )
     listed = ", ".join(f"{item.function}@{item.file}:{item.line}" for item in blockers)
     return _outcome(
-        GateResult("mutate", "failed", msg("mutate.unwaived", mutants=listed)),
+        with_notes(GateResult("mutate", "failed", msg("mutate.unwaived", mutants=listed)), notes),
         UNWAIVED_SURVIVOR,
         versions,
         waivers=waiver_rows,
         survivors=rows,
         summary=summary,
+        notes=notes,
     )
+
+
+def _show_notes(unshown: list[str]) -> tuple[Text, ...]:
+    if not unshown:
+        return ()
+    key = "mutate.show_failed_one" if len(unshown) == 1 else "mutate.show_failed_many"
+    return (msg(key, count=len(unshown), first=unshown[0]),)
+
+
+def with_notes(result: GateResult, notes: tuple[Text, ...]) -> GateResult:
+    """Anexa avisos ao motivo sem mudar o status do gate."""
+    reason_text = result.reason
+    for note in notes:
+        reason_text = note if not reason_text else msg("probe.joined", first=reason_text, second=note)
+    return replace(result, reason=reason_text)
 
 
 def no_coverage_summary(mutants: list[Mutant], labels: list[str]) -> dict[str, object]:
@@ -717,10 +743,13 @@ def _named_for_mutmut(cwd: Path, measured: list[CyclomaticFunction]) -> list[Cyc
 
 
 def _read_sources(cwd: Path, measured: list[CyclomaticFunction]) -> dict[str, str]:
-    try:
-        return {item.file: (cwd / item.file).read_text() for item in measured}
-    except UnicodeDecodeError as exc:
-        raise ToolError(str(exc)) from exc
+    sources: dict[str, str] = {}
+    for item in measured:
+        try:
+            sources[item.file] = (cwd / item.file).read_text()
+        except UnicodeDecodeError as exc:
+            raise ToolError(msg("tool.detail", tool=item.file, detail=str(exc))) from exc
+    return sources
 
 
 def _belongs(mutant: Mutant, functions: list[CyclomaticFunction]) -> bool:
@@ -945,6 +974,7 @@ def _outcome(
     waivers: list[WaiverRow] | None = None,
     survivors: list[dict[str, object]] | None = None,
     summary: dict[str, object] | None = None,
+    notes: tuple[Text, ...] = (),
 ) -> MutationOutcome:
     return MutationOutcome(
         result=result,
@@ -953,4 +983,5 @@ def _outcome(
         waivers=waivers or [],
         survivors=survivors or [],
         summary=summary or {"remutated": [], "reused": []},
+        notes=notes,
     )

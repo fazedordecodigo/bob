@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+When `mutmut show` fails for a surviving or timed-out mutant, the mutate gate reason now says how many shows failed and names the first mutant; that mutant's file, line and operator are unavailable. A measured Python file that is not UTF-8 is named in the error.
+
+Quando o `mutmut show` falha para um mutante sobrevivente ou com timeout, o motivo do gate mutate agora diz quantos shows falharam e cita o primeiro mutante; o arquivo, a linha e o operador desse mutante ficam indisponíveis. Um arquivo Python medido que não é UTF-8 é citado no erro.
+
 Python mutation skips annotation-only edits and typing-only `TYPE_CHECKING` imports. Runtime changes, including body deletions and annotations on decorated signatures, stay in scope. Use `mutation.runtime_annotation_globs` in `bob.yaml` for other modules that read annotations at runtime. An annotation-only edit still remutates a function with an unwaived cached survivor, even with `--since-last-run`.
 
 A mutação Python ignora edições só de anotação e imports de `TYPE_CHECKING` usados só para tipagem. Mudanças de comportamento, incluindo remoções no corpo e anotações de assinatura em funções decoradas, continuam no escopo. Use `mutation.runtime_annotation_globs` no `bob.yaml` para outros módulos que leem anotações em execução. Uma edição só de anotação ainda remuta funções com sobrevivente sem waiver no cache, mesmo com `--since-last-run`.
