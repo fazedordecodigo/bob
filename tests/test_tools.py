@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 import pytest
 
-from bob_quality.tools import PythonStarted, ToolError, _coverage_rc, _ensure_combined, _run
+from bob_quality.tools import (
+    PythonStarted,
+    ToolError,
+    _coverage_rc,
+    _ensure_combined,
+    _run,
+    clean_env,
+)
 from helpers import in_both
 
 
@@ -88,3 +96,30 @@ def test_empty_include_uses_the_working_directory(tmp_path: Path) -> None:
     assert "data_file = " + str(tmp_path / "coverage.data") in text
     assert "    " + str(tmp_path.resolve()) in text
     assert "XX" not in text
+
+
+def test_clean_env_drops_pytest_vars_and_the_given_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-x")
+    monkeypatch.setenv("MUTANT_UNDER_TEST", "m")
+    monkeypatch.setenv("KEEP_ME", "1")
+
+    env = clean_env(drop={"MUTANT_UNDER_TEST"}, extra={"BOB_SKIP_MUTMUT_DOGFOOD": "1"})
+
+    assert not [key for key in env if key.startswith("PYTEST_")]
+    assert "MUTANT_UNDER_TEST" not in env
+    assert env["KEEP_ME"] == "1"
+    assert env["BOB_SKIP_MUTMUT_DOGFOOD"] == "1"
+    assert os.environ["MUTANT_UNDER_TEST"] == "m"
+
+
+def test_clean_env_extra_overrides_and_prefix_leads_the_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NODE_PATH", "stale")
+    monkeypatch.setenv("PATH", "/usr/bin")
+
+    env = clean_env(extra={"NODE_PATH": "fresh"}, prefix=tmp_path)
+
+    assert env["NODE_PATH"] == "fresh"
+    assert env["PATH"] == str(tmp_path / "node_modules" / ".bin") + os.pathsep + "/usr/bin"
+    assert clean_env()["PATH"] == "/usr/bin"

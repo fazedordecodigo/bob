@@ -3,7 +3,6 @@ from __future__ import annotations
 import importlib
 import importlib.metadata
 import json
-import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,7 +14,7 @@ from bob_quality.core import cognitive_verdict
 from bob_quality.messages import Text, msg
 from bob_quality.models import CognitiveFunction, GateResult
 from bob_quality.npm_tools import installed_npm_version, node_missing_message, npm_prefix
-from bob_quality.tools import ToolError
+from bob_quality.tools import ToolError, clean_env
 from bob_quality.waivers import load_waivers
 
 __all__ = ["run_cognitive_gate"]
@@ -195,8 +194,7 @@ def _run_eslint(cwd: Path, config: Config, prefix: Path) -> str:
             "exclude": list(config.exclude),
         }
     )
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
-    env["NODE_PATH"] = str(prefix / "node_modules")
+    env = clean_env(extra={"NODE_PATH": str(prefix / "node_modules")})
     completed = subprocess.run(
         ["node", str(script)],
         cwd=cwd,
