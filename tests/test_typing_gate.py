@@ -17,6 +17,7 @@ from jsonschema import Draft202012Validator
 from bob_quality.models import GateResult, Report
 from bob_quality.report import to_markdown
 from bob_quality.typing_gate import (
+    _CHECKERS,
     _CheckerSpec,
     Absent,
     Blocked,
@@ -34,6 +35,7 @@ from bob_quality.typing_gate import (
     OffDiff,
     Unmeasured,
     Waived,
+    _diagnostic as parse_diagnostic,
     _heading,
     _subject_key,
     typing_verdict,
@@ -228,6 +230,36 @@ def test_checker_spec_rejects_an_exit_in_both_sets() -> None:
             lambda *_args: ("mypy",),
             False,
         )
+
+
+@pytest.mark.parametrize(
+    ("raw", "file"),
+    [
+        (" .\\src\\app\\bad.py ", "src/app/bad.py"),
+        ("..\\other\\bad.py", "../other/bad.py"),
+    ],
+)
+def test_diagnostic_keeps_the_repo_path_or_the_normalized_raw_path(
+    tmp_path: Path, raw: str, file: str
+) -> None:
+    mypy = next(spec for spec in _CHECKERS if spec.tool == "mypy")
+    match = mypy.diagnostic.match(f"{raw}:7: error: bad [assignment]")
+    assert match is not None
+
+    assert parse_diagnostic(mypy, match, tmp_path) == Diagnostic(
+        file, 7, DiagnosticCode("assignment"), "mypy"
+    )
+
+
+def test_diagnostic_turns_an_absolute_path_inside_the_repo_relative(tmp_path: Path) -> None:
+    pyright = next(spec for spec in _CHECKERS if spec.tool == "pyright")
+    line = f"{tmp_path / 'src' / 'bad.py'}:3:5 - error: bad (reportGeneralTypeIssues)"
+    match = pyright.diagnostic.match(line)
+    assert match is not None
+
+    assert parse_diagnostic(pyright, match, tmp_path) == Diagnostic(
+        "src/bad.py", 3, DiagnosticCode("reportGeneralTypeIssues"), "pyright"
+    )
 
 
 def test_types_section_follows_uncovered_mutants_and_precedes_reproduce() -> None:
