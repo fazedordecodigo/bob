@@ -178,18 +178,19 @@ class _Commit(NamedTuple):
 def _walk_count(
     tip: str, commits: Mapping[str, _Commit], path: str, limit: int
 ) -> int:
-    pending = [tip]
+    # O for percorre a lista enquanto ela cresce. Cada commit expande uma vez,
+    # então o walk termina, e o total não depende da ordem da visita.
+    order = [tip]
     seen: set[str] = set()
     total = 0
-    while pending:
-        sha = pending.pop()
+    for sha in order:
         if sha in seen or sha not in commits:
             continue
         seen.add(sha)
         item = commits[sha]
         shown, followed = _step(item, path)
         total += shown and item.stamp <= limit
-        pending.extend(followed)
+        order.extend(followed)
     return total
 
 
