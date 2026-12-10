@@ -1,5 +1,8 @@
 import json
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from helpers import _git
 
@@ -441,6 +444,75 @@ def test_run_supply_gate_warns_for_a_waived_blocker_beside_a_moderate_advisory(
     assert [row.effect for row in supply.rows] == ["waived", "warn"]
     assert supply.rows[0].waiver_id == "supply:missing:pypi:left"
     assert supply.rows[1].finding.severity == "MODERATE"
+
+
+def test_run_supply_gate_warns_when_the_base_manifest_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    _pyproject(repo, 'dependencies = [\n]\n')
+    _commit(repo, "base")
+    _git(repo, "checkout", "-b", "head")
+    _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
+    _commit(repo, "head")
+    diff = _diff(repo)
+    _fail_git_show(monkeypatch)
+
+    result, code, _versions, supply = run_supply_gate(
+        repo, Config(), diff, "main", _deptry("[]"), _status(404)
+    )
+
+    assert code == 0
+    assert result.status == "warn"
+    assert render(result.reason, "en") == (
+        "manifest pyproject.toml not checked: "
+        "git show main:pyproject.toml failed: fatal: bad object main"
+    )
+    assert render(result.reason, "pt-BR") == (
+        "manifesto pyproject.toml não verificado: "
+        "git show main:pyproject.toml falhou: fatal: bad object main"
+    )
+    assert supply.rows == ()
+
+
+def test_run_supply_gate_keeps_a_block_and_appends_the_unread_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    _pyproject(repo, 'dependencies = [\n]\n')
+    (repo / "src").mkdir()
+    (repo / "src" / "app.py").write_text("x = 1\n")
+    _commit(repo, "base")
+    _git(repo, "checkout", "-b", "head")
+    _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
+    (repo / "src" / "app.py").write_text("import requests\n")
+    _commit(repo, "head")
+    diff = _diff(repo)
+    _fail_git_show(monkeypatch)
+
+    result, code, _versions, supply = run_supply_gate(
+        repo, Config(), diff, "main", _deptry(_IMPORT), _status(404)
+    )
+
+    assert code == 1
+    assert result.status == "failed"
+    assert render(result.reason, "en") == (
+        "undeclared import requests at src/app.py:1; "
+        "manifest pyproject.toml not checked: "
+        "git show main:pyproject.toml failed: fatal: bad object main"
+    )
+    assert supply.rows == (RowBlock(UndeclaredImport("src/app.py", "requests", 1)),)
+
+
+def _fail_git_show(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_run = subprocess.run
+
+    def fake_run(args: list[str], **kwargs: object):
+        if args[:2] == ["git", "show"]:
+            return subprocess.CompletedProcess(args, 128, "", "fatal: bad object main\n")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr("bob_quality.adapters.manifests.subprocess.run", fake_run)
 
 
 _KNIP = json.dumps(

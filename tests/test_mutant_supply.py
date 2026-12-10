@@ -13,8 +13,10 @@ from bob_quality.adapters.registries import DecidedAdvisory, HttpFault, Undecide
 from bob_quality.adapters.runner import ProcessExit, ProcessFault
 from bob_quality.config import Config
 from bob_quality.diff import changed_lines
+from bob_quality.messages import msg
 from bob_quality.models import (
     Advisory,
+    GateResult,
     MissingPackage,
     RowBlock,
     SupplyFinding,
@@ -24,6 +26,7 @@ from bob_quality.models import (
 )
 from bob_quality.supply import (
     _accept,
+    _with_unread,
     _advisory_record,
     _captured,
     _dedupe_key,
@@ -56,6 +59,7 @@ def test_accept_rejects_a_parsed_exit_when_the_document_is_missing(tmp_path: Pat
         None,
         findings,
         versions,
+        [],
     )
 
     assert accepted is False
@@ -79,6 +83,7 @@ def test_accept_rejects_an_unmeasured_exit_that_still_has_a_document(tmp_path: P
         None,
         findings,
         versions,
+        [],
     )
 
     assert accepted is False
@@ -214,6 +219,7 @@ def test_measure_python_passes_the_cwd_and_timeout_to_deptry(tmp_path: Path) -> 
         None,
         findings,
         versions,
+        [],
     )
 
     assert measured is True
@@ -257,6 +263,7 @@ def test_measure_typescript_keeps_the_npm_package_and_the_registry_timeout(tmp_p
         transport,
         findings,
         versions,
+        [],
     )
 
     assert measured is True
@@ -288,6 +295,7 @@ def test_measure_language_skips_a_language_without_a_tool(tmp_path: Path) -> Non
         None,
         findings,
         versions,
+        [],
     )
 
     assert measured is False
@@ -381,3 +389,26 @@ def _repo(tmp_path: Path) -> Path:
 def _commit(repo: Path, message: str) -> None:
     _git(repo, "add", ".")
     _git(repo, "commit", "-m", message)
+
+
+def test_with_unread_leaves_the_result_alone_without_notes_or_when_not_run() -> None:
+    note = msg("supply.manifest_unread", file="package.json", detail="boom")
+    passed = GateResult("supply", "passed", None)
+    not_run = GateResult("supply", "not_run", msg("supply.unmeasured"))
+
+    assert _with_unread(passed, ()) is passed
+    assert _with_unread(not_run, (note,)) is not_run
+
+
+def test_with_unread_turns_a_pass_into_a_warn_and_appends_to_a_reason() -> None:
+    first = msg("supply.manifest_unread", file="package.json", detail="a")
+    second = msg("supply.manifest_unread", file="pyproject.toml", detail="b")
+    joined = msg("probe.joined", first=first, second=second)
+    warn = GateResult("supply", "warn", msg("supply.warn_one"))
+
+    assert _with_unread(GateResult("supply", "passed", None), (first, second)) == GateResult(
+        "supply", "warn", joined
+    )
+    assert _with_unread(warn, (first,)) == GateResult(
+        "supply", "warn", msg("probe.joined", first=msg("supply.warn_one"), second=first)
+    )

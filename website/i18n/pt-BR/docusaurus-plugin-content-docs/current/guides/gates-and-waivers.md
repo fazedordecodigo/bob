@@ -161,6 +161,7 @@ O id do advisory vem de `POST https://api.osv.dev/v1/querybatch`. A severidade v
 - Um import não declarado bloqueia, inclusive quando a rede está fora.
 - Um advisory cuja severidade está em `supply.osv_fail_severities` bloqueia. O padrão é `HIGH` e `CRITICAL`. `MODERATE` e `LOW` avisam.
 - Timeout, falha de DNS ou uma resposta que não decide avisa e permanece não verificado. Esse aviso não é exit `4`.
+- Um manifesto cuja cópia no base o `git show` não consegue ler fica de fora e avisa. O motivo cita o manifesto, o comando `git show` e o erro do git, cortado em 200 caracteres. O exit não muda.
 
 Os ids de waiver são `supply:missing:<index>:<name>`, `supply:undeclared:<file>:<module>` e `supply:osv:<advisory>`. O index é `pypi` ou `npm`. O id tem de ser igual. Um achado não verificado não tem waiver.
 
