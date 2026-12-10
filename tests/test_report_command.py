@@ -733,6 +733,17 @@ def test_report_renders_saved_security_and_types(tmp_path: Path) -> None:
     assert "| `src/app.py` | 4 | `assignment` | blocking | `typing:src/app.py:4:assignment` |" in markdown
 
 
+def test_report_accepts_saved_typing_without_unscanned(tmp_path: Path) -> None:
+    payload = dict(_MINIMAL)
+    payload["typing"] = {"absent": [], "checkers": [], "findings": []}
+    _save(tmp_path, payload)
+
+    result = _invoke(tmp_path, "report")
+
+    assert result.returncode == 0
+    assert result.stderr == ""
+
+
 def test_report_renders_an_empty_security_report(tmp_path: Path) -> None:
     payload = dict(_MINIMAL)
     payload["security"] = {"findings": [], "unmeasured": []}

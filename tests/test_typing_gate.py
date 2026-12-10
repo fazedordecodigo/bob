@@ -11,7 +11,7 @@ from typing import cast
 
 import pytest
 
-from helpers import commit_on_branch, commit_on_main, init_python_repo, init_ts_repo
+from helpers import commit_on_branch, commit_on_main, init_python_repo, init_ts_repo, run_bob
 from jsonschema import Draft202012Validator
 
 from bob_quality.messages import render
@@ -385,17 +385,7 @@ def _checker_output(repo: Path, name: str, stdout: str, exit_code: int, stderr: 
 
 
 def _bob(repo: Path, *args: str, path: str, lang: str | None = None) -> subprocess.CompletedProcess[str]:
-    env = {key: value for key, value in os.environ.items() if key != "BOB_LANG"}
-    env["PATH"] = path
-    if lang is not None:
-        env["BOB_LANG"] = lang
-    return subprocess.run(
-        [sys.executable, "-m", "bob_quality", *args],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
+    return run_bob(repo, *args, bob_lang=lang, env={**os.environ, "PATH": path})
 
 
 def _json(repo: Path) -> dict[str, object]:
