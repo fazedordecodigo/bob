@@ -12,8 +12,9 @@ from bob_quality.adapters.lizard import parse_lizard_csv
 from bob_quality.adapters.mutmut import MutmutParseError, mutants_from_raw, mutation_targets
 from bob_quality.config import Config
 from bob_quality.models import CyclomaticFunction, MutationTarget
+from bob_quality import mutate
 from bob_quality.mutate import _measured_functions, _named_for_mutmut
-from bob_quality.tools import ToolError
+from bob_quality.tools import ToolError, lizard_source_files, run_lizard_csv
 from helpers import in_both
 
 RAW = Path(__file__).parent / "fixtures" / "raw"
@@ -161,6 +162,66 @@ def test_measured_names_join_the_class_and_keep_lizard_bounds(tmp_path: Path) ->
     assert by_name["open"].file == "src/app/box.py"
     assert "skip" not in by_name
     assert all(not item.file.startswith("/") for item in rows)
+
+
+def _scoped_tree(root: Path) -> Config:
+    app = root / "src" / "app"
+    app.mkdir(parents=True)
+    (app / "box.py").write_text(BOX)
+    (app / "copy.py").write_text(BOX)
+    (app / "other.py").write_text("def skip() -> int:\n    return 1\n")
+    (app / "notes.txt").write_text("def text():\n")
+    vendor = root / "src" / "vendor"
+    vendor.mkdir()
+    (vendor / "lib.py").write_text("def hidden() -> int:\n    return 2\n")
+    return Config(include=("src",), exclude=("src/vendor",))
+
+
+def test_scoped_measure_matches_the_full_include_on_the_wanted_files(tmp_path: Path) -> None:
+    config = _scoped_tree(tmp_path)
+    full = _measured_functions(tmp_path, config)
+    wanted = frozenset(
+        {"src/app/box.py", "src/app/copy.py", "src/vendor/lib.py", "src/gone.py", "README.md"}
+    )
+
+    scoped = _measured_functions(tmp_path, config, wanted)
+
+    assert scoped == [item for item in full if item.file in wanted]
+    files = {item.file for item in full}
+    assert len(files & {"src/app/box.py", "src/app/copy.py"}) == 1
+    assert files - {"src/app/box.py", "src/app/copy.py"} == {"src/app/other.py"}
+
+
+def test_scoped_measure_lizards_only_the_wanted_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _scoped_tree(tmp_path)
+    seen: list[list[str]] = []
+    real = mutate.run_lizard_csv
+
+    def spy(cwd: Path, include: list[str], exclude: tuple[str, ...]) -> str:
+        seen.append(list(include))
+        return real(cwd, include, exclude)
+
+    monkeypatch.setattr(mutate, "run_lizard_csv", spy)
+
+    rows = _measured_functions(tmp_path, config, frozenset({"src/app/other.py"}))
+
+    assert seen == [["src/app/other.py"]]
+    assert [item.name for item in rows] == ["skip"]
+    assert _measured_functions(tmp_path, config, frozenset({"src/vendor/lib.py"})) == []
+    assert seen == [["src/app/other.py"]]
+
+
+def test_lizard_source_files_lists_what_lizard_measures(tmp_path: Path) -> None:
+    config = _scoped_tree(tmp_path)
+
+    listed = lizard_source_files(tmp_path, config.include, config.exclude)
+
+    raw = run_lizard_csv(tmp_path, list(config.include), list(config.exclude))
+    measured = [row.file for row in parse_lizard_csv(raw)]
+    assert list(dict.fromkeys(measured)) == listed
+    assert len(listed) == 2
 
 
 def test_an_unreadable_measured_source_is_a_tool_error(tmp_path: Path) -> None:

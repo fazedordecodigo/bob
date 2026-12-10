@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -51,11 +52,41 @@ def run_lizard_csv(
     exclude: list[str],
     language: str = "python",
 ) -> str:
+    paths, patterns = _lizard_selection(include, exclude)
     args = [sys.executable, "-m", "lizard", "--csv", "-l", language]
-    for pattern in exclude:
-        args.extend(["-x", f"{pattern}/*"])
-    args.extend(include or ["."])
+    for pattern in patterns:
+        args.extend(["-x", pattern])
+    args.extend(paths)
     return _run(args, cwd)
+
+
+_LIZARD_FILES = (
+    "import json, sys, lizard\n"
+    "paths, exclude, languages = json.loads(sys.argv[1])\n"
+    "print(json.dumps(list(lizard.get_all_source_files(paths, exclude, languages))))\n"
+)
+
+
+def lizard_source_files(
+    cwd: Path,
+    include: Sequence[str],
+    exclude: Sequence[str],
+    language: str = "python",
+) -> list[str]:
+    """Os arquivos que `run_lizard_csv` mediria, na mesma ordem, sem tokenizar nenhum."""
+    paths, patterns = _lizard_selection(include, exclude)
+    raw = _run([sys.executable, "-c", _LIZARD_FILES, json.dumps([paths, patterns, [language]])], cwd)
+    try:
+        listed = json.loads(raw)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    return [str(item) for item in listed]
+
+
+def _lizard_selection(
+    include: Sequence[str], exclude: Sequence[str]
+) -> tuple[list[str], list[str]]:
+    return list(include) or ["."], [f"{pattern}/*" for pattern in exclude]
 
 
 @dataclass(frozen=True)
