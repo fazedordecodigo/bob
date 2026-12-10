@@ -14,6 +14,7 @@ import pytest
 from helpers import commit_on_branch, commit_on_main, init_python_repo, init_ts_repo
 from jsonschema import Draft202012Validator
 
+from bob_quality.messages import render
 from bob_quality.models import GateResult, Report
 from bob_quality.report import to_markdown
 from bob_quality.typing_gate import (
@@ -33,9 +34,11 @@ from bob_quality.typing_gate import (
     NothingMeasured,
     OffDiff,
     Unmeasured,
+    Unscanned,
     Waived,
     _heading,
     _subject_key,
+    _unscanned_text,
     typing_verdict,
     waiver_id,
 )
@@ -1154,6 +1157,7 @@ def test_a_token_error_still_blocks_an_escape_on_the_diff_line(tmp_path: Path) -
             _escape("src/app/broken.py", 4, "Any"),
             _escape("src/app/broken.py", 4, "type: ignore"),
         ],
+        "unscanned": [{"file": "src/app/broken.py", "reason": "tokenize_error"}],
     }
 
 
@@ -1206,3 +1210,41 @@ def _escape(file: str, line: int, code: str) -> dict[str, object]:
         "code": code,
         "waiver_id": f"typing:{file}:{line}:{code}",
     }
+
+
+def test_a_non_utf8_file_is_unscanned_and_warns(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    (repo / "mypy.ini").write_text("[mypy]\n")
+    path = _install(repo, "mypy")
+    commit_on_branch(repo, "latin", "src/app/latin.py", "label = 'cafe'\n", "add label")
+    (repo / "src" / "app" / "latin.py").write_bytes(b"label = 'caf\xe9'  # type: ignore\n")
+    _checker_output(repo, "mypy", "", 0)
+
+    result = _bob(repo, "check", "--gates", "typing", "--base", "main", path=path)
+
+    assert result.returncode == 0
+    payload = _json(repo)
+    Draft202012Validator(SCHEMA).validate(payload)
+    assert payload["gates"] == [
+        {
+            "name": "typing",
+            "status": "warn",
+            "reason": "1 changed file(s) not scanned for escapes: src/app/latin.py",
+        }
+    ]
+    assert payload["typing"] == {
+        "absent": [],
+        "checkers": [{"language": "python", "tool": "mypy", "outcome": "measured"}],
+        "findings": [],
+        "unscanned": [{"file": "src/app/latin.py", "reason": "unreadable"}],
+    }
+
+
+def test_unscanned_reason_renders_in_portuguese() -> None:
+    text = _unscanned_text(
+        (Unscanned("src/a.py", "unreadable"), Unscanned("web/b.ts", "unreadable"))
+    )
+
+    assert render(text, "pt-BR") == (
+        "2 arquivo(s) alterado(s) sem varredura de escapes: src/a.py, web/b.ts"
+    )

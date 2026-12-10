@@ -1112,6 +1112,9 @@ def _typing(payload: dict[str, object], path: Path) -> dict[str, object] | None:
         _text(row.get("code"), path)
         _text(row.get("disposition"), path)
         _text(row.get("waiver_id"), path)
+    for row in _dicts(value.get("unscanned", []), path):
+        _text(row.get("file"), path)
+        _text(row.get("reason"), path)
     return value
 
 

@@ -255,6 +255,18 @@
       "additionalProperties": false,
       "required": ["absent", "checkers", "findings"],
       "properties": {
+        "unscanned": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "reason"],
+            "properties": {
+              "file": { "type": "string" },
+              "reason": { "enum": ["unreadable", "tokenize_error"] }
+            }
+          }
+        },
         "absent": {
           "type": "array",
           "items": { "enum": ["python", "typescript"] }
