@@ -380,3 +380,71 @@ def test_a_waived_function_that_no_longer_exists_leaves_the_cache(
 
     cache = json.loads((repo / ".bob" / CACHE_NAME).read_text())
     assert "src/app/weak.py::classify" not in cache["functions"]
+
+
+def test_the_gate_lizards_only_the_diff_and_then_the_cached_files(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, runs: list[tuple[Path, list[str], int | None]]
+) -> None:
+    seen: list[list[str]] = []
+    real = mutate.run_lizard_csv
+
+    def spy(cwd: Path, include: list[str], exclude: tuple[str, ...]) -> str:
+        seen.append(list(include))
+        return real(cwd, include, exclude)
+
+    monkeypatch.setattr(mutate, "run_lizard_csv", spy)
+    (repo / "src" / "app" / "other.py").write_text("def elsewhere(n):\n    return n\n")
+
+    _gate(repo)
+    run_mutation_gate(repo, CONFIG, {}, repo / ".bob", max_workers=2, baseline=0)
+
+    assert seen == [["src/app/weak.py"], ["src/app/weak.py"]]
+
+
+def test_a_suite_fingerprint_failure_keeps_versions_and_waivers(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, runs: list[tuple[Path, list[str], int | None]]
+) -> None:
+    def broken(_cwd: Path) -> str:
+        raise ToolError("git is gone")
+
+    monkeypatch.setattr(mutate, "suite_fingerprint", broken)
+
+    outcome = _gate(repo)
+
+    assert outcome.exit_code == 4
+    assert outcome.result == GateResult("mutate", "not_run", "git is gone")
+    assert outcome.versions == VERSIONS
+    assert outcome.waivers == [WAIVER]
+    assert runs == []
+
+
+def test_an_invalid_cache_keeps_versions_and_waivers(
+    repo: Path, runs: list[tuple[Path, list[str], int | None]]
+) -> None:
+    (repo / ".bob" / CACHE_NAME).write_text("{")
+
+    outcome = _gate(repo)
+
+    assert outcome.exit_code == 4
+    assert outcome.result.status == "not_run"
+    assert getattr(outcome.result.reason, "key", None) == "mutate.cache_invalid"
+    assert outcome.versions == VERSIONS
+    assert outcome.waivers == [WAIVER]
+    assert runs == []
+
+
+def test_a_lizard_failure_keeps_versions_and_waivers(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, runs: list[tuple[Path, list[str], int | None]]
+) -> None:
+    def broken(_cwd: Path, _include: list[str], _exclude: tuple[str, ...]) -> str:
+        raise ToolError("lizard is gone")
+
+    monkeypatch.setattr(mutate, "run_lizard_csv", broken)
+
+    outcome = _gate(repo)
+
+    assert outcome.exit_code == 4
+    assert outcome.result == GateResult("mutate", "not_run", "lizard is gone")
+    assert outcome.versions == VERSIONS
+    assert outcome.waivers == [WAIVER]
+    assert runs == []

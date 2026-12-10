@@ -340,3 +340,26 @@ def test_deletion_only_show_keeps_the_removed_line() -> None:
     )[0]
 
     assert mutant.operator == "only -> "
+
+
+def test_lizard_source_files_with_no_include_lists_the_working_tree(tmp_path: Path) -> None:
+    (tmp_path / "top.py").write_text("def f():\n    return 1\n")
+
+    assert lizard_source_files(tmp_path, [], []) == ["./top.py"]
+
+
+def test_unreadable_lizard_listing_is_a_tool_error_with_the_json_detail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from bob_quality import tools
+
+    monkeypatch.setattr(tools, "_run", lambda _args, _cwd: "not json")
+    with pytest.raises(ValueError) as expected:
+        json.loads("not json")
+
+    with pytest.raises(ToolError) as caught:
+        lizard_source_files(tmp_path, ["src"], [])
+
+    assert str(caught.value) == str(expected.value)
