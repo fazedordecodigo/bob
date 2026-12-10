@@ -62,16 +62,15 @@ def _runtime_lines(
     deferred = _deferred(before)
     if deferred != _deferred(after):
         return touched
-    original = ast.dump(before)
-    edited = ast.dump(after)
-    if original == edited:
+    if ast.dump(before) == ast.dump(after):
         return touched
 
-    old = _normalize(before, deferred)
-    new = _normalize(after, deferred)
+    old_functions = _strip_typing(before, deferred)
+    new_functions = _strip_typing(after, deferred)
     if ast.dump(before) == ast.dump(after):
         return set()
-    return touched.difference(_typing_hunk_lines(hunks, list(_annotation_scopes(old, new))))
+    scopes = list(_annotation_scopes(old_functions, new_functions))
+    return touched.difference(_typing_hunk_lines(hunks, scopes))
 
 
 def _typing_hunk_lines(
@@ -199,7 +198,11 @@ def _definitions(node: ast.AST, path: _Position = ()) -> Iterator[tuple[_Positio
             yield from _definitions(child, position)
 
 
-def _normalize(tree: ast.Module, deferred: bool) -> dict[_Position, tuple[str, _Function]]:
+def _strip_typing(tree: ast.Module, deferred: bool) -> dict[_Position, tuple[str, _Function]]:
+    """Remove typing-only imports, guards and annotations from ``tree`` in place.
+
+    Return each function by position, with its dump from before the annotations were removed.
+    """
     typing = set().union(*(_typing_statements(tree, node) for node in tree.body))
     tree.body = [node for node in tree.body if node not in typing]
     original = {id(node): ast.dump(node) for node in ast.walk(tree) if isinstance(node, _FUNCTIONS)}
