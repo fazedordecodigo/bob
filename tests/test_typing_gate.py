@@ -14,6 +14,7 @@ import pytest
 from helpers import commit_on_branch, commit_on_main, init_python_repo, init_ts_repo, run_bob
 from jsonschema import Draft202012Validator
 
+from bob_quality.config import Config
 from bob_quality.messages import render
 from bob_quality.models import GateResult, Report
 from bob_quality.report import to_markdown
@@ -37,7 +38,11 @@ from bob_quality.typing_gate import (
     Unscanned,
     Waived,
     _heading,
+    _python_tokens,
+    _scan_escapes,
+    _scanner,
     _subject_key,
+    _typescript_text,
     _unscanned_text,
     typing_verdict,
     waiver_id,
@@ -1237,4 +1242,30 @@ def test_unscanned_reason_renders_in_portuguese() -> None:
 
     assert render(text, "pt-BR") == (
         "2 arquivo(s) alterado(s) sem varredura de escapes: src/a.py, web/b.ts"
+    )
+
+
+def test_scanner_needs_the_suffix_and_the_configured_language() -> None:
+    assert _scanner(".py", frozenset({"python"})) is _python_tokens
+    assert _scanner(".ts", frozenset({"typescript"})) is _typescript_text
+    assert _scanner(".ts", frozenset({"python"})) is None
+    assert _scanner(".py", frozenset({"typescript"})) is None
+
+
+def test_unscanned_files_come_sorted_by_path(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    for name in ("b.py", "a.py"):
+        (tmp_path / "src" / name).write_bytes(b"x = 'caf\xe9'\n")
+
+    escapes, unscanned = _scan_escapes(
+        tmp_path,
+        Config(),
+        {"src/b.py": {1}, "src/a.py": {1}},
+        frozenset({"python"}),
+    )
+
+    assert escapes == ()
+    assert unscanned == (
+        Unscanned("src/a.py", "unreadable"),
+        Unscanned("src/b.py", "unreadable"),
     )
