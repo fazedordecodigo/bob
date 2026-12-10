@@ -6,10 +6,10 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
+import pytest
 import yaml
 
 if sys.version_info >= (3, 11):
@@ -275,79 +275,8 @@ def _validator() -> ModuleType:
     return module
 
 
-def _expect_runtime(
-    problems: list[str],
-    label: str,
-    call: Callable[[], object],
-    expected: str,
-) -> None:
-    try:
-        call()
-    except RuntimeError as exc:
-        if str(exc) != expected:
-            problems.append(f"{label}: {exc!r} != {expected!r}")
-        return
-    except Exception as exc:
-        problems.append(f"{label}: {type(exc).__name__}: {exc}")
-        return
-    problems.append(f"{label}: no RuntimeError")
-
-
-def _runtime_error_problems(root: Path) -> list[str]:
+def _schema_error_problems(root: Path) -> list[str]:
     module = _validator()
-    problems: list[str] = []
-    schema_path = module.SCHEMA_PATH
-    invalid_json = f"schema file is not valid JSON: {schema_path}"
-    no_name = f"schema file has no name pattern: {schema_path}"
-    unanchored = f"schema semver pattern is not anchored: {schema_path}"
-    _expect_runtime(
-        problems,
-        "schema mapping",
-        lambda: module._schema_mapping([], "schema file is not valid JSON"),
-        invalid_json,
-    )
-    _expect_runtime(
-        problems,
-        "schema text",
-        lambda: module._schema_text(None, "schema file has no name pattern"),
-        no_name,
-    )
-    semver_schemas: dict[str, dict[str, object]] = {
-        "semver bare": {"$defs": {"semver": {"pattern": "1.2.3"}}},
-        "semver caret": {"$defs": {"semver": {"pattern": "^1.2.3"}}},
-        "semver dollar": {"$defs": {"semver": {"pattern": "1.2.3$"}}},
-        "semver defs missing": {},
-        "semver defs list": {"$defs": []},
-        "semver node": {"$defs": {"semver": "nope"}},
-        "semver pattern type": {"$defs": {"semver": {"pattern": 1}}},
-    }
-    for label, schema in semver_schemas.items():
-        _expect_runtime(
-            problems,
-            label,
-            lambda schema=schema: module._semver_pattern(schema),
-            unanchored,
-        )
-    name_schemas: dict[str, dict[str, object]] = {
-        "name properties missing": {},
-        "name properties list": {"properties": []},
-        "name node": {"properties": {"name": "bob"}},
-        "name pattern type": {"properties": {"name": {"pattern": 1}}},
-    }
-    for label, schema in name_schemas.items():
-        _expect_runtime(
-            problems,
-            label,
-            lambda schema=schema: module._name_pattern(schema),
-            no_name,
-        )
-    _expect_validate_schema_errors(problems, module, root)
-    return problems
-
-
-def _expect_validate_schema_errors(
-    problems: list[str], module: ModuleType, root: Path
-) -> None:
     original = module.SCHEMA_PATH
     named = {"properties": {"name": {"pattern": "^[a-z]+$"}}}
     written = (
@@ -356,6 +285,16 @@ def _expect_validate_schema_errors(
         ("text-schema.json", '"schema"\n', "schema file is not valid JSON"),
         ("empty-schema.json", "{}\n", "schema file has no name pattern"),
         (
+            "properties-list-schema.json",
+            json.dumps({"properties": []}),
+            "schema file has no name pattern",
+        ),
+        (
+            "name-node-schema.json",
+            json.dumps({"properties": {"name": "bob"}}),
+            "schema file has no name pattern",
+        ),
+        (
             "name-type-schema.json",
             json.dumps({"properties": {"name": {"pattern": 1}}}),
             "schema file has no name pattern",
@@ -363,6 +302,21 @@ def _expect_validate_schema_errors(
         (
             "semver-missing-schema.json",
             json.dumps(named),
+            "schema semver pattern is not anchored",
+        ),
+        (
+            "semver-defs-list-schema.json",
+            json.dumps({**named, "$defs": []}),
+            "schema semver pattern is not anchored",
+        ),
+        (
+            "semver-node-schema.json",
+            json.dumps({**named, "$defs": {"semver": "nope"}}),
+            "schema semver pattern is not anchored",
+        ),
+        (
+            "semver-bare-schema.json",
+            json.dumps({**named, "$defs": {"semver": {"pattern": "1"}}}),
             "schema semver pattern is not anchored",
         ),
         (
@@ -381,32 +335,28 @@ def _expect_validate_schema_errors(
             "schema semver pattern is not anchored",
         ),
     )
+    problems: list[str] = []
     try:
         missing = root / "missing-schema.json"
         module.SCHEMA_PATH = missing
-        _expect_runtime(
-            problems,
-            "validate missing schema",
-            lambda: module.validate(root, None),
-            f"schema file not found: {missing}",
-        )
+        expected = f"schema file not found: {missing}"
+        if (found := module._load_tool_schema()) != expected:
+            problems.append(f"missing schema: {found!r} != {expected!r}")
         for filename, payload, detail in written:
             path = root / filename
             path.write_text(payload, encoding="utf-8")
             module.SCHEMA_PATH = path
-            _expect_runtime(
-                problems,
-                f"validate {filename}",
-                lambda: module.validate(root, None),
-                f"{detail}: {path}",
-            )
+            expected = f"{detail}: {path}"
+            if (found := module._load_tool_schema()) != expected:
+                problems.append(f"{filename}: {found!r} != {expected!r}")
     finally:
         module.SCHEMA_PATH = original
+    return problems
 
 
-def test_every_runtime_error_branch_holds_under_optimized_python(tmp_path: Path) -> None:
+def test_every_schema_error_branch_holds_under_optimized_python(tmp_path: Path) -> None:
     root = _tree(tmp_path)
-    assert _runtime_error_problems(root) == []
+    assert _schema_error_problems(root) == []
     env = os.environ.copy()
     tests = str(ROOT / "tests")
     previous = env.get("PYTHONPATH", "")
@@ -414,9 +364,9 @@ def test_every_runtime_error_branch_holds_under_optimized_python(tmp_path: Path)
     code = (
         "import sys\n"
         "from pathlib import Path\n"
-        "from test_cursor_publish import _runtime_error_problems\n"
+        "from test_cursor_publish import _schema_error_problems\n"
         "sys.stdout.write('debug=%s\\n' % __debug__)\n"
-        "problems = _runtime_error_problems(Path(sys.argv[1]))\n"
+        "problems = _schema_error_problems(Path(sys.argv[1]))\n"
         "if problems:\n"
         "    sys.stderr.write('\\n'.join(problems) + '\\n')\n"
         "    raise SystemExit(1)\n"
@@ -431,6 +381,21 @@ def test_every_runtime_error_branch_holds_under_optimized_python(tmp_path: Path)
     assert result.returncode == 0, result.stderr + result.stdout
     assert result.stdout == "debug=False\n"
     assert result.stderr == ""
+
+
+def test_a_broken_schema_is_exit_2_before_any_validation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _tree(tmp_path)
+    module = _validator()
+    broken = tmp_path / "broken-schema.json"
+    broken.write_text("{}\n", encoding="utf-8")
+    module.SCHEMA_PATH = broken
+    assert module.main(["--root", str(root)]) == 2
+    assert capsys.readouterr() == (
+        "",
+        f"schema file has no name pattern: {broken}\n",
+    )
 
 
 def test_an_extra_manifest_key_is_the_schema_message(tmp_path: Path) -> None:
