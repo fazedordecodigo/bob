@@ -13,7 +13,7 @@ from bob_quality.models import Mutant, MutantStatus
 from bob_quality.mutate import (
     CACHE_NAME,
     STRYKER_MUTANTS_NAME,
-    _finish,
+    finish_outcome,
     waivable_targets,
     write_stryker_mutants,
 )
@@ -185,7 +185,7 @@ def test_a_report_row_without_an_exact_target_shows_none() -> None:
     ]
     blind = Mutant("app.m.x_f__mutmut_3", "f", "", 0, "", "survived")
 
-    outcome = _finish(
+    outcome = finish_outcome(
         [*twins, blind],
         {"src/app/m.py": {2, 3}},
         ["src/app/m.py::f"],

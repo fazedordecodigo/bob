@@ -31,7 +31,7 @@ raise SystemExit(
     lint_imports(config_filename=sys.argv[1], no_cache=True, no_logo=True)
 )
 """
-_TS_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+TS_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 _NODE_MISSING = msg("deps.node_missing")
 _CRUISER_MISSING = msg("tool.missing", tool="dependency-cruiser")
 _GRAPH_RUNNER = """\
@@ -504,7 +504,7 @@ def _cruiser_config(user: Path) -> str:
 
 
 def _cruiser_base() -> str:
-    extensions = ", ".join(json.dumps(ext) for ext in _TS_EXTENSIONS)
+    extensions = ", ".join(json.dumps(ext) for ext in TS_EXTENSIONS)
     return f"""\
 module.exports = {{
   forbidden: [
@@ -522,7 +522,7 @@ module.exports = {{
 
 def _cruiser_wrapper(user: Path) -> str:
     quoted = json.dumps(str(user.resolve()))
-    extensions = ", ".join(json.dumps(ext) for ext in _TS_EXTENSIONS)
+    extensions = ", ".join(json.dumps(ext) for ext in TS_EXTENSIONS)
     return f"""\
 const user = require({quoted});
 const cycle = {{
@@ -547,7 +547,7 @@ def _cruise_patterns(cwd: Path, include: list[str]) -> list[str]:
     patterns: list[str] = []
     for raw in include:
         if (cwd / raw).is_dir():
-            patterns.extend(f"{raw}/**/*{ext}" for ext in _TS_EXTENSIONS)
+            patterns.extend(f"{raw}/**/*{ext}" for ext in TS_EXTENSIONS)
     return patterns
 
 
