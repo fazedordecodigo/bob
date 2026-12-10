@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -735,7 +736,7 @@ def _read_sources(cwd: Path, measured: list[CyclomaticFunction]) -> dict[str, st
         raise ToolError(str(exc)) from exc
 
 
-_ID_END = "__mutmut"
+_ID_END = re.compile(r"__mutmut(?=_|\Z)")
 
 
 @dataclass(frozen=True)
@@ -757,16 +758,12 @@ def _owners(index: _FunctionIndex, mutant: Mutant) -> list[int]:
     """Posições, em ordem, das funções cujo prefixo casa com o id, como `id_matches_function`.
 
     Todo prefixo termina em `__mutmut`, e o id casa quando é o prefixo ou segue com `_`.
-    Cada ocorrência de `__mutmut` no id dá um candidato, buscado no dicionário.
+    Cada `__mutmut` seguido de `_` ou do fim do id dá um candidato, buscado no dicionário.
     """
     mutant_id = mutant.id
     found: list[int] = []
-    end = mutant_id.find(_ID_END)
-    while end != -1:
-        cut = end + len(_ID_END)
-        if mutant_id[cut : cut + 1] in ("", "_"):
-            found.extend(index.by_prefix.get(mutant_id[:cut], ()))
-        end = mutant_id.find(_ID_END, end + 1)
+    for cut in _ID_END.finditer(mutant_id):
+        found.extend(index.by_prefix.get(mutant_id[: cut.end()], ()))
     return sorted(found)
 
 
