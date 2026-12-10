@@ -94,7 +94,7 @@ def run_mutation_gate(
     """`baseline` é o exit do pytest que o gate crap já rodou. Sem ele, o gate roda o pytest."""
     diff_lines, projection = _local_diff(cwd, diff_lines)
     outcome = _measure(cwd, config, diff_lines, out_dir, max_workers, baseline)
-    return _with_projection_note(outcome, projection)
+    return outcome if projection is None else _with_projection_note(outcome, projection)
 
 
 def _measure(
@@ -175,10 +175,8 @@ def _local_diff(
         return diff_lines, reason(exc)
 
 
-def _with_projection_note(outcome: MutationOutcome, failure: Text | None) -> MutationOutcome:
+def _with_projection_note(outcome: MutationOutcome, failure: Text) -> MutationOutcome:
     """Sem a projeção na worktree, o gate mede as linhas do commit e avisa por quê."""
-    if failure is None:
-        return outcome
     note = msg("mutate.projection_failed", reason=failure)
     result = outcome.result
     if result.status == "passed":

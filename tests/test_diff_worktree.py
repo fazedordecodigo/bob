@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from bob_quality import diff
 from bob_quality.diff import GitError, changed_lines, current_commit, worktree_lines
 from bob_quality.messages import reason, render
 from helpers import commit_on_branch, commit_on_main, init_python_repo
@@ -205,6 +206,24 @@ def test_without_git_the_diff_fails_as_a_missing_tool(
         current_commit(tmp_path)
 
     assert render(reason(caught.value), "en") == "missing tool: git"
+
+
+@pytest.mark.parametrize(
+    ("stderr", "stdout", "detail"),
+    [
+        (b"fatal: bad \xff\n", None, "fatal: bad \ufffd"),
+        ("", "fatal: on stdout\n", "fatal: on stdout"),
+        (None, None, "Command '['git', 'show']' returned non-zero exit status 2."),
+    ],
+)
+def test_a_git_failure_keeps_its_output_and_exit(
+    stderr: str | bytes | None, stdout: str | None, detail: str
+) -> None:
+    failure = subprocess.CalledProcessError(2, ["git", "show"], output=stdout, stderr=stderr)
+
+    error = diff._command_failed(("show", "HEAD"), failure)
+
+    assert render(reason(error), "en") == f"git show failed: {detail} (exit 2)"
 
 
 def test_a_last_line_that_only_gains_its_newline_keeps_its_own_line(tmp_path: Path) -> None:
