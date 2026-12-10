@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from bob_quality import cli, gitleaks, install_skills, update
+from bob_quality import cli, gitleaks, http_fetch, install_skills, update
 from bob_quality.messages import msg, t
 from helpers import run_bob
 
@@ -143,7 +143,7 @@ def _isolated(
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("UPD_LOG", str(tmp_path / "upd.log"))
-    monkeypatch.setattr(update.time, "sleep", sleeps.append)
+    monkeypatch.setattr(http_fetch.time, "sleep", sleeps.append)
     temporary = tmp_path / "t"
     temporary.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(temporary))
@@ -159,7 +159,7 @@ def project(tmp_path: Path) -> Path:
 @pytest.fixture
 def net(monkeypatch: pytest.MonkeyPatch) -> _Net:
     double = _Net()
-    monkeypatch.setattr(update.urllib.request, "urlopen", double.urlopen)
+    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", double.urlopen)
     return double
 
 
@@ -759,10 +759,8 @@ def test_constants_match_install_sh_and_gitleaks() -> None:
     assert update.DEFAULT_API == api.group(1)
     assert update.DEFAULT_DOWNLOAD == download.group(1)
     assert update._ALLOWED_URL.pattern == gitleaks._ALLOWED_URL.pattern
-    assert update._RETRYABLE == gitleaks._RETRYABLE
-    timing = (update._TIMEOUT_S, update._ATTEMPTS, update._PAUSE_S)
-    pinned = (gitleaks._TIMEOUT_S, gitleaks._ATTEMPTS, gitleaks._PAUSE_S)
-    assert timing == pinned == (30, 3, 1.0)
+    timing = (http_fetch.TIMEOUT_S, http_fetch.ATTEMPTS, http_fetch.PAUSE_S)
+    assert timing == (30, 3, 1.0)
 
 
 def test_http_500_is_retried(
