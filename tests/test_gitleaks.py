@@ -11,6 +11,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import urllib.request
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,6 +19,7 @@ from pathlib import Path
 import pytest
 
 import bob_quality.gitleaks as gitleaks
+import bob_quality.http_fetch as http_fetch
 from bob_quality.gitleaks import (
     DEFAULT_BASE_URL,
     VERSION,
@@ -204,7 +206,7 @@ def fake(server: _Server, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _F
     tmp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(tmp))
     sleeps: list[float] = []
-    monkeypatch.setattr(gitleaks.time, "sleep", sleeps.append)
+    monkeypatch.setattr(http_fetch.time, "sleep", sleeps.append)
     home = bob_home({"BOB_HOME": str(tmp_path / "bh")})
 
     def serve(data: bytes, sha: str | None = None) -> None:
@@ -569,13 +571,13 @@ def test_network_error_is_retried_twice(
     base = f"http://127.0.0.1:{port}"
     monkeypatch.setenv("BOB_GITLEAKS_BASE_URL", base)
     calls: list[str] = []
-    real = gitleaks.urllib.request.urlopen
+    real = http_fetch.urllib.request.urlopen
 
-    def wrapped(url: str, *args: object, **kwargs: object) -> object:
-        calls.append(url)
-        return real(url, *args, **kwargs)
+    def wrapped(request: urllib.request.Request, *args: object, **kwargs: object) -> object:
+        calls.append(request.full_url)
+        return real(request, *args, **kwargs)
 
-    monkeypatch.setattr(gitleaks.urllib.request, "urlopen", wrapped)
+    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", wrapped)
     with pytest.raises(GitleaksError) as caught:
         ensure_gitleaks(fake.home)
     url = f"{base}/{_ASSET}"
@@ -607,7 +609,7 @@ def test_download_uses_a_30_s_timeout(
         seen["leftovers"] = _leftovers(fake.tmp)
         return _Body()
 
-    monkeypatch.setattr(gitleaks.urllib.request, "urlopen", opened)
+    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", opened)
     fake.serve(data)
     ensure_gitleaks(fake.home)
     assert seen["timeout"] == 30
@@ -726,7 +728,7 @@ def test_timeout_error_is_retried_twice(
         calls.append(1)
         raise TimeoutError("slow")
 
-    monkeypatch.setattr(gitleaks.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(http_fetch.urllib.request, "urlopen", boom)
     with pytest.raises(GitleaksError) as caught:
         ensure_gitleaks(fake.home)
     url = f"{fake.server.base}/{_ASSET}"
