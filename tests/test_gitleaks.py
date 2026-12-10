@@ -11,6 +11,7 @@ import subprocess
 import tarfile
 import tempfile
 import threading
+import urllib.request
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -571,9 +572,9 @@ def test_network_error_is_retried_twice(
     calls: list[str] = []
     real = gitleaks.urllib.request.urlopen
 
-    def wrapped(url: str, *args: object, **kwargs: object) -> object:
-        calls.append(url)
-        return real(url, *args, **kwargs)
+    def wrapped(request: urllib.request.Request, *args: object, **kwargs: object) -> object:
+        calls.append(request.full_url)
+        return real(request, *args, **kwargs)
 
     monkeypatch.setattr(gitleaks.urllib.request, "urlopen", wrapped)
     with pytest.raises(GitleaksError) as caught:
