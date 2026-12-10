@@ -844,8 +844,10 @@ def _read_mutants(
     try:
         raw = json.loads(path.read_bytes().decode())
         return rows(raw) if isinstance(raw, dict) else []
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return []
+    except (OSError, ValueError) as exc:
+        raise WaiverError(msg("mutate.cache_invalid", detail=f"{path.name}: {exc}")) from exc
 
 
 def _cache_mutants(raw: dict[str, object]) -> list[Mutant]:
