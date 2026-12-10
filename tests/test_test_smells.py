@@ -6,7 +6,7 @@ from jsonschema import Draft202012Validator
 import bob_quality.models as models
 import bob_quality.test_smells as smells
 from bob_quality.check import run_check
-from bob_quality.messages import msg
+from bob_quality.messages import msg, render
 from bob_quality.report import to_markdown
 from bob_quality.waivers import Waiver, apply_waivers
 from helpers import (
@@ -262,11 +262,111 @@ def test_a_syntax_error_adds_no_row() -> None:
     assert smells.python_smells("def test_gap(:\n", "tests/test_gap.py", frozenset({1})) == ()
 
 
-def test_a_non_utf8_test_file_adds_no_row(tmp_path: Path) -> None:
+def test_a_non_utf8_test_file_alone_breaks_python(tmp_path: Path) -> None:
     (tmp_path / "test_gap.py").write_bytes(b"def test_gap():\n    \xff\n")
 
-    assert smells.measure_python(tmp_path, {"test_gap.py": {1, 2}}) == smells.LanguageMeasured(
+    assert smells.measure_python(tmp_path, {"test_gap.py": {1, 2}}) == smells.LanguageBroken(
+        "python",
+        msg("test_smells.python_unparsed", count=1, files="test_gap.py (unreadable)"),
+    )
+
+
+def test_a_syntax_error_alone_breaks_python(tmp_path: Path) -> None:
+    (tmp_path / "test_gap.py").write_text("def test_gap(:\n", encoding="utf-8")
+
+    assert smells.measure_python(tmp_path, {"test_gap.py": {1}}) == smells.LanguageBroken(
+        "python",
+        msg("test_smells.python_unparsed", count=1, files="test_gap.py (syntax_error)"),
+    )
+
+
+def test_a_missing_test_file_is_unreadable(tmp_path: Path) -> None:
+    (tmp_path / "test_ok.py").write_text("def test_ok():\n    assert 1\n", encoding="utf-8")
+
+    assert smells.measure_python(
+        tmp_path, {"test_gone.py": {1}, "test_ok.py": {1, 2}}
+    ) == smells.LanguageMeasured(
+        "python", (), skipped=(smells.SkippedTest("test_gone.py", "unreadable"),)
+    )
+
+
+def test_python_without_changed_tests_stays_measured(tmp_path: Path) -> None:
+    assert smells.measure_python(tmp_path, {"src/app.py": {1}}) == smells.LanguageMeasured(
         "python", ()
+    )
+
+
+def test_fold_warns_when_a_python_test_was_skipped() -> None:
+    skipped = (
+        smells.SkippedTest("tests/test_a.py", "syntax_error"),
+        smells.SkippedTest("tests/test_b.py", "unreadable"),
+    )
+    unparsed = msg(
+        "test_smells.python_unparsed",
+        count=2,
+        files="tests/test_a.py (syntax_error), tests/test_b.py (unreadable)",
+    )
+
+    result, rows = smells.fold_outcomes((smells.LanguageMeasured("python", (), skipped=skipped),))
+
+    assert result == models.GateResult("test_smells", "warn", unparsed)
+    assert rows == ()
+
+
+def test_fold_joins_smells_skips_and_a_broken_sibling() -> None:
+    skipped = (smells.SkippedTest("tests/test_a.py", "syntax_error"),)
+    unparsed = msg("test_smells.python_unparsed", count=1, files="tests/test_a.py (syntax_error)")
+    detail = msg("dry.node_missing")
+
+    result, rows = smells.fold_outcomes(
+        (
+            smells.LanguageMeasured("python", (MISSING,), skipped=skipped),
+            smells.LanguageBroken("typescript", detail),
+        )
+    )
+
+    assert result == models.GateResult(
+        "test_smells",
+        "warn",
+        msg(
+            "test_smells.with_detail",
+            head=msg("test_smells.one", count=1),
+            detail=msg("test_smells.with_detail", head=unparsed, detail=detail),
+        ),
+    )
+    assert rows == (MISSING,)
+
+
+def test_fold_puts_skips_before_the_smell_count_only_with_smells() -> None:
+    skipped = (smells.SkippedTest("tests/test_a.py", "unreadable"),)
+    unparsed = msg("test_smells.python_unparsed", count=1, files="tests/test_a.py (unreadable)")
+
+    result, _ = smells.fold_outcomes(
+        (smells.LanguageMeasured("python", (MISSING, SLEEP), skipped=skipped),)
+    )
+
+    assert result == models.GateResult(
+        "test_smells",
+        "warn",
+        msg("test_smells.with_detail", head=msg("test_smells.many", count=2), detail=unparsed),
+    )
+
+
+def test_a_waiver_keeps_the_skipped_python_tests() -> None:
+    skipped = (smells.SkippedTest("tests/test_a.py", "unreadable"),)
+    outcome = smells.LanguageMeasured("python", (MISSING,), "9.0.0", skipped)
+
+    waived = smells._waive_one(outcome, [])
+
+    assert waived == outcome
+
+
+def test_python_unparsed_renders_in_both_languages() -> None:
+    text = msg("test_smells.python_unparsed", count=1, files="tests/test_a.py (unreadable)")
+
+    assert render(text, "en") == "1 changed test file(s) not analyzed: tests/test_a.py (unreadable)"
+    assert render(text, "pt-BR") == (
+        "1 arquivo(s) de teste não analisado(s): tests/test_a.py (unreadable)"
     )
 
 

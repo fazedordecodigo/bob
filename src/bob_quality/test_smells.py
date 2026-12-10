@@ -82,16 +82,26 @@ _BODY_RULE = {
 }
 
 
+SkipCause = Literal["unreadable", "syntax_error"]
+
+
+@dataclass(frozen=True)
+class SkippedTest:
+    file: str
+    cause: SkipCause
+
+
 @dataclass(frozen=True)
 class LanguageMeasured:
     language: SourceLanguage
     findings: tuple[TestSmell, ...]
     eslint_version: str | None = None
+    skipped: tuple[SkippedTest, ...] = ()
 
 
 @dataclass(frozen=True)
 class LanguageBroken:
-    language: Literal["typescript"]
+    language: SourceLanguage
     detail: Text
     eslint_version: str | None = None
 
@@ -142,7 +152,7 @@ def fold_outcomes(
     if not measured:
         return _unmeasured(detail)
     findings = _sorted_findings(measured)
-    return _verdict(findings, detail), findings
+    return _verdict(findings, detail, _skipped_detail(measured)), findings
 
 
 def run_test_smells_gate(
@@ -159,15 +169,20 @@ def run_test_smells_gate(
 def measure_python(
     cwd: Path,
     diff_lines: Mapping[str, set[int]],
-) -> LanguageMeasured:
+) -> LanguageOutcome:
     findings: list[TestSmell] = []
-    for relative in changed_test_paths(diff_lines, "python"):
-        source = _read_source(cwd / relative)
-        if source is None:
+    skipped: list[SkippedTest] = []
+    paths = changed_test_paths(diff_lines, "python")
+    for relative in paths:
+        tree = _python_tree(cwd / relative)
+        if isinstance(tree, str):
+            skipped.append(SkippedTest(relative, tree))
             continue
         changed = frozenset(diff_lines[relative])
-        findings.extend(python_smells(source, relative, changed))
-    return LanguageMeasured("python", tuple(findings))
+        findings.extend(_tree_smells(tree, relative, changed))
+    if paths and len(skipped) == len(paths):
+        return LanguageBroken("python", _unparsed(tuple(skipped)))
+    return LanguageMeasured("python", tuple(findings), skipped=tuple(skipped))
 
 
 def changed_test_paths(
@@ -186,6 +201,10 @@ def python_smells(source: str, file: str, changed: frozenset[int]) -> tuple[Test
         tree = ast.parse(source)
     except SyntaxError:
         return ()
+    return _tree_smells(tree, file, changed)
+
+
+def _tree_smells(tree: ast.Module, file: str, changed: frozenset[int]) -> tuple[TestSmell, ...]:
     smells: list[TestSmell] = []
     module_markers = _block_markers(tree.body)
     for node in tree.body:
@@ -257,6 +276,7 @@ def _waive_one(outcome: LanguageOutcome, waivers: Sequence[Waiver]) -> LanguageO
             outcome.language,
             apply_test_waivers(outcome.findings, waivers),
             outcome.eslint_version,
+            outcome.skipped,
         )
     if isinstance(outcome, (LanguageBroken, LanguageSkipped)):
         return outcome
@@ -299,11 +319,36 @@ def _sorted_findings(measured: tuple[LanguageMeasured, ...]) -> tuple[TestSmell,
     return tuple(sorted(smells, key=_by_location))
 
 
-def _verdict(findings: tuple[TestSmell, ...], detail: Text | None) -> GateResult:
+def _verdict(
+    findings: tuple[TestSmell, ...],
+    detail: Text | None,
+    skipped: Text | None,
+) -> GateResult:
     unwaived = _unwaived_count(findings)
+    if skipped is not None:
+        return GateResult("test_smells", "warn", _skipped_reason(unwaived, skipped, detail))
     if unwaived == 0:
         return GateResult("test_smells", "passed", detail)
     return GateResult("test_smells", "warn", _warn_reason(unwaived, detail))
+
+
+def _skipped_reason(unwaived: int, skipped: Text, detail: Text | None) -> Text:
+    tail = skipped if detail is None else msg("test_smells.with_detail", head=skipped, detail=detail)
+    if unwaived == 0:
+        return tail
+    return _warn_reason(unwaived, tail)
+
+
+def _skipped_detail(measured: tuple[LanguageMeasured, ...]) -> Text | None:
+    skipped = tuple(item for outcome in measured for item in outcome.skipped)
+    if not skipped:
+        return None
+    return _unparsed(skipped)
+
+
+def _unparsed(skipped: tuple[SkippedTest, ...]) -> Text:
+    files = ", ".join(f"{item.file} ({item.cause})" for item in skipped)
+    return msg("test_smells.python_unparsed", count=len(skipped), files=files)
 
 
 def _unwaived_count(findings: tuple[TestSmell, ...]) -> int:
@@ -433,11 +478,15 @@ def _by_location(smell: TestSmell) -> tuple[str, int, str]:
     return smell.file, smell.line, smell.rule
 
 
-def _read_source(path: Path) -> str | None:
+def _python_tree(path: Path) -> ast.Module | SkipCause:
     try:
-        return path.read_bytes().decode()
+        source = path.read_bytes().decode()
     except (OSError, UnicodeError):
-        return None
+        return "unreadable"
+    try:
+        return ast.parse(source)
+    except SyntaxError:
+        return "syntax_error"
 
 
 def _is_python_test(path: str) -> bool:

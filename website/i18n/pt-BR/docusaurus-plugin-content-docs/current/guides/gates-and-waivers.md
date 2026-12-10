@@ -137,7 +137,7 @@ Python roda quando `python` está em `languages`. O nome do arquivo é `test_*.p
 | `disabled-test` | Uma linha alterada desabilita o teste com `skip`, `skipif`, `skipIf`, `skipUnless`, `xfail` ou `importorskip`. Um skip que o diff não tocou não conta. Um teste desabilitado também não emite `empty-test` nem `missing-assert` |
 | `sleep` | Uma chamada de nome `sleep` numa linha alterada dentro do teste. `time.sleep`, `asyncio.sleep` e `trio.sleep` contam. `sleeping` não conta. Uma função fora do teste não conta |
 
-Um arquivo que não faz parse não produz linha. Python permanece medido.
+Um arquivo de teste alterado que não pode ser lido, não está em UTF-8 ou não faz parse não produz linha. O status vira `warn`, e o motivo lista cada um desses arquivos com o caminho relativo e `unreadable` ou `syntax_error`. Se nenhum arquivo de teste Python alterado pôde ser analisado, Python fica sem medição, com a mesma lista como detalhe.
 
 TypeScript roda quando `typescript` está em `languages`. O nome termina em `.test.ts`, `.test.tsx`, `.test.js`, `.test.jsx`, `.test.mjs`, `.test.cjs`, ou o mesmo com `.spec` no lugar de `.test`. Um arquivo sob `__tests__` também conta para esses sufixos. `*.d.ts` fica de fora.
 
