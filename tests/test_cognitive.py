@@ -422,7 +422,7 @@ def test_python_files_keep_a_py_file_and_skip_the_rest(tmp_path: Path) -> None:
     )
     changed = {
         name: {1}
-        for name in ("single.py", "pkg/a_skip/hidden.py", "pkg/z.py", "other/a.py")
+        for name in ("single.py", "notes.txt", "pkg/a_skip/hidden.py", "pkg/z.py", "other/a.py")
     }
     changed["pkg/untouched.py"] = set()
 
