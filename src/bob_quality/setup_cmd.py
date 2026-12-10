@@ -22,6 +22,7 @@ from bob_quality import install_skills
 from bob_quality import npm_tools
 from bob_quality import user_dirs
 from bob_quality.config import ConfigError
+from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.gitleaks import GitleaksError
 from bob_quality.hook_install import HookPathError, HookResult
 from bob_quality.install_skills import SkillsResult, SourceError
@@ -273,7 +274,7 @@ def run_setup(project: Path, lang: Language) -> int:
         )
     except ValueError as exc:
         _fail(lang, msg(_BOB_HOME_RELATIVE, value=str(exc)), (), (), ())
-        return 4
+        return CONFIG_OR_TOOL
     return _run(ctx)
 
 
@@ -312,16 +313,16 @@ def _run(ctx: SetupContext) -> int:
         result = _invoke(step_id, step, ctx)
         if result.status == _FAILED:
             _fail(ctx.lang, result.error, installed, preserved, warnings)
-            return 4
+            return CONFIG_OR_TOOL
         _announce(ctx.lang, step_id, result.warnings)
         installed.extend(result.installed)
         preserved.extend(result.preserved)
         warnings.extend(result.warnings)
     code = doctor.report_setup_pins(ctx.lang)
     _summary(ctx.lang, installed, preserved, warnings, str(code))
-    if code == 0:
-        return 0
-    return 4
+    if code == PASSED:
+        return PASSED
+    return CONFIG_OR_TOOL
 
 
 def _invoke(step_id: str, step: Step, ctx: SetupContext) -> StepResult:
