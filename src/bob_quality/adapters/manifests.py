@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from bob_quality.diff import path_is_excluded
 from bob_quality.models import SupplyIndex
 
 _NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
@@ -241,7 +242,7 @@ def _walk(
         dirnames[:] = [
             name
             for name in dirnames
-            if not _excluded((current / name).relative_to(cwd).as_posix(), exclude)
+            if not path_is_excluded((current / name).relative_to(cwd), exclude)
         ]
         for filename in filenames:
             if _manifest_name(filename, index):
@@ -253,7 +254,7 @@ def _keep(
 ) -> None:
     if not path.is_file() or path in seen:
         return
-    if _excluded(path.relative_to(cwd).as_posix(), exclude):
+    if path_is_excluded(path.relative_to(cwd), exclude):
         return
     seen.add(path)
     found.append(path)
@@ -265,15 +266,6 @@ def _manifest_name(filename: str, index: SupplyIndex) -> bool:
     if filename == "pyproject.toml":
         return True
     return filename.startswith("requirements") and filename.endswith(".txt")
-
-
-def _excluded(relative: str, exclude: tuple[str, ...]) -> bool:
-    parts = Path(relative).parts
-    for pattern in exclude:
-        token = pattern.strip("/")
-        if token and token in parts:
-            return True
-    return False
 
 
 def _python_declarations(text: str) -> tuple[_Decl, ...]:

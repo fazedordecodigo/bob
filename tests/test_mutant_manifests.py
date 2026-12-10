@@ -12,7 +12,6 @@ from bob_quality.adapters.manifests import (
     _base_names,
     _declarations,
     _enter_section,
-    _excluded,
     _git_show,
     _header,
     _inline_version,
@@ -227,12 +226,6 @@ def test_python_declarations_stop_at_the_array_and_ignore_comments() -> None:
     assert _python_declarations("requests==1.0.0\n") == ()
 
 
-def test_excluded_strips_slashes_and_matches_a_path_part() -> None:
-    assert _excluded("vendor/package.json", ("/vendor/",)) is True
-    assert _excluded("Xvendor/package.json", ("Xvendor",)) is True
-    assert _excluded("src/package.json", ("vendor",)) is False
-
-
 def test_root_manifests_follow_the_index(tmp_path: Path) -> None:
     (tmp_path / "package.json").write_text("{}\n")
     (tmp_path / "pyproject.toml").write_text("[project]\n")
@@ -273,6 +266,27 @@ def test_manifests_walk_included_directories_and_skip_excluded_ones(tmp_path: Pa
     assert _manifests(tmp_path, "npm", ("src",), ("vendor",)) == (
         tmp_path / "package.json",
         src / "package.json",
+    )
+
+
+def test_manifests_skip_a_multi_segment_exclude_by_path_prefix(tmp_path: Path) -> None:
+    legacy = tmp_path / "packages" / "legacy"
+    legacy.mkdir(parents=True)
+    (legacy / "package.json").write_text("{}\n")
+    app = tmp_path / "packages" / "app"
+    app.mkdir()
+    (app / "package.json").write_text("{}\n")
+    other = tmp_path / "other" / "packages" / "legacy"
+    other.mkdir(parents=True)
+    (other / "package.json").write_text("{}\n")
+
+    assert _manifests(tmp_path, "npm", ("packages", "other"), ("packages/legacy",)) == (
+        app / "package.json",
+        other / "package.json",
+    )
+    assert _manifests(tmp_path, "npm", ("packages", "other"), ("/packages/legacy/",)) == (
+        app / "package.json",
+        other / "package.json",
     )
 
 
