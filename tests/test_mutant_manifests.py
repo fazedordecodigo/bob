@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import _git
+from helpers import git
 from bob_quality.adapters.manifests import (
     AddedPackage,
     _Decl,
@@ -422,7 +422,7 @@ def test_added_packages_skips_base_names_duplicates_and_lines_outside_the_diff(
         '[project]\ndependencies = [\n  "Cool_Pkg==1.0.0",\n]\n'
     )
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "pyproject.toml").write_text(
         "[project]\n"
         "dependencies = [\n"
@@ -450,7 +450,7 @@ def test_added_packages_keeps_an_npm_name_that_the_base_did_not_normalize(
         '{\n  "dependencies": {\n    "Left_Pad": "1.0.0"\n  }\n}\n'
     )
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "package.json").write_text(
         "{\n"
         '  "dependencies": {\n'
@@ -470,7 +470,7 @@ def test_added_packages_ignores_a_manifest_with_no_diff_entry(tmp_path: Path) ->
     repo = _repo(tmp_path)
     (repo / "README.md").write_text("base\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "requirements.txt").write_text("added==1.0.0\n")
     _commit(repo, "head")
 
@@ -481,7 +481,7 @@ def test_a_requirements_file_missing_from_base_counts_every_new_name(tmp_path: P
     repo = _repo(tmp_path)
     (repo / "README.md").write_text("base\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "requirements.txt").write_text("XXXX\nadded==1.0.0\n")
     _commit(repo, "head")
 
@@ -500,12 +500,12 @@ def _lock(name: str, version: str) -> str:
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
     return repo
 
 
 def _commit(repo: Path, message: str) -> None:
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", message)

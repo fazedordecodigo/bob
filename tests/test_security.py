@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from helpers import in_both, run_bob
+from helpers import git, in_both, run_bob
 from jsonschema import Draft202012Validator
 
 from bob_quality.adapters.bandit import parse_bandit
@@ -81,23 +81,19 @@ rules:
 """
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
-
-
 def _init(tmp_path: Path, languages: str) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
-    _git(repo, "config", "commit.gpgsign", "false")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
+    git(repo, "config", "commit.gpgsign", "false")
     (repo / "bob.yaml").write_text(
         f"languages: [{languages}]\npaths:\n  include: [src]\n  exclude: [tests]\n"
     )
     (repo / "src").mkdir()
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "base")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "base")
     return repo
 
 
@@ -105,12 +101,12 @@ def _commit(repo: Path, relative: str, content: str, message: str) -> None:
     path = repo / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
-    _git(repo, "add", relative)
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", relative)
+    git(repo, "commit", "-m", message)
 
 
 def _on_branch(repo: Path, relative: str, content: str) -> None:
-    _git(repo, "checkout", "-B", "feature")
+    git(repo, "checkout", "-B", "feature")
     _commit(repo, relative, content, "change")
 
 
@@ -415,8 +411,8 @@ def test_error_is_not_an_alias_of_high(tmp_path: Path) -> None:
         "paths:\n  include: [src]\n  exclude: [tests]\n"
         "security:\n  fail_severities: [HIGH, CRITICAL]\n"
     )
-    _git(repo, "add", "bob.yaml")
-    _git(repo, "commit", "-m", "policy")
+    git(repo, "add", "bob.yaml")
+    git(repo, "commit", "-m", "policy")
     _commit(repo, ".semgrep/rules.yml", RULE, "rules")
     _on_branch(repo, "src/app.ts", TS_EVAL)
 

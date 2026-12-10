@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from helpers import _git, run_bob
+from helpers import git, run_bob
 
 
 def test_check_gates_supply_blocks_an_undeclared_import(tmp_path: Path) -> None:
@@ -129,13 +129,13 @@ def _repo(tmp_path: Path, source: str = "x = 1\n", replacement: str = "import re
         '[project]\nname = "demo"\nversion = "0.1.0"\ndependencies = []\n'
     )
     (repo / "src" / "app.py").write_text(source)
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "base")
+    git(repo, "checkout", "-b", "head")
     (repo / "src" / "app.py").write_text(replacement)
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "change")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "change")
     return repo

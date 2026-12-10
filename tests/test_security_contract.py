@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from helpers import in_both
+from helpers import git, in_both
 
 from bob_quality.churn import ChurnUnavailable
 from bob_quality.config import Config
@@ -71,17 +71,13 @@ def _repo(tmp_path: Path) -> Path:
     source = repo / "src"
     source.mkdir(parents=True)
     (source / "app.py").write_text("def ready():\n    return 1\n")
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "commit.gpgsign", "false")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "base")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "commit.gpgsign", "false")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "base")
     return repo
-
-
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
 
 
 def _high(line: int = 1) -> Finding:
@@ -370,9 +366,7 @@ def test_baseline_uses_this_repo_and_names_a_bad_base(tmp_path: Path) -> None:
     rows = scanners_for(("python",))
     assert _baseline(repo, "main", rows) == (None, None)
 
-    sha = subprocess.check_output(
-        ["git", "merge-base", "main", "HEAD"], cwd=repo, text=True
-    ).strip()
+    sha = git(repo, "merge-base", "main", "HEAD")
     assert _baseline(repo, "main", scanners_for(("typescript",))) == (sha, None)
 
     baseline, error = _baseline(repo, "not-a-base", scanners_for(("typescript",)))

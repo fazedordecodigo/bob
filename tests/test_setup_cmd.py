@@ -18,6 +18,8 @@ try:
 except ModuleNotFoundError:
     import tomli as tomllib
 
+from helpers import git
+
 from bob_quality import (
     cli,
     doctor,
@@ -283,23 +285,19 @@ _MESSAGES = (
 )
 
 
-def _git(cwd: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
-
-
 @pytest.fixture
 def git_project(tmp_path: Path) -> Path:
     project = tmp_path / "proj"
     project.mkdir()
-    _git(project, "init", "-q")
-    _git(project, "config", "user.email", "t@t")
-    _git(project, "config", "user.name", "t")
-    _git(project, "config", "commit.gpgsign", "false")
+    git(project, "init", "-q")
+    git(project, "config", "user.email", "t@t")
+    git(project, "config", "user.name", "t")
+    git(project, "config", "commit.gpgsign", "false")
     source = project / "src"
     source.mkdir()
     (source / "app.py").write_text("print(1)\n")
-    _git(project, "add", "-A")
-    _git(project, "commit", "-qm", "init")
+    git(project, "add", "-A")
+    git(project, "commit", "-qm", "init")
     return project.resolve()
 
 
@@ -1268,7 +1266,7 @@ def test_gitleaks_step_reaches_the_summary(
 def _empty_repo(tmp_path: Path) -> Path:
     empty_repo = tmp_path / "vazio"
     empty_repo.mkdir()
-    _git(empty_repo, "init", "-q")
+    git(empty_repo, "init", "-q")
     return empty_repo.resolve()
 
 
@@ -1592,7 +1590,7 @@ def test_hook_step_respects_core_hooks_path(
 ) -> None:
     _isolate_git(monkeypatch, tmp_path)
     c = ctx(git_project)
-    _git(git_project, "config", "core.hooksPath", ".husky")
+    git(git_project, "config", "core.hooksPath", ".husky")
     bob = str(c.home.bin_bob)
     assert step_hook(c) == StepResult(
         "preserved",
