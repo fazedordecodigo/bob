@@ -36,7 +36,7 @@ from bob_quality.security_gate import (
     _rules_ready,
     _scan_at,
     _scan_row,
-    _status,
+    _STATUS_BY_RANK,
     run_security_gate,
     security_verdict,
 )
@@ -312,7 +312,7 @@ def test_rules_ready_accepts_yml_and_yaml_only(tmp_path: Path) -> None:
 
 def test_status_and_verdict_name_the_security_gate() -> None:
     with pytest.raises(KeyError) as caught:
-        _status(9)
+        _STATUS_BY_RANK[9]
     assert caught.value.args == (9,)
 
     finding = Finding("bandit", "B101", "src/app.py", 1, 1, Severity("LOW"))
