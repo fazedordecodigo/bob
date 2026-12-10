@@ -96,7 +96,7 @@ def _invoke(args: list[str], cwd: Path | None, timeout: int = 180) -> str:
     except FileNotFoundError as exc:
         raise ToolError(msg("tool.missing", tool=args[0])) from exc
     except subprocess.TimeoutExpired as exc:
-        command = f"mutmut {args[3]}" if len(args) > 3 else "mutmut"
+        command = " ".join(args[2:4])
         raise ToolError(msg("mutmut.timeout", command=command, seconds=timeout)) from exc
     if completed.returncode != 0:
         output = f"{completed.stdout}\n{completed.stderr}"
