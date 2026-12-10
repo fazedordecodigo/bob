@@ -208,6 +208,17 @@ def test_without_git_the_diff_fails_as_a_missing_tool(
     assert render(reason(caught.value), "en") == "missing tool: git"
 
 
+def test_without_git_the_projection_fails_as_a_missing_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    with pytest.raises(GitError) as caught:
+        worktree_lines(tmp_path, {FILE: {1}})
+
+    assert render(reason(caught.value), "en") == "missing tool: git"
+
+
 @pytest.mark.parametrize(
     ("stderr", "stdout", "detail"),
     [
