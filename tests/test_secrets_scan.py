@@ -834,6 +834,35 @@ def test_detect_receives_the_exact_argv_from_the_repo_root(
     assert _seen(run) == _PASSED
 
 
+def test_detect_runs_in_text_mode_without_stdin_and_never_raises(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install(tmp_path, monkeypatch, Gitleaks((Detect("[]", 0),)))
+    real_run = subprocess.run
+    seen: list[dict[str, object]] = []
+
+    def recording_run(argv: list[str], **kwargs: object) -> object:
+        if argv[1:2] == ["detect"]:
+            seen.append(dict(kwargs))
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(secrets_gate.subprocess, "run", recording_run)
+
+    run = run_secrets_gate(repo, Config(), {})
+
+    (kwargs,) = seen
+    env = kwargs.pop("env")
+    assert kwargs == {
+        "cwd": repo,
+        "check": False,
+        "capture_output": True,
+        "text": True,
+        "stdin": subprocess.DEVNULL,
+    }
+    assert isinstance(env, dict)
+    assert _seen(run) == _PASSED
+
+
 def test_gitleaks_output_stays_out_of_the_callers_stdout_and_stderr(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
