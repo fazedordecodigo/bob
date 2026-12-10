@@ -710,6 +710,45 @@ def test_entry_without_skill_md_exits_4_before_writing_anything(
     assert not project.exists()
 
 
+def test_lang_en_renders_installer_errors_and_output_in_english(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = tmp_path / "vazio"
+    source.mkdir()
+    project = tmp_path / "projeto"
+
+    missing = _install(
+        capsys, "--lang", "en", "--project", str(project), "--source", str(source), "copilot"
+    )
+    installed = _install(capsys, "--lang", "en", "--project", str(project), "copilot")
+
+    manifest = source / ".claude-plugin" / "plugin.json"
+    assert missing == (
+        4,
+        "",
+        f"plugin manifest not found: {manifest}. Pass --source with the bob plugin root.\n",
+    )
+    assert installed == (0, f"{len(BOB_SKILLS)} skills in .github/skills\n", "")
+
+
+def test_lang_en_renders_kept_folder_warnings_in_english(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dest = tmp_path / ".github" / "skills"
+    dest.mkdir(parents=True)
+    (dest / "tdd").write_text("arquivo\n")
+    (dest / "bob-check").write_text("arquivo\n")
+
+    result = _install(capsys, "--lang", "en", "--project", str(tmp_path), "copilot")
+
+    assert result == (
+        0,
+        f"{len(BOB_SKILLS)} skills in .github/skills\n",
+        f"warning: {dest / 'tdd'} was left in place, because it is a file or a symbolic link.\n"
+        f"warning: {dest / 'bob-check'} was left in place, because it is a file.\n",
+    )
+
+
 def test_module_mode_installs_copilot_and_devin(tmp_path: Path) -> None:
     result = subprocess.run(
         [sys.executable, "-m", "bob_quality.install_skills", "--project", str(tmp_path), "copilot", "devin"],

@@ -513,6 +513,23 @@ _EN: dict[str, str] = {
         "Set BOB_HOME to another folder and run the install again."
     ),
     "setup.hook_write": "hook: could not write {path} ({detail}). Check the permissions.",
+    "skills.manifest_missing": (
+        "plugin manifest not found: {path}. Pass --source with the bob plugin root."
+    ),
+    "skills.invalid_json": "invalid JSON in {path}: {detail}",
+    "skills.manifest_not_object": "manifest is not a JSON object: {path}",
+    "skills.manifest_invalid": "invalid manifest (skills must be a list of folders): {path}",
+    "skills.no_skill_md": "skill folder without SKILL.md: {path} (listed in {manifest})",
+    "skills.no_license": (
+        "warning: skill {name} has no LICENSE between its folder and the plugin root "
+        "{source}; installed without a license."
+    ),
+    "skills.kept": "warning: {path} was left in place, because {reason}.",
+    "skills.kept_not_folder": "it is a file or a symbolic link",
+    "skills.kept_other_notice": "its NOTICE is not the one from the old install",
+    "skills.kept_symlink": "it is a symbolic link",
+    "skills.kept_file": "it is a file",
+    "skills.installed": "{count} skills in {dest}",
 }
 
 _PT_BR: dict[str, str] = {
@@ -986,6 +1003,23 @@ _PT_BR: dict[str, str] = {
     "setup.hook_write": (
         "hook: não consegui gravar {path} ({detail}). Confira as permissões."
     ),
+    "skills.manifest_missing": (
+        "manifesto não encontrado: {path}. Passe --source com a raiz do plugin bob."
+    ),
+    "skills.invalid_json": "JSON inválido em {path}: {detail}",
+    "skills.manifest_not_object": "manifesto não é objeto JSON: {path}",
+    "skills.manifest_invalid": "manifesto inválido (skills deve ser uma lista de pastas): {path}",
+    "skills.no_skill_md": "pasta de skill sem SKILL.md: {path} (listada em {manifest})",
+    "skills.no_license": (
+        "aviso: a skill {name} não tem LICENSE entre a pasta dela e a raiz do plugin "
+        "{source}; instalada sem licença."
+    ),
+    "skills.kept": "aviso: {path} ficou, porque {reason}.",
+    "skills.kept_not_folder": "é um arquivo ou um link simbólico",
+    "skills.kept_other_notice": "o NOTICE não é o da instalação antiga",
+    "skills.kept_symlink": "é um link simbólico",
+    "skills.kept_file": "é um arquivo",
+    "skills.installed": "{count} skills em {dest}",
 }
 
 CATALOG: dict[Language, dict[str, str]] = {"en": _EN, "pt-BR": _PT_BR}
