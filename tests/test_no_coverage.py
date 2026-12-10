@@ -586,3 +586,54 @@ def test_cache_body_stores_each_function_and_skips_a_longer_name(tmp_path: Path)
             "waiver": None,
         }
     ]
+
+
+def test_the_function_index_matches_id_matches_function_for_each_pair() -> None:
+    functions = [
+        CyclomaticFunction("src/app/a.py", "foo", 10, 12, 1),
+        CyclomaticFunction("src/app/a.py", "foo_bar", 20, 22, 1),
+        CyclomaticFunction("src/app/a.py", "Box.open", 30, 32, 1),
+        CyclomaticFunction("app/a.py", "foo", 40, 42, 1),
+        CyclomaticFunction("src/app/b.py", "x__mutmut_y", 50, 52, 1),
+    ]
+    ids = [
+        "app.a.x_foo__mutmut",
+        "app.a.x_foo__mutmut_1",
+        "app.a.x_foo__mutmut1",
+        "app.a.x_foo_bar__mutmut_2",
+        "app.a.xǁBoxǁopen__mutmut_3",
+        "app.b.x_x__mutmut_y__mutmut_4",
+        "app.b.x_x__mutmut_5",
+        "app.a.x_missing__mutmut_1",
+        "",
+    ]
+    for mutant_id in ids:
+        mutant = Mutant(mutant_id, "", "", 1, "", "killed")
+        matching = [
+            item for item in functions if id_matches_function(mutant_id, item.file, item.name)
+        ]
+        assert _belongs(mutant, functions) is bool(matching)
+        assert _start_line(mutant, functions) == (matching[0].start_line if matching else None)
+
+
+def test_cache_body_reads_each_file_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "src" / "app" / "a.py"
+    path.parent.mkdir(parents=True)
+    path.write_text("def foo():\n    return 1\n\ndef foo_bar():\n    return 2\n")
+    reads: list[Path] = []
+    original = Path.read_text
+
+    def counted(self: Path, *args: object, **kwargs: object) -> str:
+        reads.append(self)
+        return original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", counted)
+    foo = CyclomaticFunction("src/app/a.py", "foo", 1, 2, 1)
+    longer = CyclomaticFunction("src/app/a.py", "foo_bar", 4, 5, 1)
+
+    body = _cache_body(tmp_path, [foo, longer], [])
+
+    assert reads == [path]
+    assert body["src/app/a.py::foo_bar"]["hash"] == hashlib.sha256(
+        b"def foo_bar():\n    return 2"
+    ).hexdigest()

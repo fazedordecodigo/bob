@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -19,6 +20,7 @@ from bob_quality.adapters.mutmut import (
     ids_for_show,
     mutants_from_raw,
     mutation_targets,
+    mutmut_id_prefix,
     mutmut_run_patterns,
 )
 from bob_quality.config import Config
@@ -323,7 +325,8 @@ def _collect_fresh(
     parsed, failed = _run_and_parse(work, remutate, max_workers, versions, waiver_rows)
     if failed is not None:
         return failed
-    return apply_waivers([item for item in parsed if _belongs(item, remutate)], waivers)
+    index = _index_functions(remutate)
+    return apply_waivers([item for item in parsed if _owners(index, item)], waivers)
 
 
 def _run_and_parse(
@@ -342,19 +345,24 @@ def _run_and_parse(
         parsed = mutants_from_raw(raw_results, {})
     except (ToolError, MutmutParseError) as exc:
         return [], _tool_outcome(reason(exc), versions, waiver_rows)
-    belonging = [item for item in parsed if _belongs(item, remutate)]
+    index = _index_functions(remutate)
+    belonging = [item for item in parsed if _owners(index, item)]
     shows = _shows_for(cwd, ids_for_show(belonging))
     try:
-        return _with_file_lines(mutants_from_raw(raw_results, shows), remutate), None
+        return _located(mutants_from_raw(raw_results, shows), index), None
     except MutmutParseError as exc:
         return [], _tool_outcome(reason(exc), versions, waiver_rows)
 
 
 def _with_file_lines(mutants: list[Mutant], functions: list[CyclomaticFunction]) -> list[Mutant]:
+    return _located(mutants, _index_functions(functions))
+
+
+def _located(mutants: list[Mutant], index: _FunctionIndex) -> list[Mutant]:
     """O diff do mutmut 3.8 começa na função. A linha do arquivo é start_line + relativa - 1."""
     located: list[Mutant] = []
     for mutant in mutants:
-        start = _start_line(mutant, functions)
+        start = _indexed_start_line(index, mutant)
         if start is None or mutant.line <= 0:
             located.append(mutant)
             continue
@@ -363,10 +371,14 @@ def _with_file_lines(mutants: list[Mutant], functions: list[CyclomaticFunction])
 
 
 def _start_line(mutant: Mutant, functions: list[CyclomaticFunction]) -> int | None:
-    for item in functions:
-        if id_matches_function(mutant.id, item.file, item.name):
-            return item.start_line
-    return None
+    return _indexed_start_line(_index_functions(functions), mutant)
+
+
+def _indexed_start_line(index: _FunctionIndex, mutant: Mutant) -> int | None:
+    owners = _owners(index, mutant)
+    if not owners:
+        return None
+    return index.functions[owners[0]].start_line
 
 
 def _shows_for(cwd: Path, mutant_ids: list[str]) -> dict[str, str]:
@@ -407,10 +419,11 @@ def _split_functions(
     keys = _candidate_keys(measured, diff_lines, survivor_keys, by_key)
     remutate: list[CyclomaticFunction] = []
     reuse: list[tuple[str, dict[str, object]]] = []
+    lines = _line_reader(cwd)
     for key in sorted(keys):
         item = by_key[key]
         entry = _reusable_entry(view, key)
-        digest = _function_hash(cwd, item.file, item.start_line, item.end_line)
+        digest = _function_hash(lines(item.file), item.start_line, item.end_line)
         if entry is not None and not _needs_remutation(entry, digest, waivers, view.source):
             reuse.append((key, entry))
         else:
@@ -723,23 +736,61 @@ def _read_sources(cwd: Path, measured: list[CyclomaticFunction]) -> dict[str, st
         raise ToolError(str(exc)) from exc
 
 
+_ID_END = re.compile(r"__mutmut(?=_|\Z)")
+
+
+@dataclass(frozen=True)
+class _FunctionIndex:
+    """Posições das funções pelo prefixo do id do mutmut, calculado uma vez por função."""
+
+    functions: list[CyclomaticFunction]
+    by_prefix: dict[str, list[int]]
+
+
+def _index_functions(functions: list[CyclomaticFunction]) -> _FunctionIndex:
+    by_prefix: dict[str, list[int]] = {}
+    for position, item in enumerate(functions):
+        by_prefix.setdefault(mutmut_id_prefix(item.file, item.name), []).append(position)
+    return _FunctionIndex(functions, by_prefix)
+
+
+def _owners(index: _FunctionIndex, mutant: Mutant) -> list[int]:
+    """Posições, em ordem, das funções cujo prefixo casa com o id, como `id_matches_function`.
+
+    Todo prefixo termina em `__mutmut`, e o id casa quando é o prefixo ou segue com `_`.
+    Cada `__mutmut` seguido de `_` ou do fim do id dá um candidato, buscado no dicionário.
+    """
+    mutant_id = mutant.id
+    found: list[int] = []
+    for cut in _ID_END.finditer(mutant_id):
+        found.extend(index.by_prefix.get(mutant_id[: cut.end()], ()))
+    return sorted(found)
+
+
 def _belongs(mutant: Mutant, functions: list[CyclomaticFunction]) -> bool:
-    return any(id_matches_function(mutant.id, item.file, item.name) for item in functions)
+    return bool(_owners(_index_functions(functions), mutant))
+
+
+def _mutants_by_function(
+    functions: list[CyclomaticFunction], mutants: list[Mutant]
+) -> list[list[Mutant]]:
+    index = _index_functions(functions)
+    grouped: list[list[Mutant]] = [[] for _ in functions]
+    for mutant in mutants:
+        for position in _owners(index, mutant):
+            grouped[position].append(mutant)
+    return grouped
 
 
 def _cache_body(
     cwd: Path, functions: list[CyclomaticFunction], mutants: list[Mutant], source: str | None = None
 ) -> dict[str, object]:
     body: dict[str, object] = {}
-    for item in functions:
-        own = [
-            mutant
-            for mutant in mutants
-            if id_matches_function(mutant.id, item.file, item.name)
-        ]
+    lines = _line_reader(cwd)
+    for item, own in zip(functions, _mutants_by_function(functions, mutants)):
         key = f"{item.file}::{item.name}"
         body[key] = {
-            "hash": _function_hash(cwd, item.file, item.start_line, item.end_line),
+            "hash": _function_hash(lines(item.file), item.start_line, item.end_line),
             "file": item.file,
             "name": item.name,
             "start_line": item.start_line,
@@ -751,8 +802,19 @@ def _cache_body(
     return body
 
 
-def _function_hash(cwd: Path, file: str, start: int, end: int) -> str:
-    lines = (cwd / file).read_text().splitlines()
+def _line_reader(cwd: Path) -> Callable[[str], list[str]]:
+    """Lê e divide cada arquivo uma vez por chamada, para as funções do mesmo arquivo."""
+    read: dict[str, list[str]] = {}
+
+    def lines(file: str) -> list[str]:
+        if file not in read:
+            read[file] = (cwd / file).read_text().splitlines()
+        return read[file]
+
+    return lines
+
+
+def _function_hash(lines: list[str], start: int, end: int) -> str:
     text = "\n".join(lines[start - 1 : end])
     return hashlib.sha256(text.encode()).hexdigest()
 
