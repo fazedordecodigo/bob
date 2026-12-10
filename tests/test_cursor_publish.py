@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
+import pytest
 import yaml
 
 if sys.version_info >= (3, 11):
@@ -299,7 +300,6 @@ def _runtime_error_problems(root: Path) -> list[str]:
     schema_path = module.SCHEMA_PATH
     invalid_json = f"schema file is not valid JSON: {schema_path}"
     no_name = f"schema file has no name pattern: {schema_path}"
-    unanchored = f"schema semver pattern is not anchored: {schema_path}"
     _expect_runtime(
         problems,
         "schema mapping",
@@ -312,35 +312,6 @@ def _runtime_error_problems(root: Path) -> list[str]:
         lambda: module._schema_text(None, "schema file has no name pattern"),
         no_name,
     )
-    semver_schemas: dict[str, dict[str, object]] = {
-        "semver bare": {"$defs": {"semver": {"pattern": "1.2.3"}}},
-        "semver caret": {"$defs": {"semver": {"pattern": "^1.2.3"}}},
-        "semver dollar": {"$defs": {"semver": {"pattern": "1.2.3$"}}},
-        "semver defs missing": {},
-        "semver defs list": {"$defs": []},
-        "semver node": {"$defs": {"semver": "nope"}},
-        "semver pattern type": {"$defs": {"semver": {"pattern": 1}}},
-    }
-    for label, schema in semver_schemas.items():
-        _expect_runtime(
-            problems,
-            label,
-            lambda schema=schema: module._semver_pattern(schema),
-            unanchored,
-        )
-    name_schemas: dict[str, dict[str, object]] = {
-        "name properties missing": {},
-        "name properties list": {"properties": []},
-        "name node": {"properties": {"name": "bob"}},
-        "name pattern type": {"properties": {"name": {"pattern": 1}}},
-    }
-    for label, schema in name_schemas.items():
-        _expect_runtime(
-            problems,
-            label,
-            lambda schema=schema: module._name_pattern(schema),
-            no_name,
-        )
     _expect_validate_schema_errors(problems, module, root)
     return problems
 
@@ -356,6 +327,16 @@ def _expect_validate_schema_errors(
         ("text-schema.json", '"schema"\n', "schema file is not valid JSON"),
         ("empty-schema.json", "{}\n", "schema file has no name pattern"),
         (
+            "name-properties-list-schema.json",
+            json.dumps({"properties": []}),
+            "schema file has no name pattern",
+        ),
+        (
+            "name-node-schema.json",
+            json.dumps({"properties": {"name": "bob"}}),
+            "schema file has no name pattern",
+        ),
+        (
             "name-type-schema.json",
             json.dumps({"properties": {"name": {"pattern": 1}}}),
             "schema file has no name pattern",
@@ -363,6 +344,21 @@ def _expect_validate_schema_errors(
         (
             "semver-missing-schema.json",
             json.dumps(named),
+            "schema semver pattern is not anchored",
+        ),
+        (
+            "semver-defs-list-schema.json",
+            json.dumps({**named, "$defs": []}),
+            "schema semver pattern is not anchored",
+        ),
+        (
+            "semver-node-schema.json",
+            json.dumps({**named, "$defs": {"semver": "nope"}}),
+            "schema semver pattern is not anchored",
+        ),
+        (
+            "semver-bare-schema.json",
+            json.dumps({**named, "$defs": {"semver": {"pattern": "1.2.3"}}}),
             "schema semver pattern is not anchored",
         ),
         (
@@ -402,6 +398,32 @@ def _expect_validate_schema_errors(
             )
     finally:
         module.SCHEMA_PATH = original
+
+
+def test_main_reports_a_schema_error_once_on_stderr_with_exit_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    module = _validator()
+    path = tmp_path / "semver-caret-schema.json"
+    path.write_text(
+        json.dumps(
+            {
+                "properties": {"name": {"pattern": "^[a-z]+$"}},
+                "$defs": {"semver": {"pattern": "^1"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(module, "SCHEMA_PATH", path)
+    code = module.main(["--root", str(_tree(tmp_path))])
+    captured = capsys.readouterr()
+    assert (code, captured.out, captured.err) == (
+        2,
+        "",
+        f"schema semver pattern is not anchored: {path}\n",
+    )
 
 
 def test_every_runtime_error_branch_holds_under_optimized_python(tmp_path: Path) -> None:
