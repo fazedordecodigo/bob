@@ -622,22 +622,28 @@ def _one_of(check: _Check, value: object) -> _Failure | None:
 
 
 def _members(check: _Check, value: object) -> _Failure | None:
+    return _listed(
+        check,
+        value,
+        lambda index: (
+            "config.key_one_of",
+            f"[{index}]",
+            {"left": check.choices[0], "right": check.choices[1]},
+        ),
+    )
+
+
+def _listed(
+    check: _Check, value: object, outside: Callable[[int], _Failure]
+) -> _Failure | None:
     if not _string_items(value):
         return ("config.key_string_list", "", {})
-    return _member_at(check, value)
-
-
-def _member_at(check: _Check, value: list[str] | tuple[str, ...]) -> _Failure | None:
     if len(value) == 0:
         return ("config.key_non_empty", "", {})
     seen: set[str] = set()
     for index, item in enumerate(value):
         if item not in check.choices:
-            return (
-                "config.key_one_of",
-                f"[{index}]",
-                {"left": check.choices[0], "right": check.choices[1]},
-            )
+            return outside(index)
         if item in seen:
             return ("config.repeated_member", f"[{index}]", {"value": item})
         seen.add(item)
@@ -652,23 +658,12 @@ def _only_true(check: _Check, value: object) -> _Failure | None:
 
 
 def _vocabulary(check: _Check, value: object) -> _Failure | None:
-    if not _string_items(value):
-        return ("config.key_string_list", "", {})
-    return _vocabulary_at(check, value)
-
-
-def _vocabulary_at(check: _Check, value: list[str] | tuple[str, ...]) -> _Failure | None:
-    if len(value) == 0:
-        return ("config.key_non_empty", "", {})
     allowed = ", ".join(sorted(check.choices))
-    seen: set[str] = set()
-    for index, item in enumerate(value):
-        if item not in check.choices:
-            return ("config.key_vocabulary", f"[{index}]", {"allowed": allowed})
-        if item in seen:
-            return ("config.repeated_member", f"[{index}]", {"value": item})
-        seen.add(item)
-    return None
+    return _listed(
+        check,
+        value,
+        lambda index: ("config.key_vocabulary", f"[{index}]", {"allowed": allowed}),
+    )
 
 
 def _language(check: _Check, value: object) -> _Failure | None:
