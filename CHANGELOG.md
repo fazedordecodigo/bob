@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+When the action finds no `bob-mutation-cache` to restore, `restore_cache.py` prints one line with the reason, as in `cache de mutação: miss (nenhum artefato elegível entre 5; expirado: 1, fork: 1, branch: 3)` or `cache de mutação: miss (artefato 42 sem mutation-cache.json/stryker-incremental.json)`. The exit stays `0`, and the line has no token or URL.
+
+Quando a action não encontra `bob-mutation-cache` para restaurar, o `restore_cache.py` imprime uma linha com o motivo, como `cache de mutação: miss (nenhum artefato elegível entre 5; expirado: 1, fork: 1, branch: 3)` ou `cache de mutação: miss (artefato 42 sem mutation-cache.json/stryker-incremental.json)`. O exit continua `0`, e a linha não traz token nem URL.
+
 Python mutation skips annotation-only edits and typing-only `TYPE_CHECKING` imports. Runtime changes, including body deletions and annotations on decorated signatures, stay in scope. Use `mutation.runtime_annotation_globs` in `bob.yaml` for other modules that read annotations at runtime. An annotation-only edit still remutates a function with an unwaived cached survivor, even with `--since-last-run`.
 
 A mutação Python ignora edições só de anotação e imports de `TYPE_CHECKING` usados só para tipagem. Mudanças de comportamento, incluindo remoções no corpo e anotações de assinatura em funções decoradas, continuam no escopo. Use `mutation.runtime_annotation_globs` no `bob.yaml` para outros módulos que leem anotações em execução. Uma edição só de anotação ainda remuta funções com sobrevivente sem waiver no cache, mesmo com `--since-last-run`.
