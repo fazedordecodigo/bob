@@ -58,7 +58,7 @@ def test_show_runs_only_for_survivors_and_timeouts(monkeypatch, tmp_path: Path) 
     monkeypatch.setattr(mutate_module, "mutmut_results", fake_results)
     monkeypatch.setattr(mutate_module, "mutmut_show", fake_show)
 
-    parsed, failed = _run_and_parse(tmp_path, _changed(), 2, VERSIONS, WAIVERS)
+    parsed, failed, _unshown = _run_and_parse(tmp_path, _changed(), 2, VERSIONS, WAIVERS)
 
     assert failed is None
     assert calls["run"] == (
@@ -127,7 +127,7 @@ def test_show_line_is_the_file_line_when_the_function_is_not_at_the_top(
         )
     ]
 
-    parsed, failed = _run_and_parse(tmp_path, remutate, 1, VERSIONS, WAIVERS)
+    parsed, failed, _unshown = _run_and_parse(tmp_path, remutate, 1, VERSIONS, WAIVERS)
 
     assert failed is None
     assert parsed[0].line == 480
@@ -160,7 +160,7 @@ def test_a_decorated_method_counts_its_lines_from_the_decorator(
         file="src/app/box.py", name="Box.make", start_line=9, end_line=11, cc=1
     )
 
-    parsed, failed = _run_and_parse(tmp_path, [make], 1, VERSIONS, WAIVERS)
+    parsed, failed, _unshown = _run_and_parse(tmp_path, [make], 1, VERSIONS, WAIVERS)
 
     assert failed is None
     assert [(item.function, item.file, item.line, item.operator) for item in parsed] == [
@@ -191,7 +191,7 @@ def test_a_function_relative_line_of_one_lands_on_the_function_start(
         CyclomaticFunction(file="src/app/far.py", name="place", start_line=474, end_line=480, cc=1)
     ]
 
-    parsed, failed = _run_and_parse(tmp_path, remutate, 1, VERSIONS, WAIVERS)
+    parsed, failed, _unshown = _run_and_parse(tmp_path, remutate, 1, VERSIONS, WAIVERS)
 
     assert failed is None
     assert parsed[0].line == 474
@@ -217,7 +217,7 @@ def test_a_show_without_an_added_line_keeps_line_zero(monkeypatch, tmp_path: Pat
         CyclomaticFunction(file="src/app/far.py", name="place", start_line=474, end_line=480, cc=1)
     ]
 
-    parsed, failed = _run_and_parse(tmp_path, remutate, 1, VERSIONS, WAIVERS)
+    parsed, failed, _unshown = _run_and_parse(tmp_path, remutate, 1, VERSIONS, WAIVERS)
 
     assert failed is None
     assert parsed[0].line == 0
@@ -415,7 +415,7 @@ def test_a_tool_failure_keeps_the_message_and_the_waivers(monkeypatch, tmp_path:
 
     monkeypatch.setattr(mutate_module, "run_mutmut", boom)
 
-    parsed, failed = _run_and_parse(tmp_path, _changed(), 2, VERSIONS, WAIVERS)
+    parsed, failed, _unshown = _run_and_parse(tmp_path, _changed(), 2, VERSIONS, WAIVERS)
 
     assert parsed == []
     assert failed is not None
@@ -439,7 +439,7 @@ def test_a_bad_diff_keeps_the_message_and_the_waivers(monkeypatch, tmp_path: Pat
     monkeypatch.setattr(mutate_module, "mutmut_show", lambda _cwd, _mutant_id: SHOW)
     monkeypatch.setattr(mutate_module, "mutants_from_raw", fake_parse)
 
-    parsed, failed = _run_and_parse(tmp_path, _changed(), 2, VERSIONS, WAIVERS)
+    parsed, failed, _unshown = _run_and_parse(tmp_path, _changed(), 2, VERSIONS, WAIVERS)
 
     assert parsed == []
     assert failed is not None
@@ -458,3 +458,17 @@ def test_a_file_line_without_a_known_start_is_not_shifted() -> None:
     assert _reuse_start("src/a.py::f", {"line_base": "file"}, {"src/a.py::f": here}) is None
     assert _reuse_start("src/a.py::f", {**entry, "start_line": 0}, {"src/a.py::f": here}) is None
     assert _reuse_start("src/a.py::f", entry, {"src/a.py::f": replace(here, start_line=0)}) is None
+
+
+def test_shows_for_returns_the_ids_whose_show_failed(monkeypatch, tmp_path: Path) -> None:
+    def flaky_show(_cwd: Path, mutant_id: str) -> str:
+        if mutant_id.endswith("_1"):
+            return SHOW
+        raise ToolError("boom")
+
+    monkeypatch.setattr(mutate_module, "mutmut_show", flaky_show)
+
+    shows, unshown = mutate_module._shows_for(tmp_path, ["m_1", "m_2", "m_3"])
+
+    assert shows == {"m_1": SHOW}
+    assert unshown == ["m_2", "m_3"]

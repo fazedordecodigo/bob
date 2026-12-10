@@ -168,6 +168,12 @@ _EN: dict[str, str] = {
     "mutate.unwaived": "survivor without waiver: {mutants}",
     "mutate.uncovered_one": "{count} mutant without a test",
     "mutate.uncovered_many": "{count} mutants without a test",
+    "mutate.show_failed_one": (
+        "mutmut show failed for {count} mutant (first: {first}); file, line and operator unavailable"
+    ),
+    "mutate.show_failed_many": (
+        "mutmut show failed for {count} mutants (first: {first}); file, line and operator unavailable"
+    ),
     "mutmut.baseline_timeout": "baseline pytest timed out",
     "mutmut.unreadable_version": "unreadable mutmut version: {raw}",
     "mutmut.timeout": "mutmut timed out",
@@ -637,6 +643,12 @@ _PT_BR: dict[str, str] = {
     "mutate.unwaived": "sobrevivente sem waiver: {mutants}",
     "mutate.uncovered_one": "{count} mutante sem teste",
     "mutate.uncovered_many": "{count} mutantes sem teste",
+    "mutate.show_failed_one": (
+        "mutmut show falhou para {count} mutante (primeiro: {first}); arquivo, linha e operador indisponíveis"
+    ),
+    "mutate.show_failed_many": (
+        "mutmut show falhou para {count} mutantes (primeiro: {first}); arquivo, linha e operador indisponíveis"
+    ),
     "mutmut.baseline_timeout": "pytest da baseline excedeu o tempo limite",
     "mutmut.unreadable_version": "versão do mutmut ilegível: {raw}",
     "mutmut.timeout": "mutmut excedeu o tempo limite",

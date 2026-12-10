@@ -179,8 +179,8 @@ def test_an_unreadable_measured_source_is_a_tool_error(tmp_path: Path) -> None:
     (app / "bad.py").write_bytes(b"def f():\n    return '\xff'\n")
     with pytest.raises(ToolError) as undecodable:
         _named_for_mutmut(tmp_path, [row])
-    assert "utf-8" in str(undecodable.value)
-    assert "0xff" in str(undecodable.value)
+    detail = "'utf-8' codec can't decode byte 0xff in position 21: invalid start byte"
+    assert in_both(undecodable.value) == (f"src/app/bad.py: {detail}", f"src/app/bad.py: {detail}")
 
 
 def test_a_source_that_ast_cannot_read_names_the_file_and_line() -> None:
