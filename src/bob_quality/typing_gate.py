@@ -805,23 +805,26 @@ def _file_escapes(
 ) -> tuple[tuple[Escape, ...], Unscanned | None]:
     if not lines or not _in_scope(file, config.include, config.exclude):
         return (), None
-    suffix = PurePosixPath(file).suffix
-    if suffix in _PYTHON_SUFFIXES and "python" in configured:
-        return _python_file(cwd, file, lines)
-    if suffix in _TYPESCRIPT_SUFFIXES and "typescript" in configured:
-        return _typescript_file(cwd, file, lines)
-    return (), None
-
-
-def _python_file(
-    cwd: Path, file: str, lines: set[int]
-) -> tuple[tuple[Escape, ...], Unscanned | None]:
+    scan = _scanner(PurePosixPath(file).suffix, configured)
+    if scan is None:
+        return (), None
     text = _read_source(cwd, file)
     if text is None:
         return (), None
     if isinstance(text, Unscanned):
         return (), text
-    return _python_tokens(text, file, lines)
+    return scan(text, file, lines)
+
+
+_Scan = Callable[[str, str, set[int]], tuple[tuple[Escape, ...], "Unscanned | None"]]
+
+
+def _scanner(suffix: str, configured: frozenset[SourceLanguage]) -> _Scan | None:
+    if suffix in _PYTHON_SUFFIXES and "python" in configured:
+        return _python_tokens
+    if suffix in _TYPESCRIPT_SUFFIXES and "typescript" in configured:
+        return _typescript_text
+    return None
 
 
 def _python_tokens(
@@ -852,14 +855,9 @@ def _record_python_token(
         found.append(Escape(file, line, "type: ignore"))
 
 
-def _typescript_file(
-    cwd: Path, file: str, lines: set[int]
+def _typescript_text(
+    text: str, file: str, lines: set[int]
 ) -> tuple[tuple[Escape, ...], Unscanned | None]:
-    text = _read_source(cwd, file)
-    if text is None:
-        return (), None
-    if isinstance(text, Unscanned):
-        return (), text
     code, comments = _partition_typescript(text)
     found: list[Escape] = []
     for match in _AS_ANY.finditer(code):
