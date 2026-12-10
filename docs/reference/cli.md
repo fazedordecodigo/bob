@@ -118,7 +118,7 @@ bob setup
 
 Prepares the project in the working directory, which has to be the root of a git repository. The steps run in the order of `STEPS` in `src/bob_quality/setup_cmd.py`: `projeto` (git and the repository root), `runtimes` (the Python floor from `Requires-Python` and the Node range), `npm` (the pinned npm tools), `gitleaks` (the gitleaks binary in `BOB_HOME/bin`), `skills` (the three skills in `.agents/skills`), `bob.yaml` (written only when the file is missing), and `hook` (the pre-push hook). An existing `bob.yaml`, `.bob/waivers.yaml`, and a pre-push hook that bob did not write are preserved. Then it checks the setup-managed tool versions and prints a summary of what it installed, what it preserved, and the warnings.
 
-A failed step stops the run, prints the step and the reason on stderr, and exits `4`. Otherwise it exits `0` when the setup tool versions match, or `4` when they do not. The one-line install runs this command. See [Installation](../getting-started/installation.md).
+A failed step stops the run, prints the step and the reason on stderr, and exits `4`. When a step raises an unexpected exception, the reason names the exception type, its message (on one line, cut at 200 characters) and the file and line where it was raised. With `BOB_DEBUG=1`, the full traceback also goes to stderr before that line. `bob update` runs `bob setup`, so the same applies there. Otherwise it exits `0` when the setup tool versions match, or `4` when they do not. The one-line install runs this command. See [Installation](../getting-started/installation.md).
 
 ## bob update
 

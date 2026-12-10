@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -90,6 +91,8 @@ _PROFILE_ON_PATH_KEY = "setup.profile_on_path"
 _PROFILE_ADDED_KEY = "setup.profile_added"
 _PROFILE_KINDS = {"already-marked": "setup.profile_marked", "failed": "setup.profile_failed"}
 _INTERNAL = "setup.internal_error"
+_DEBUG_ENV = "BOB_DEBUG"
+_DETAIL_MAX = 200
 _STEP_REASON = "setup.step_reason"
 _GIT_MISSING = "setup.git_missing"
 _NOT_GIT_ROOT = "setup.not_git_root"
@@ -328,10 +331,30 @@ def _invoke(step_id: str, step: Step, ctx: SetupContext) -> StepResult:
     try:
         return step(ctx)
     except Exception as exc:
+        if os.environ.get(_DEBUG_ENV) == "1":
+            traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
         return StepResult(
             _FAILED,
-            error=msg(_INTERNAL, step=step_id, kind=type(exc).__name__),
+            error=msg(
+                _INTERNAL,
+                step=step_id,
+                kind=_exception_kind(exc),
+                where=_exception_origin(exc),
+            ),
         )
+
+
+def _exception_kind(exc: BaseException) -> str:
+    name = type(exc).__name__
+    detail = " ".join(str(exc).split())[:_DETAIL_MAX]
+    if not detail:
+        return name
+    return f"{name}: {detail}"
+
+
+def _exception_origin(exc: BaseException) -> str:
+    frame = traceback.extract_tb(exc.__traceback__)[-1]
+    return f"{Path(frame.filename).name}:{frame.lineno}"
 
 
 def _announce(lang: Language, step_id: str, warnings: Sequence[Text]) -> None:

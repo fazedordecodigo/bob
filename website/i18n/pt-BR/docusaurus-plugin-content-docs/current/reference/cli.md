@@ -118,7 +118,7 @@ bob setup
 
 Prepara o projeto do diretório de trabalho, que tem de ser a raiz de um repositório git. Os passos rodam na ordem de `STEPS` em `src/bob_quality/setup_cmd.py`: `projeto` (o git e a raiz do repositório), `runtimes` (o piso do Python em `Requires-Python` e a faixa do Node), `npm` (as ferramentas npm pinadas), `gitleaks` (o binário do gitleaks em `BOB_HOME/bin`), `skills` (as três skills em `.agents/skills`), `bob.yaml` (gravado só quando o arquivo falta) e `hook` (o hook pre-push). Um `bob.yaml` que já existe, o `.bob/waivers.yaml` e um hook pre-push que o bob não escreveu são preservados. Depois verifica as versões das ferramentas gerenciadas pelo setup e imprime um resumo do que instalou, do que preservou e dos avisos.
 
-Um passo que falha para a execução, imprime o passo e o motivo no stderr e sai com `4`. Fora isso, sai com `0` quando as versões das ferramentas do setup batem ou `4` quando não batem. O comando único de instalação roda este comando. Ver [Instalação](../getting-started/installation.md).
+Um passo que falha para a execução, imprime o passo e o motivo no stderr e sai com `4`. Quando um passo levanta uma exceção inesperada, o motivo traz o tipo da exceção, a mensagem dela (numa linha só, cortada em 200 caracteres) e o arquivo e a linha onde ela foi levantada. Com `BOB_DEBUG=1`, o traceback completo também vai para o stderr antes dessa linha. O `bob update` roda o `bob setup`, então o mesmo vale para ele. Fora isso, sai com `0` quando as versões das ferramentas do setup batem ou `4` quando não batem. O comando único de instalação roda este comando. Ver [Instalação](../getting-started/installation.md).
 
 ## bob update
 
