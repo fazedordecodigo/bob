@@ -242,10 +242,8 @@ def repo_relative(cwd: Path, raw: str) -> str | None:
 
 def _resolved_relative(cwd: Path, raw: str) -> Path | None:
     root = cwd.resolve()
-    path = Path(raw)
-    candidate = path if path.is_absolute() else root / path
     try:
-        return candidate.resolve().relative_to(root)
+        return (root / raw).resolve().relative_to(root)
     except (ValueError, OSError, RuntimeError):
         return None
 
