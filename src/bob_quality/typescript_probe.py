@@ -35,7 +35,7 @@ def measure_typescript(
 
     hold = memo.typescript_hold(cwd, config.include, config.exclude)
     if isinstance(hold, HoldBroken):
-        return ProbeResult.not_run(versions, msg("probe.baseline_failed"), BASELINE_BROKEN)
+        return ProbeResult.not_run(versions, hold.reason(), BASELINE_BROKEN)
     if isinstance(hold, HoldUnavailable):
         detail = msg("tool.detail", tool="c8", detail=hold.reason)
         return ProbeResult.not_run(versions, detail, CONFIG_OR_TOOL)

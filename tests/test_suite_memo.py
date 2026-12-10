@@ -255,8 +255,8 @@ def test_hold_errors_keep_the_baseline_and_the_tool_reason() -> None:
     other = _hold_error(PythonHold(PythonStarted(0, Path("coverage.rc"))))
 
     assert in_both(broken) == (
-        "baseline tests failed before measuring",
-        "testes da baseline falharam antes de medir",
+        "baseline tests failed before measuring (pytest exit 4)",
+        "testes da baseline falharam antes de medir (pytest saiu com 4)",
     )
     assert in_both(unavailable) == ("missing tool: coverage", "ferramenta ausente: coverage")
     assert in_both(other) == (
@@ -273,8 +273,8 @@ def test_a_broken_hold_blocks_the_export(tmp_path: Path, monkeypatch: pytest.Mon
         memo.python_json(tmp_path, ("src",), None)
 
     assert in_both(caught.value) == (
-        "baseline tests failed before measuring",
-        "testes da baseline falharam antes de medir",
+        "baseline tests failed before measuring (pytest exit 3)",
+        "testes da baseline falharam antes de medir (pytest saiu com 3)",
     )
 
 
@@ -301,3 +301,21 @@ def test_close_removes_the_hold_directory_once(
     assert calls == ["cleanup"]
     assert directory.exists() is False
     assert memo._closed is True
+
+
+def test_a_broken_python_hold_keeps_the_pytest_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = PythonStarted(1, tmp_path / "coverage.rc", "FAILED tests/test_a.py::test_a 1 failed")
+    _patch_start(monkeypatch, started, [])
+    memo = SuiteMemo(want_lcov=False)
+
+    hold = memo.python_hold(tmp_path, ("src",), None)
+
+    assert hold == HoldBroken(1, "pytest", "FAILED tests/test_a.py::test_a 1 failed")
+    assert in_both(_hold_error(hold)) == (
+        "baseline tests failed before measuring (pytest exit 1): "
+        "FAILED tests/test_a.py::test_a 1 failed",
+        "testes da baseline falharam antes de medir (pytest saiu com 1): "
+        "FAILED tests/test_a.py::test_a 1 failed",
+    )

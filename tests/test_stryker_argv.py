@@ -292,7 +292,7 @@ def test_dry_run_failure_exits_2_and_does_not_retry(
     assert outcome.exit_code == 2
     assert outcome.result.status == "not_run"
     _assert_carried(outcome)
-    assert in_both(outcome.result.reason) == (
-        "baseline tests failed before measuring",
-        "testes da baseline falharam antes de medir",
-    )
+    english, portuguese = in_both(outcome.result.reason)
+    assert english.startswith("baseline tests failed before measuring (stryker exit 1): ")
+    assert portuguese.startswith("testes da baseline falharam antes de medir (stryker saiu com 1): ")
+    assert english.endswith("There were failed tests in the initial test run.');")

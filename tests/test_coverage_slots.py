@@ -33,7 +33,7 @@ from bob_quality.coverage_gate import (
     _write_patch,
 )
 from bob_quality.exit_codes import BASELINE_BROKEN, CONFIG_OR_TOOL, GATE_FAILED, PASSED
-from bob_quality.messages import msg
+from bob_quality.messages import baseline_failed, msg
 from bob_quality.models import DiffLine, FunctionMetric, LanguageDiff
 from bob_quality.npm_tools import NODE_MISSING
 from bob_quality.probe import ProbeResult
@@ -44,7 +44,7 @@ from bob_quality.suite_memo import (
     SuiteMemo,
     TypescriptHold,
 )
-from bob_quality.tools import PythonStarted, ToolError, export_coverage_xml
+from bob_quality.tools import PythonStarted, SuiteRun, ToolError, export_coverage_xml
 from bob_quality.typescript_probe import measure_typescript
 from helpers import in_both
 
@@ -62,8 +62,8 @@ _UNREADABLE = (
     "diff-cover devolveu um relatório ilegível",
 )
 _BASELINE = (
-    "baseline tests failed before measuring",
-    "testes da baseline falharam antes de medir",
+    "baseline tests failed before measuring (pytest exit 2)",
+    "testes da baseline falharam antes de medir (pytest saiu com 2)",
 )
 _MISSING_DIFF_COVER = (
     "missing tool: diff-cover",
@@ -109,7 +109,7 @@ def test_hold_miss_names_baseline_tool_and_unreadable() -> None:
     unavailable = _hold_miss("typescript", HoldUnavailable(msg("coverage.no_lcov")))
     other = _hold_miss("python", object())
 
-    assert baseline == LanguageMiss("python", "baseline", msg("probe.baseline_failed"))
+    assert baseline == LanguageMiss("python", "baseline", baseline_failed("pytest", 2))
     assert unavailable == LanguageMiss("typescript", "tool", msg("coverage.no_lcov"))
     assert other == LanguageMiss("python", "tool", msg("coverage.unreadable"))
     assert in_both(baseline.reason) == _BASELINE
@@ -126,7 +126,7 @@ def test_python_slot_forwards_the_hold_and_names_a_broken_baseline(tmp_path: Pat
 
     assert memo.holds == [(tmp_path, ("pkg",), coverage)]
     assert memo.xml_calls == []
-    assert slot == LanguageMiss("python", "baseline", msg("probe.baseline_failed"))
+    assert slot == LanguageMiss("python", "baseline", baseline_failed("pytest", 1))
 
 
 def test_python_slot_names_an_export_failure_and_a_blank_xml(tmp_path: Path) -> None:
@@ -172,7 +172,7 @@ def test_python_slot_measures_with_the_given_cwd(
 
 def test_typescript_slot_forwards_include_and_exclude_and_names_a_miss(tmp_path: Path) -> None:
     memo = _Memo()
-    memo.typescript = HoldBroken(3)
+    memo.typescript = HoldBroken(3, "vitest", "1 failed")
     missed = _typescript_slot(tmp_path, _config("typescript"), memo, _patch(tmp_path), ())
 
     reports = tmp_path / "reports"
@@ -183,7 +183,7 @@ def test_typescript_slot_forwards_include_and_exclude_and_names_a_miss(tmp_path:
     blank = _typescript_slot(tmp_path, _config("typescript"), memo, _patch(tmp_path), ())
 
     assert memo.ts_calls[0] == (tmp_path, ("pkg",), ("dist",))
-    assert missed == LanguageMiss("typescript", "baseline", msg("probe.baseline_failed"))
+    assert missed == LanguageMiss("typescript", "baseline", baseline_failed("vitest", 3, "1 failed"))
     assert empty == LanguageMiss("typescript", "tool", msg("coverage.no_lcov"))
     assert blank == LanguageMiss("typescript", "tool", msg("coverage.no_lcov"))
     assert in_both(empty.reason) == _NO_LCOV
@@ -219,7 +219,7 @@ def test_collect_stops_after_a_baseline_miss_and_keeps_the_coverage_file(tmp_pat
 
     slots = _collect(tmp_path, _config("python", "typescript"), coverage, memo, _patch(tmp_path), ())
 
-    assert slots == (LanguageMiss("python", "baseline", msg("probe.baseline_failed")),)
+    assert slots == (LanguageMiss("python", "baseline", baseline_failed("pytest", 1)),)
     assert memo.ts_calls == []
     assert memo.holds == [(tmp_path, ("pkg",), coverage)]
 
@@ -422,7 +422,7 @@ def test_judge_with_no_measurement_names_every_miss() -> None:
 
 
 def test_a_baseline_miss_exits_2_with_empty_versions() -> None:
-    outcome = _judge((LanguageMiss("python", "baseline", msg("probe.baseline_failed")),), 80.0)
+    outcome = _judge((LanguageMiss("python", "baseline", baseline_failed("pytest", 2)),), 80.0)
 
     assert outcome.exit_code == BASELINE_BROKEN
     assert outcome.versions == {}
@@ -495,12 +495,12 @@ def test_typescript_hold_uses_the_bob_c8_directory(
         reports: Path,
         exclude: list[str],
         reporters: tuple[str, ...],
-    ) -> int:
+    ) -> SuiteRun:
         seen.append((cwd, include, reports, exclude, reporters))
         reports.mkdir(parents=True)
-        return 0
+        return SuiteRun(0)
 
-    monkeypatch.setattr(suite_memo, "run_vitest_under_c8", fake)
+    monkeypatch.setattr(suite_memo, "vitest_run_under_c8", fake)
     memo = SuiteMemo(True)
     try:
         hold = memo.typescript_hold(tmp_path, ("pkg",), ("dist",))
@@ -522,21 +522,26 @@ def test_typescript_hold_uses_the_bob_c8_directory(
 def test_typescript_hold_keeps_a_vitest_failure_and_a_tool_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(*args: object) -> int:
-        return 4
+    def broken(*args: object) -> SuiteRun:
+        return SuiteRun(4, "Tests 1 failed")
 
-    monkeypatch.setattr(suite_memo, "run_vitest_under_c8", broken)
+    monkeypatch.setattr(suite_memo, "vitest_run_under_c8", broken)
     failed = SuiteMemo(False)
     try:
         hold = failed.typescript_hold(tmp_path, ("pkg",), ("dist",))
     finally:
         failed.close()
-    assert hold == HoldBroken(4)
+    assert hold == HoldBroken(4, "vitest", "Tests 1 failed")
+    assert isinstance(hold, HoldBroken)
+    assert in_both(hold.reason()) == (
+        "baseline tests failed before measuring (vitest exit 4): Tests 1 failed",
+        "testes da baseline falharam antes de medir (vitest saiu com 4): Tests 1 failed",
+    )
 
-    def unavailable(*args: object) -> int:
-        raise ToolError(msg("probe.baseline_failed"))
+    def unavailable(*args: object) -> SuiteRun:
+        raise ToolError(baseline_failed("pytest", 2))
 
-    monkeypatch.setattr(suite_memo, "run_vitest_under_c8", unavailable)
+    monkeypatch.setattr(suite_memo, "vitest_run_under_c8", unavailable)
     missing = SuiteMemo(False)
     try:
         down = missing.typescript_hold(tmp_path, ("pkg",), ("dist",))
@@ -624,7 +629,7 @@ def test_measure_typescript_names_an_unavailable_c8_hold(
 ) -> None:
     _patch_typescript_versions(monkeypatch)
     memo = SuiteMemo(False)
-    memo._typescript = HoldUnavailable(msg("probe.baseline_failed"))
+    memo._typescript = HoldUnavailable(baseline_failed("vitest", 1))
 
     result = measure_typescript(tmp_path, _config("typescript"), {}, memo)
 
@@ -632,8 +637,8 @@ def test_measure_typescript_names_an_unavailable_c8_hold(
     assert result.versions == {"c8": "12.0.0", "vitest": "5.0.5", "lizard": "1.24.1"}
     assert result.gate is not None
     assert in_both(result.gate.reason) == (
-        "c8: baseline tests failed before measuring",
-        "c8: testes da baseline falharam antes de medir",
+        "c8: baseline tests failed before measuring (vitest exit 1)",
+        "c8: testes da baseline falharam antes de medir (vitest saiu com 1)",
     )
 
 

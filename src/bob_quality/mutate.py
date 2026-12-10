@@ -30,7 +30,7 @@ from bob_quality.exit_codes import (
     UNWAIVED_SURVIVOR,
     pytest_passed,
 )
-from bob_quality.messages import Text, msg, reason
+from bob_quality.messages import Text, baseline_failed, msg, reason
 from bob_quality.models import CyclomaticFunction, FocusRow, GateResult, Mutant, MutantStatus, WaiverRow
 from bob_quality.mutmut_tool import (
     mutmut_results,
@@ -41,7 +41,7 @@ from bob_quality.mutmut_tool import (
 )
 from bob_quality.probe import relative_path
 from bob_quality.suite_fingerprint import source_fingerprint, suite_fingerprint
-from bob_quality.tools import ToolError, run_lizard_csv
+from bob_quality.tools import SuiteRun, ToolError, run_lizard_csv
 from bob_quality.waivers import (
     SurvivorTargets,
     Waiver,
@@ -292,13 +292,13 @@ def _baseline_outcome(
     waiver_rows: list[WaiverRow],
 ) -> MutationOutcome | None:
     try:
-        code = pytest_exit_code(cwd) if baseline is None else baseline
+        run = pytest_exit_code(cwd) if baseline is None else SuiteRun(baseline)
     except ToolError as exc:
         return _tool_outcome(reason(exc), versions, waiver_rows)
-    if pytest_passed(code):
+    if pytest_passed(run.code):
         return None
     return _outcome(
-        GateResult("mutate", "not_run", msg("probe.baseline_failed")),
+        GateResult("mutate", "not_run", baseline_failed("pytest", run.code, run.tail)),
         BASELINE_BROKEN,
         versions,
         waivers=waiver_rows,

@@ -11,7 +11,7 @@ import pytest
 
 from bob_quality import mutmut_tool
 from bob_quality.mutate import prepare_mutmut_workspace
-from bob_quality.tools import ToolError
+from bob_quality.tools import SuiteRun, ToolError
 from helpers import in_both
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -93,7 +93,7 @@ def test_baseline_pytest_receives_the_repo_command_and_a_clean_env(
 
     monkeypatch.setattr(mutmut_tool.subprocess, "run", fake_run)
 
-    assert mutmut_tool.pytest_exit_code(tmp_path) == 0
+    assert mutmut_tool.pytest_exit_code(tmp_path) == SuiteRun(0)
 
     kwargs = seen["kwargs"]
     assert isinstance(kwargs, dict)
@@ -171,3 +171,14 @@ def test_mutmut_stats_collection_does_not_die_on_this_repo() -> None:
     assert "failed to collect stats" not in blob
     assert "docs/SPEC.md" not in blob
     assert completed.returncode == 0 or "nothing matches" in blob or "mutations/second" in blob
+
+
+def test_baseline_pytest_returns_the_exit_and_the_output_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 1, stdout="F\n1 failed in 0.01s\n", stderr="")
+
+    monkeypatch.setattr(mutmut_tool.subprocess, "run", fake_run)
+
+    assert mutmut_tool.pytest_exit_code(tmp_path) == SuiteRun(1, "F 1 failed in 0.01s")

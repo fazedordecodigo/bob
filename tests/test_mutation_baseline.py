@@ -69,7 +69,14 @@ def test_a_broken_baseline_stops_the_mutation_before_mutants_exists(
     result, gate = _check(repo, gates)
 
     assert result.returncode == 2
-    assert gate["mutate"] == {"name": "mutate", "status": "not_run", "reason": BROKEN}
+    mutate_gate = gate["mutate"]
+    assert {key: mutate_gate[key] for key in ("name", "status")} == {
+        "name": "mutate",
+        "status": "not_run",
+    }
+    assert mutate_gate["reason"].startswith(f"{BROKEN} (pytest exit 1)")
+    if gates == "mutate":
+        assert "FAILED tests/test_safe.py::test_add" in mutate_gate["reason"]
     assert not (repo / ".bob" / "mutmut").exists()
 
 
@@ -84,7 +91,13 @@ def test_a_pytest_usage_error_is_a_broken_baseline_in_both_gates(
     reports = [(repo / ".bob" / name).read_text() for name in ("report.md", "report.json")]
 
     assert result.returncode == 2
-    assert gate[gates] == {"name": gates, "status": "not_run", "reason": BROKEN}
+    assert {key: gate[gates][key] for key in ("name", "status")} == {
+        "name": gates,
+        "status": "not_run",
+    }
+    assert gate[gates]["reason"].startswith(f"{BROKEN} (pytest exit 4): ")
+    assert "--no-such-flag" in gate[gates]["reason"]
+    assert "CoverageWarning" not in gate[gates]["reason"]
     assert [text for text in [result.stdout, result.stderr, *reports] if "Traceback" in text] == []
 
 

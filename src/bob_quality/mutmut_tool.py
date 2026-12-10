@@ -10,7 +10,7 @@ from pathlib import Path
 
 from bob_quality.adapters.mutmut import suite_failed
 from bob_quality.messages import msg
-from bob_quality.tools import ToolError
+from bob_quality.tools import SuiteRun, ToolError, output_tail
 
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+)")
 _SPINNER_CHAR = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -19,8 +19,8 @@ _TRACEBACK = "Traceback (most recent call last):\n"
 _EXCEPTION_LINE = re.compile(r"^\S.*", re.MULTILINE)
 
 
-def pytest_exit_code(cwd: Path) -> int:
-    """Roda a suíte uma vez. Devolve o exit code do pytest, sem transformar falha em erro de ferramenta."""
+def pytest_exit_code(cwd: Path) -> SuiteRun:
+    """Roda a suíte uma vez. Devolve o exit code e o fim da saída, sem transformar falha em erro."""
     env = _clean_env()
     try:
         completed = subprocess.run(
@@ -35,7 +35,7 @@ def pytest_exit_code(cwd: Path) -> int:
         )
     except subprocess.TimeoutExpired as exc:
         raise ToolError(msg("mutmut.baseline_timeout")) from exc
-    return completed.returncode
+    return SuiteRun(completed.returncode, output_tail(completed.stdout, completed.stderr))
 
 
 def mutmut_version() -> str:

@@ -37,6 +37,12 @@ def _rendered(value: object, lang: Language) -> object:
     return value
 
 
+def baseline_failed(tool: str, code: int, detail: str = "") -> Message:
+    if detail:
+        return msg("probe.baseline_failed_detail", tool=tool, code=code, detail=detail)
+    return msg("probe.baseline_failed", tool=tool, code=code)
+
+
 def t(lang: Language, key: str, /, **params: object) -> str:
     return render(msg(key, **params), lang)
 
@@ -98,7 +104,10 @@ _EN: dict[str, str] = {
     "git.command_failed": "git {command} failed: {detail}",
     "suite.pyproject_unreadable": "unreadable pyproject.toml: {detail}",
     "suite.setup_cfg_unreadable": "unreadable setup.cfg: {detail}",
-    "probe.baseline_failed": "baseline tests failed before measuring",
+    "probe.baseline_failed": "baseline tests failed before measuring ({tool} exit {code})",
+    "probe.baseline_failed_detail": (
+        "baseline tests failed before measuring ({tool} exit {code}): {detail}"
+    ),
     "probe.c8_no_report": "c8 did not write coverage-final.json",
     "probe.typescript_skipped": "TypeScript skipped: {reason}",
     "probe.joined": "{first}; {second}",
@@ -566,7 +575,10 @@ _PT_BR: dict[str, str] = {
     "git.command_failed": "git {command} falhou: {detail}",
     "suite.pyproject_unreadable": "pyproject.toml ilegível: {detail}",
     "suite.setup_cfg_unreadable": "setup.cfg ilegível: {detail}",
-    "probe.baseline_failed": "testes da baseline falharam antes de medir",
+    "probe.baseline_failed": "testes da baseline falharam antes de medir ({tool} saiu com {code})",
+    "probe.baseline_failed_detail": (
+        "testes da baseline falharam antes de medir ({tool} saiu com {code}): {detail}"
+    ),
     "probe.c8_no_report": "c8 não gravou coverage-final.json",
     "probe.typescript_skipped": "TypeScript pulado: {reason}",
     "probe.joined": "{first}; {second}",

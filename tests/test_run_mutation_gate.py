@@ -15,7 +15,7 @@ from bob_quality.config import Config
 from bob_quality.diff import changed_lines
 from bob_quality.models import GateResult
 from bob_quality.mutate import CACHE_NAME, run_mutation_gate
-from bob_quality.tools import ToolError
+from bob_quality.tools import SuiteRun, ToolError
 from helpers import commit_on_branch, commit_on_main, init_python_repo
 
 FIXTURE = Path(__file__).parent / "fixtures" / "python_app"
@@ -333,7 +333,7 @@ def test_the_baseline_runs_in_the_repo_when_no_exit_is_given(
     repo: Path, monkeypatch: pytest.MonkeyPatch, runs: list[tuple[Path, list[str], int | None]]
 ) -> None:
     seen: list[Path] = []
-    monkeypatch.setattr(mutate, "pytest_exit_code", lambda cwd: seen.append(cwd) or 0)
+    monkeypatch.setattr(mutate, "pytest_exit_code", lambda cwd: seen.append(cwd) or SuiteRun(0))
 
     _gate(repo, baseline=None)
 
@@ -343,7 +343,7 @@ def test_the_baseline_runs_in_the_repo_when_no_exit_is_given(
 def test_a_baseline_that_cannot_run_keeps_versions_and_waivers(
     repo: Path, monkeypatch: pytest.MonkeyPatch, runs: list[tuple[Path, list[str], int | None]]
 ) -> None:
-    def broken(_cwd: Path) -> int:
+    def broken(_cwd: Path) -> SuiteRun:
         raise ToolError("pytest is gone")
 
     monkeypatch.setattr(mutate, "pytest_exit_code", broken)
