@@ -140,7 +140,54 @@ def test_missing_previous_cache_is_not_an_error(tmp_path: Path) -> None:
         server.shutdown()
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout == ""
+    assert result.stdout == "cache de mutação: miss (nenhum artefato elegível entre 0)\n"
+    assert not dest.exists()
+
+
+def test_restore_reports_why_every_artifact_was_rejected(tmp_path: Path) -> None:
+    api = GitHubApi()
+    bad_date = _artifact(5, 14, "ontem", head_branch="main", repository_id=1, head_repository_id=1)
+    api.artifacts = [
+        _artifact(1, 10, "2026-10-01T00:00:00Z", expired=True, head_branch="main", repository_id=1, head_repository_id=1),
+        _artifact(2, 99, "2026-10-02T00:00:00Z", head_branch="main", repository_id=1, head_repository_id=1),
+        _artifact(3, 12, "2026-10-03T00:00:00Z", head_branch="feature", repository_id=1, head_repository_id=7),
+        _artifact(4, 13, "2026-10-04T00:00:00Z", head_branch="other", repository_id=1, head_repository_id=1),
+        bad_date,
+    ]
+    dest = tmp_path / ".bob" / "mutation-cache.json"
+    server, base = serve(api)
+    try:
+        result = _restore(dest, base, "99", base_branch="main", head_branch="feature")
+    finally:
+        server.shutdown()
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        "cache de mutação: miss (nenhum artefato elegível entre 5; "
+        "expirado: 1, run atual: 1, fork: 1, branch: 1, data inválida: 1)\n"
+    )
+    assert "test-token" not in result.stdout
+    assert base not in result.stdout
+    assert not dest.exists()
+
+
+def test_restore_reports_an_artifact_without_cache_files(tmp_path: Path) -> None:
+    api = GitHubApi()
+    api.artifacts = [
+        _artifact(1, 10, "2026-10-10T00:00:00Z", head_branch="main", repository_id=1, head_repository_id=1)
+    ]
+    api.zips = {1: _zip_bytes(("other.json", "{}\n"))}
+    dest = tmp_path / ".bob" / "mutation-cache.json"
+    server, base = serve(api)
+    try:
+        result = _restore(dest, base, "99", base_branch="main", head_branch="feature")
+    finally:
+        server.shutdown()
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        "cache de mutação: miss (artefato 1 sem mutation-cache.json/stryker-incremental.json)\n"
+    )
     assert not dest.exists()
 
 
