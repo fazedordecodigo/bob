@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+When Semgrep or Bandit exits with an unexpected code, the `security` gate reason now carries the
+scanner's first JSON error, or the last stderr line, after the code (`semgrep: exit 7: Invalid YAML
+file .semgrep/rules.yml: ...`). The scan root is stripped and the text is capped at 400 characters.
+
+Quando o Semgrep ou o Bandit saem com um código inesperado, o motivo do gate `security` agora traz,
+depois do código, o primeiro erro do JSON do scanner ou a última linha do stderr
+(`semgrep: exit 7: Invalid YAML file .semgrep/rules.yml: ...`). A raiz do scan sai do texto, que
+fica limitado a 400 caracteres.
+
 Python mutation skips annotation-only edits and typing-only `TYPE_CHECKING` imports. Runtime changes, including body deletions and annotations on decorated signatures, stay in scope. Use `mutation.runtime_annotation_globs` in `bob.yaml` for other modules that read annotations at runtime. An annotation-only edit still remutates a function with an unwaived cached survivor, even with `--since-last-run`.
 
 A mutação Python ignora edições só de anotação e imports de `TYPE_CHECKING` usados só para tipagem. Mudanças de comportamento, incluindo remoções no corpo e anotações de assinatura em funções decoradas, continuam no escopo. Use `mutation.runtime_annotation_globs` no `bob.yaml` para outros módulos que leem anotações em execução. Uma edição só de anotação ainda remuta funções com sobrevivente sem waiver no cache, mesmo com `--since-last-run`.

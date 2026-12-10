@@ -621,7 +621,9 @@ def test_invalid_semgrep_rules_are_unmeasured(tmp_path: Path) -> None:
     assert result.returncode == 4
     payload, _markdown = _report(repo)
     assert _gate(payload)["status"] == "not_run"
-    assert _gate(payload)["reason"] == "semgrep: exit 7"
+    assert _gate(payload)["reason"].startswith(
+        "semgrep: exit 7: Invalid YAML file .semgrep/rules.yml: while parsing a flow sequence "
+    )
     assert payload["security"] == {"findings": [], "unmeasured": ["semgrep"]}
 
 
@@ -643,7 +645,8 @@ def test_bandit_stdout_outside_the_contract_is_unmeasured(
 
 def test_bandit_exit_outside_measurement_is_unmeasured(tmp_path: Path, monkeypatch) -> None:
     repo = _ready_python(tmp_path)
-    _stub_bandit(monkeypatch, subprocess.CompletedProcess([], 2, stdout="", stderr="usage"))
+    stderr = "usage: bandit\n\nbandit: error: bad -x\n"
+    _stub_bandit(monkeypatch, subprocess.CompletedProcess([], 2, stdout="", stderr=stderr))
 
     result, code, _versions, report = run_security_gate(
         repo, load_config(None, repo), "main", {}
@@ -651,7 +654,10 @@ def test_bandit_exit_outside_measurement_is_unmeasured(tmp_path: Path, monkeypat
 
     assert code == 4
     assert result.status == "not_run"
-    assert in_both(result.reason) == ("bandit: exit 2", "bandit: exit 2")
+    assert in_both(result.reason) == (
+        "bandit: exit 2: bandit: error: bad -x",
+        "bandit: exit 2: bandit: error: bad -x",
+    )
     assert report.unmeasured == ("bandit",)
 
 

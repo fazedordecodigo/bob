@@ -34,7 +34,9 @@ from bob_quality.security_gate import (
     _merge_base,
     _note_dropped,
     _rules_ready,
+    _git_detail,
     _scan_at,
+    _scan_exit_detail,
     _scan_row,
     _status,
     run_security_gate,
@@ -469,3 +471,68 @@ def test_an_absolute_path_stays_inside_the_scan_root(tmp_path: Path) -> None:
     source.write_text("x = 1\n")
     found = at("bandit", "B101", str(source), tmp_path, 1, 1, "HIGH")
     assert found == Finding("bandit", "B101", "src/app.py", 1, 1, Severity("HIGH"))
+
+
+ROOT = Path("/tmp/bob-semgrep-x/head")
+
+
+def _exited(code: int, stdout: str, stderr: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(["scanner", "--config", "/tmp/x"], code, stdout, stderr)
+
+
+def test_a_scanner_exit_keeps_the_first_json_error_on_one_line() -> None:
+    stdout = (
+        '{"results": [{"check_id": "secret"}], "errors": ['
+        '{"message": "Invalid YAML file .semgrep/rules.yml:\\n\\tline 2"},'
+        '{"message": "invalid configuration file found"}]}'
+    )
+    detail = _scan_exit_detail(_exited(7, stdout, "Installed 66 packages in 16ms\n"), ROOT)
+    assert detail == "exit 7: Invalid YAML file .semgrep/rules.yml: line 2"
+
+
+def test_a_scanner_exit_drops_the_scan_root_from_the_cause() -> None:
+    stdout = f'{{"errors": [{{"message": "Invalid YAML file {ROOT}/.semgrep/r.yml"}}]}}'
+    assert _scan_exit_detail(_exited(7, stdout, ""), ROOT) == (
+        "exit 7: Invalid YAML file .semgrep/r.yml"
+    )
+    assert _scan_exit_detail(_exited(7, "", f"{ROOT}x/a.py"), ROOT) == f"exit 7: {ROOT}x/a.py"
+
+
+def test_a_scanner_exit_reads_the_bandit_error_reason() -> None:
+    stdout = '{"results": [], "errors": [{"filename": "src/a.py", "reason": "syntax error"}]}'
+    assert _scan_exit_detail(_exited(2, stdout, ""), ROOT) == "exit 2: syntax error"
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        "",
+        "{",
+        "[]",
+        '{"results": [{"check_id": "secret"}]}',
+        '{"errors": []}',
+        '{"errors": {}}',
+        '{"errors": ["boom"]}',
+        '{"errors": [{"code": 7}]}',
+        '{"errors": [{"message": 7}]}',
+    ],
+)
+def test_a_scanner_exit_without_a_json_error_falls_back_to_stderr(stdout: str) -> None:
+    stderr = "usage: bandit\n\n  bandit: error: bad -x  \n\n"
+    assert _scan_exit_detail(_exited(2, stdout, stderr), ROOT) == "exit 2: bandit: error: bad -x"
+
+
+def test_a_silent_scanner_exit_reports_only_the_code() -> None:
+    assert _scan_exit_detail(_exited(2, '{"results": []}', " \n"), ROOT) == "exit 2"
+    assert _scan_exit_detail(subprocess.CompletedProcess([], 3, None, None), ROOT) == "exit 3"
+
+
+def test_a_long_scanner_error_is_clipped() -> None:
+    assert _scan_exit_detail(_exited(2, "", "x" * 400), ROOT) == "exit 2: " + "x" * 400
+    assert _scan_exit_detail(_exited(2, "", "x" * 401), ROOT) == "exit 2: " + "x" * 400 + "…"
+
+
+def test_git_detail_prefers_stderr_then_stdout_then_the_code() -> None:
+    assert _git_detail(_exited(1, "out\n", "warn\nfatal: boom\n")) == "fatal: boom"
+    assert _git_detail(_exited(1, "a\nlast out\n", "")) == "last out"
+    assert _git_detail(_exited(128, "", "")) == "exit 128"
