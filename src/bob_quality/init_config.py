@@ -92,12 +92,7 @@ def _selection(project: Path) -> tuple[tuple[str, ...], ConfigState]:
         return ("src",), "created"
     if folders:
         return tuple(sorted(folders)), "created"
-    return (".",), _dot_state(root_code)
-
-
-def _dot_state(root_code: bool) -> ConfigState:
-    states: dict[bool, ConfigState] = {True: "created", False: "created_no_code"}
-    return states[root_code]
+    return (".",), ("created" if root_code else "created_no_code")
 
 
 def _places(project: Path) -> tuple[set[str], bool]:
