@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -343,7 +344,7 @@ def _run_and_parse(
     except (ToolError, MutmutParseError) as exc:
         return [], _tool_outcome(reason(exc), versions, waiver_rows)
     belonging = [item for item in parsed if _belongs(item, remutate)]
-    shows = _shows_for(cwd, ids_for_show(belonging))
+    shows = _shows_for(cwd, ids_for_show(belonging), max_workers)
     try:
         return _with_file_lines(mutants_from_raw(raw_results, shows), remutate), None
     except MutmutParseError as exc:
@@ -369,13 +370,13 @@ def _start_line(mutant: Mutant, functions: list[CyclomaticFunction]) -> int | No
     return None
 
 
-def _shows_for(cwd: Path, mutant_ids: list[str]) -> dict[str, str]:
-    shows: dict[str, str] = {}
-    for mutant_id in mutant_ids:
-        shown = _one_show(cwd, mutant_id)
-        if shown is not None:
-            shows[mutant_id] = shown
-    return shows
+def _shows_for(
+    cwd: Path, mutant_ids: list[str], max_workers: int | None
+) -> dict[str, str]:
+    """Cada `mutmut show` é um processo novo. Em paralelo, o custo fixo não soma por mutante."""
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        shown = list(pool.map(lambda mutant_id: _one_show(cwd, mutant_id), mutant_ids))
+    return {mutant_id: diff for mutant_id, diff in zip(mutant_ids, shown) if diff is not None}
 
 
 def _one_show(cwd: Path, mutant_id: str) -> str | None:
