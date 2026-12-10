@@ -332,7 +332,7 @@ def _invoke(step_id: str, step: Step, ctx: SetupContext) -> StepResult:
         return step(ctx)
     except Exception as exc:
         if os.environ.get(_DEBUG_ENV) == "1":
-            traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+            sys.stderr.write("".join(traceback.format_exception(exc)))
         return StepResult(
             _FAILED,
             error=msg(

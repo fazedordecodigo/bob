@@ -578,12 +578,15 @@ def test_internal_error_detail_is_one_truncated_line(
         "Open an issue.\n"
     )
 
-    def no_message(current: SetupContext) -> StepResult:
+    def deep() -> StepResult:
         raise TypeError()
+
+    def no_message(current: SetupContext) -> StepResult:
+        return deep()
 
     monkeypatch.setattr(setup_cmd, "STEPS", (("a", no_message),))
     assert run_setup(project, "en") == 4
-    line = no_message.__code__.co_firstlineno + 1
+    line = deep.__code__.co_firstlineno + 1
     assert capsys.readouterr().err == (
         f"bob setup: a: internal error (TypeError) at test_setup_cmd.py:{line}. "
         "Open an issue.\n"
