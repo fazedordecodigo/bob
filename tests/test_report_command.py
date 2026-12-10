@@ -429,6 +429,52 @@ def test_report_renders_an_exact_clone_and_old_debt(tmp_path: Path) -> None:
     assert "| add | app.py | 1 |" in markdown
 
 
+
+def test_report_reloads_the_typed_sections_without_changing_the_json(tmp_path: Path) -> None:
+    sections = {
+        "focus": [{"file": "app.py", "risk": 12.5, "clone": False}, {"file": "old.py", "risk": "high"}],
+        "top_crap": [
+            _metric(lang="python", module="app", end_line=9, changed=True, delta=None),
+            _metric(name="sub", cc=3.0, delta=-1),
+        ],
+        "old_debt": [
+            {"name": "legacy", "file": "old.py", "start_line": 9, "crap": 30},
+            {**_metric(name="older", lang="typescript", module="old", end_line=20, changed=False)},
+        ],
+        "waivers": [{"id": "fn", "reason": "because", "author": "ada", "date": "2026-10-11"}],
+        "survivors": [
+            {
+                "id": "app.add__mutmut_1",
+                "function": "add",
+                "file": "app.py",
+                "line": 4,
+                "operator": None,
+                "status": "survived",
+                "waiver": None,
+                "blocking": True,
+                "target": "app.py::add::ROR",
+            },
+            {"id": "app.sub__mutmut_2", "function": "sub", "file": "app.py", "line": 8, "waiver": "ok", "blocking": False},
+        ],
+        "mutation": {
+            "remutated": ["app.py::add"],
+            "reused": [],
+            "no_coverage": {"total": 1, "functions": [{"file": "app.py", "function": "add", "count": 1}]},
+        },
+        "typing": {
+            "findings": [
+                {"file": "app.py", "line": 3, "code": "arg-type", "disposition": "blocking", "waiver_id": "types:app.py:3"}
+            ]
+        },
+    }
+    _save(tmp_path, {**_MINIMAL, **sections})
+
+    reserialized = to_json(load_saved_report(tmp_path / ".bob"))
+
+    assert {key: reserialized[key] for key in sections} == sections
+    assert json.dumps(reserialized["top_crap"]) == json.dumps(sections["top_crap"])
+
+
 def test_missing_report_exits_4_and_writes_nothing(tmp_path: Path) -> None:
     result = _invoke(tmp_path, "report", "--lang", "pt-BR")
     missing = tmp_path / ".bob" / "report.json"
@@ -1078,6 +1124,29 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
         {**_MINIMAL, "mutation": {"no_coverage": 1}},
         {**_MINIMAL, "mutation": {"no_coverage": {"total": 1, "functions": [{"file": "a.py"}]}}},
         {**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py"}]},
+        {**_MINIMAL, "waivers": [{"id": "fn", "author": "ada", "date": "2026-10-11"}]},
+        {**_MINIMAL, "waivers": [{"id": "fn", "reason": 1, "author": "ada", "date": "2026-10-11"}]},
+        {**_MINIMAL, "waivers": [{"id": 1, "reason": "because", "author": "ada", "date": "2026-10-11"}]},
+        {**_MINIMAL, "waivers": [{"id": "fn", "reason": "because", "author": None, "date": "2026-10-11"}]},
+        {**_MINIMAL, "waivers": [{"id": "fn", "reason": "because", "author": "ada", "date": 20261011}]},
+        {**_MINIMAL, "focus": [{"file": "app.py", "risk": None}]},
+        {**_MINIMAL, "focus": [{"file": "app.py", "risk": True}]},
+        {**_MINIMAL, "top_crap": [_metric(lang=1)]},
+        {**_MINIMAL, "top_crap": [_metric(module=None)]},
+        {**_MINIMAL, "top_crap": [_metric(end_line="9")]},
+        {**_MINIMAL, "top_crap": [_metric(changed="yes")]},
+        {**_MINIMAL, "old_debt": [{"name": "legacy", "file": "old.py", "start_line": 9, "crap": 30, "cc": "2"}]},
+        {**_MINIMAL, "old_debt": [{"name": "legacy", "file": "old.py", "start_line": 9, "crap": 30, "coverage": None}]},
+        {**_MINIMAL, "old_debt": [{"name": "legacy", "file": "old.py", "start_line": 9, "crap": 30, "changed": 1}]},
+        {**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "operator": 1}]},
+        {**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "status": "alive"}]},
+        {**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "status": None}]},
+        {**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "waiver": 1}]},
+        {**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "target": 1}]},
+        {**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "blocking": "no"}]},
+        {**_MINIMAL, "mutation": {"remutated": "app.py::add"}},
+        {**_MINIMAL, "mutation": {"reused": [1]}},
+        {**_MINIMAL, "mutation": {"no_coverage": {"functions": []}}},
         {**_MINIMAL, "tool_versions": []},
         {**_MINIMAL, "dead_code": "nope"},
         {**_MINIMAL, "secrets": "nope"},

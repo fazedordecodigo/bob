@@ -31,7 +31,9 @@ from bob_quality.models import (
     SecretLedger,
     SecurityReport,
     SupplyReport,
+    SurvivorRow,
     TestSmell,
+    TypingJson,
     WaiverRow,
 )
 from bob_quality.mutate import MutationOutcome, focus_with_survivors
@@ -157,7 +159,7 @@ class _Measured:
     cognitive: list[CognitiveFunction] = field(default_factory=list)
     supply: SupplyReport | None = None
     security: SecurityReport | None = None
-    typing: dict[str, object] | None = None
+    typing: TypingJson | None = None
     dead_code: DeadSection | None = None
     memo: SuiteMemo = field(default_factory=lambda: SuiteMemo(False))
 
@@ -301,8 +303,8 @@ def _absorb_rest(
         _record(state, result, code, versions)
         return
     if gate == "typing":
-        result, code, versions, found = run_typing_gate(cwd, config, diff_lines)
-        state.typing = found
+        result, code, versions, typing = run_typing_gate(cwd, config, diff_lines)
+        state.typing = typing
         _record(state, result, code, versions)
         return
     if gate == "secrets":
@@ -369,7 +371,7 @@ def _assemble(
     churn: ChurnSection,
 ) -> Report:
     focus = files_by_risk(measured.metrics, measured.clones, set(diff_lines))
-    survivors: list[dict[str, object]] = []
+    survivors: list[SurvivorRow] = []
     summary = None
     waivers = measured.loaded_waivers
     if measured.mutation is not None:

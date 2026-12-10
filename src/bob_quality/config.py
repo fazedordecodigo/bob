@@ -10,12 +10,12 @@ import yaml
 
 from bob_quality.diff import path_is_excluded
 from bob_quality.messages import DEFAULT_LANGUAGE, LANGUAGES, Language, msg
+from bob_quality.models import SourceLanguage
 from bob_quality.security_scanners import severity_vocabulary
 from bob_quality.yaml_text import parse_yaml
 
 DEFAULT_EXCLUDE = ["tests", "node_modules", "dist"]
 
-SourceLanguage = Literal["python", "typescript"]
 CrapScope = Literal["changed", "all"]
 NewClonesMode = Literal["warn", "fail"]
 
