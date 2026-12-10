@@ -471,17 +471,19 @@ def test_measure_forwards_security_and_assemble_publishes_it(tmp_path: Path, mon
     config = Config()
     diff = {"src/app.py": {1}}
     state = check_mod._measure(
-        tmp_path,
-        config,
-        "main",
-        diff,
-        10.0,
-        None,
+        check_mod._CheckContext(
+            tmp_path,
+            config,
+            "main",
+            diff,
+            10.0,
+            None,
+            tmp_path,
+            None,
+            False,
+            None,
+        ),
         ["security"],
-        tmp_path,
-        None,
-        False,
-        None,
     )
     assert seen["call"] == (tmp_path, config, "main", diff)
     assert state.security is security
@@ -647,33 +649,9 @@ def test_run_check_pins_arguments_and_the_waiver_report(
         return opened
 
     def fake_measure(
-        cwd: Path,
-        measured_config: Config,
-        base: str,
-        diff_lines: dict[str, set[int]],
-        max_crap: float,
-        coverage_file: Path | None,
-        gates: list[str],
-        out_dir: Path,
-        max_workers: int | None,
-        dry_fail: bool,
-        max_new_clones: int | None,
+        context: check_mod._CheckContext, gates: list[str]
     ) -> check_mod._Measured:
-        measures.append(
-            (
-                cwd,
-                measured_config,
-                base,
-                diff_lines,
-                max_crap,
-                coverage_file,
-                gates,
-                out_dir,
-                max_workers,
-                dry_fail,
-                max_new_clones,
-            )
-        )
+        measures.append((context, gates))
         state = check_mod._Measured()
         state.metrics = [
             FunctionMetric(
@@ -721,17 +699,19 @@ def test_run_check_pins_arguments_and_the_waiver_report(
     ]
     assert measures == [
         (
-            tmp_path,
-            config,
-            "origin/main",
-            diff,
-            12.5,
-            coverage,
+            check_mod._CheckContext(
+                cwd=tmp_path,
+                config=config,
+                base="origin/main",
+                diff_lines=diff,
+                max_crap=12.5,
+                coverage_file=coverage,
+                out_dir=out_dir,
+                max_workers=3,
+                dry_fail=False,
+                max_new_clones=None,
+            ),
             list(check_mod.DEFAULT_GATES),
-            out_dir,
-            3,
-            False,
-            None,
         )
     ]
     assert loads == [(tmp_path, "origin/main", "bob check", list(check_mod.DEFAULT_GATES))]
