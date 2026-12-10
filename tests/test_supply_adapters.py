@@ -13,7 +13,7 @@ from bob_quality.adapters.deptry import (
     parse_deptry_json,
     run_deptry,
 )
-from bob_quality.adapters.knip import KnipHit, parse_knip_json, run_knip
+from bob_quality.adapters.knip import KnipHit, knip_command, parse_knip_report, run_knip
 from bob_quality.adapters.manifests import AddedPackage, added_packages
 from bob_quality.adapters.registries import (
     AdvisoriesFound,
@@ -31,6 +31,7 @@ from bob_quality.adapters.registries import (
 from bob_quality.adapters.runner import ProcessExit, ProcessFault
 from bob_quality.diff import changed_lines, normalize_include_root
 from bob_quality.messages import msg, render
+from bob_quality.npm_tools import npm_prefix
 
 RAW = Path(__file__).parent / "fixtures" / "raw"
 VULNS = RAW / "osv"
@@ -104,19 +105,18 @@ def test_run_deptry_has_no_exit_when_the_process_times_out(tmp_path: Path) -> No
     assert render(capture.detail, "en") == "deptry: timed out"
 
 
-def test_parse_knip_json_keeps_unlisted_unresolved_and_a_missing_line() -> None:
-    document = parse_knip_json(KNIP)
+def test_parse_knip_report_keeps_unlisted_unresolved_and_a_missing_line() -> None:
+    document = parse_knip_report(KNIP)
 
-    assert document is not None
     assert document[0].file == "src/app.ts"
-    assert document[0].by_type["unlisted"] == (KnipHit("left-pad", 4, 20),)
+    assert document[0].by_type["unlisted"] == (KnipHit("left-pad", 4),)
     assert document[0].by_type["unresolved"] == (
-        KnipHit("missing-pkg", 8, 1),
-        KnipHit("./local", 9, 1),
+        KnipHit("missing-pkg", 8),
+        KnipHit("./local", 9),
     )
-    assert document[0].by_type["dependencies"] == (KnipHit("unused-dep", 1, 1),)
-    assert document[0].by_type["duplicates"] == (KnipHit("twin", 2, 1),)
-    assert document[1].by_type["unlisted"] == (KnipHit("lodash", None, None),)
+    assert document[0].by_type["dependencies"] == (KnipHit("unused-dep", 1),)
+    assert document[0].by_type["duplicates"] == (KnipHit("twin", 2),)
+    assert document[1].by_type["unlisted"] == (KnipHit("lodash", None),)
 
 
 def test_run_knip_returns_exit_1_without_an_include_filter(tmp_path: Path) -> None:
@@ -124,9 +124,7 @@ def test_run_knip_returns_exit_1_without_an_include_filter(tmp_path: Path) -> No
         assert "knip" in args
         assert "--include" not in args
         assert "--cache" not in args
-        if args[-1] == "--version":
-            return ProcessExit(0, "6.41.0\n", "")
-        assert args[-2:] == ["--reporter", "json"]
+        assert args == knip_command(npm_prefix())
         return ProcessExit(1, KNIP, "")
 
     capture = run_knip(tmp_path, 30, runner, include=("src",), exclude=())
@@ -135,7 +133,7 @@ def test_run_knip_returns_exit_1_without_an_include_filter(tmp_path: Path) -> No
     assert capture.parsed is True
     assert capture.document is not None
     assert capture.document.version == "6.41.0"
-    assert capture.document.files[0].by_type["unlisted"] == (KnipHit("left-pad", 4, 20),)
+    assert capture.document.files[0].by_type["unlisted"] == (KnipHit("left-pad", 4),)
 
 
 @pytest.mark.parametrize(
@@ -179,8 +177,6 @@ def test_run_knip_scopes_the_reported_path_without_following_aliases(
     report = json.dumps({"issues": [{"file": file, "unresolved": [{"name": "left-pad"}]}]})
 
     def runner(args: list[str], cwd: Path, timeout: int) -> ProcessExit:
-        if args[-1] == "--version":
-            return ProcessExit(0, "6.41.0\n", "")
         return ProcessExit(1, report, "")
 
     capture = run_knip(repo, 30, runner, include=include, exclude=exclude)

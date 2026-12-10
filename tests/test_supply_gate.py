@@ -3,6 +3,7 @@ from pathlib import Path
 
 from helpers import _git
 
+from bob_quality.adapters.knip import knip_command
 from bob_quality.adapters.registries import HttpFault, HttpOk
 from bob_quality.adapters.runner import ProcessExit, ProcessFault
 from bob_quality.config import Config
@@ -21,6 +22,7 @@ from bob_quality.models import (
     UnverifiedExistence,
 )
 from bob_quality.report import supply_lines
+from bob_quality.npm_tools import npm_prefix
 from bob_quality.supply import run_supply_gate
 
 _VULNS = Path(__file__).parent / "fixtures" / "raw" / "osv"
@@ -483,9 +485,7 @@ def _python_only():
 
 def _knip(raw: str):
     def runner(args: list[str], cwd: Path, timeout: int) -> ProcessExit:
-        if args[-1] == "--version":
-            return ProcessExit(0, "6.41.0\n", "")
-        assert args[-2:] == ["--reporter", "json"]
+        assert args == knip_command(npm_prefix())
         assert "--include" not in args
         return ProcessExit(1, raw, "")
 
