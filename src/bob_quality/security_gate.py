@@ -231,12 +231,11 @@ def _tool_version(row: Scanner) -> str:
 
 
 def _scan_at(root: Path, config: Config, row: Scanner, baseline: str) -> Measured | Unmeasured:
-    if row.rules_dir is not None and not _rules_ready(root / row.rules_dir):
-        return Unmeasured(row.tool, msg("security.rules_missing"))
-    version = _tool_version(row)
     targets = _targets(root, config.include)
-    if row.ignore_file is not None and _ignore_file_present(root, targets, row.ignore_file):
-        return Unmeasured(row.tool, msg("security.ignore_file", file=row.ignore_file))
+    blocked = _blocked(root, row, targets)
+    if blocked is not None:
+        return Unmeasured(row.tool, blocked)
+    version = _tool_version(row)
     if not targets:
         return Measured(row.tool, version, ())
     with _empty_ini() as ini:
@@ -280,13 +279,17 @@ def _rules_ready(directory: Path) -> bool:
     return False
 
 
+def _blocked(root: Path, row: Scanner, targets: tuple[str, ...]) -> Text | None:
+    if row.rules_dir is not None and not _rules_ready(root / row.rules_dir):
+        return msg("security.rules_missing")
+    if row.ignore_file is not None and _ignore_file_present(root, targets, row.ignore_file):
+        return msg("security.ignore_file", file=row.ignore_file)
+    return None
+
+
 def _ignore_file_present(root: Path, targets: tuple[str, ...], name: str) -> bool:
-    if (root / name).is_file():
-        return True
-    for target in targets:
-        if any(path.is_file() for path in (root / target).rglob(name)):
-            return True
-    return False
+    nested = (path for target in targets for path in (root / target).rglob(name))
+    return (root / name).is_file() or any(path.is_file() for path in nested)
 
 
 def _targets(root: Path, include: tuple[str, ...]) -> tuple[str, ...]:
