@@ -40,6 +40,6 @@ Refinamento compatível, decidido pelo Arquiteto no plano da U5 (`construction/u
 - Caminho do launcher: absoluto e sem `"`, `$`, `` ` ``, `\` ou quebra de linha (o que o `sh` não lê literal entre aspas duplas). Senão, o passo `hook` falha com saída `4` e nada é gravado.
 - Link (mesmo para um hook do bob) e pasta no lugar de `pre-push`: preservados sem leitura, com aviso (ADR 0017).
 - "Difere" inclui o modo: hook do bob com os mesmos bytes e modo ≠ `0755` é regravado.
-- Gravação por `pre-push.tmp-<pid>` na mesma pasta + `os.replace`; o temporário é apagado em qualquer falha.
+- Gravação por `pre-push.tmp-<aleatório>`, criado com `O_EXCL` e `O_NOFOLLOW` na mesma pasta, + `os.replace`; o temporário é apagado em qualquer falha.
 - Hook preservado e `core.hooksPath` aparecem na linha `preservado:` **e** como aviso com a linha a acrescentar (FR5.3).
 - O hook estático `src/bob_quality/hooks/pre-push` fica (caminho manual dos docs, que a U8 atualiza); um teste prende o comando dele ao do template.
