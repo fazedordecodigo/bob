@@ -235,6 +235,8 @@ def _scan_at(root: Path, config: Config, row: Scanner, baseline: str) -> Measure
         return Unmeasured(row.tool, msg("security.rules_missing"))
     version = _tool_version(row)
     targets = _targets(root, config.include)
+    if row.ignore_file is not None and _ignore_file_present(root, targets, row.ignore_file):
+        return Unmeasured(row.tool, msg("security.ignore_file", file=row.ignore_file))
     if not targets:
         return Measured(row.tool, version, ())
     with _empty_ini() as ini:
@@ -274,6 +276,15 @@ def _rules_ready(directory: Path) -> bool:
         return False
     for path in directory.rglob("*"):
         if path.is_file() and path.suffix in {".yml", ".yaml"}:
+            return True
+    return False
+
+
+def _ignore_file_present(root: Path, targets: tuple[str, ...], name: str) -> bool:
+    if (root / name).is_file():
+        return True
+    for target in targets:
+        if any(path.is_file() for path in (root / target).rglob(name)):
             return True
     return False
 

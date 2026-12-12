@@ -178,7 +178,7 @@ O id de waiver `sast:<tool>:<rule>` cobre essa regra no diff inteiro. O id `sast
 
 O Semgrep recebe `--baseline-commit` com o SHA de `git merge-base <base> HEAD`. O scan roda num worktree destacado de `HEAD`, apagado no fim. Uma árvore suja não aborta o gate. As regras são o diretório `.semgrep/` versionado na raiz. Sem um `.yml` ou `.yaml` ali, o Semgrep não inicia e o motivo é `missing rules directory: .semgrep`. Não há id de registry e não há download de regra. `uvx` baixa só o wheel pinado do Semgrep.
 
-O Bandit varre o diretório de trabalho. Um arquivo `.bandit` do projeto não escolhe a severidade. O bob passa `--ini` apontando para um arquivo vazio. `# nosec` e `nosem` permanecem visíveis para o waiver (`--ignore-nosec` e `--disable-nosem`).
+O Bandit varre o diretório de trabalho. Um arquivo `.bandit` do projeto não escolhe a severidade. O bob passa `--ini` apontando para um arquivo vazio. `# nosec` e `nosem` permanecem visíveis para o waiver (`--ignore-nosec` e `--disable-nosem`). Um `.semgrepignore` na raiz do worktree do `HEAD` ou sob uma raiz de include deixa o Semgrep não medido, com o motivo `mova as entradas de .semgrepignore para .bob/waivers.yaml`, antes de o Semgrep ser chamado. O Semgrep também recebe `--x-ignore-semgrepignore-files`.
 
 Se uma linguagem mede e a outra não, um passe vira `warn` com exit `0`. Uma falha permanece `failed` com exit `1`. Se toda linguagem pedida está sem medição, o gate é `not_run`, o exit é `4` e o relatório é gravado. Um exit de ferramenta fora de `0` e `1`, um JSON que não faz parse, ou um binário ausente conta como sem medição. O bob não copia o inteiro da ferramenta.
 

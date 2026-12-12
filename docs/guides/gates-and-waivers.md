@@ -178,7 +178,7 @@ The waiver id `sast:<tool>:<rule>` covers that rule on the whole diff. The id `s
 
 Semgrep receives `--baseline-commit` with the SHA of `git merge-base <base> HEAD`. The scan runs in a detached worktree of `HEAD`, deleted at the end. A dirty tree does not abort the gate. Rules are the committed `.semgrep/` directory at the root. Without a `.yml` or `.yaml` there, Semgrep does not start and the reason is `missing rules directory: .semgrep`. There is no registry id and no rule download. `uvx` downloads only the pinned Semgrep wheel.
 
-Bandit scans the working directory. A project `.bandit` file does not choose the severity. bob passes `--ini` pointing at an empty file. `# nosec` and `nosem` stay visible for the waiver (`--ignore-nosec` and `--disable-nosem`).
+Bandit scans the working directory. A project `.bandit` file does not choose the severity. bob passes `--ini` pointing at an empty file. `# nosec` and `nosem` stay visible for the waiver (`--ignore-nosec` and `--disable-nosem`). A `.semgrepignore` at the root of the `HEAD` worktree or under an include root leaves Semgrep unmeasured, with the reason `move .semgrepignore entries to .bob/waivers.yaml`, before Semgrep is called. Semgrep also receives `--x-ignore-semgrepignore-files`.
 
 If one language measures and the other does not, a pass becomes `warn` with exit `0`. A failure stays `failed` with exit `1`. If every requested language is unmeasured, the gate is `not_run`, the exit is `4`, and the report is written. A tool exit outside `0` and `1`, JSON that does not parse, or a missing binary counts as unmeasured. bob does not copy the tool's integer.
 

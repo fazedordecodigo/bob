@@ -143,6 +143,7 @@ def test_scanner_commands_are_pinned(tmp_path: Path) -> None:
         "--disable-version-check",
         "--metrics=off",
         "--disable-nosem",
+        "--x-ignore-semgrepignore-files",
         "--error",
         "--quiet",
         "--json",

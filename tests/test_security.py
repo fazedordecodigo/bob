@@ -17,6 +17,7 @@ from bob_quality.adapters.bandit import parse_bandit
 from bob_quality.config import load_config
 from bob_quality.models import Fail, OffDiff, Severity, Waived
 from bob_quality.security_gate import FailSeverities, judge, run_security_gate
+from bob_quality.security_scanners import ScanContext, scanners_for
 from bob_quality.waivers import Waiver
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -542,6 +543,55 @@ def test_missing_semgrep_rules_are_unmeasured(tmp_path: Path) -> None:
     assert payload["security"] == {"findings": [], "unmeasured": ["semgrep"]}
     assert "No findings." not in markdown
     assert "missing rules directory: .semgrep" in markdown
+
+
+def _assert_semgrepignore_unmeasured(repo: Path) -> None:
+    result = _check(repo)
+
+    assert result.returncode == 4
+    payload, markdown = _report(repo)
+    assert _gate(payload) == {
+        "name": "security",
+        "status": "not_run",
+        "reason": "move .semgrepignore entries to .bob/waivers.yaml",
+    }
+    assert payload["security"] == {"findings": [], "unmeasured": ["semgrep"]}
+    assert "No findings." not in markdown
+
+
+def test_a_root_semgrepignore_leaves_semgrep_unmeasured(tmp_path: Path) -> None:
+    repo = _init(tmp_path, "typescript")
+    _commit(repo, ".semgrep/rules.yml", RULE, "rules")
+    _commit(repo, "src/app.ts", TS_CLEAN, "clean")
+    _on_branch(repo, "src/app.ts", TS_EVAL)
+    _commit(repo, ".semgrepignore", "src/\n", "hide src")
+
+    _assert_semgrepignore_unmeasured(repo)
+
+
+def test_a_nested_semgrepignore_leaves_semgrep_unmeasured(tmp_path: Path) -> None:
+    repo = _init(tmp_path, "typescript")
+    _commit(repo, ".semgrep/rules.yml", RULE, "rules")
+    _commit(repo, "src/api/run.ts", TS_CLEAN, "clean")
+    _on_branch(repo, "src/api/run.ts", TS_EVAL)
+    _commit(repo, "src/api/.semgrepignore", "run.ts\n", "hide run")
+
+    _assert_semgrepignore_unmeasured(repo)
+
+
+def test_semgrep_does_not_read_semgrepignore_files() -> None:
+    root = Path("/tmp/bob-semgrep-probe")
+    ctx = ScanContext(
+        exclude=(),
+        targets=("src",),
+        merge_base="abc",
+        scan_root=root,
+        empty_ini=root / "empty.ini",
+        suffixes=(".ts",),
+    )
+    (row,) = scanners_for(("typescript",))
+
+    assert "--x-ignore-semgrepignore-files" in row.argv(ctx)
 
 
 def test_a_missing_language_warns_when_another_measured(tmp_path: Path) -> None:
