@@ -196,7 +196,7 @@ def _scan_roots(
     config: Config,
 ) -> tuple[SecretRow, ...] | None:
     config_file = tmp / "scope.toml"
-    config_file.write_text(_scope_toml(config))
+    config_file.write_text(_scope_toml(config, cwd.resolve()))
     ignore_dir = tmp / "ignore"
     ignore_dir.mkdir()
     report = tmp / "gitleaks.json"
@@ -357,10 +357,16 @@ def _child_env() -> dict[str, str]:
     }
 
 
-def _scope_toml(config: Config) -> str:
+def _scope_toml(config: Config, root: Path) -> str:
     names: list[str] = []
     for name in (*config.exclude, ".git", ".bob"):
         if name not in names:
             names.append(name)
-    parts = [f"'''(^|/){re.escape(name)}(/|$)'''" for name in names]
+    # gitleaks matches these against absolute paths; anchor them at the repo root.
+    anchor = _toml_regex(re.escape(root.as_posix().rstrip("/")))
+    parts = [f"'''^{anchor}/(.*/)?{_toml_regex(re.escape(name))}(/|$)'''" for name in names]
     return "[extend]\nuseDefault = true\n[[allowlists]]\npaths = [ " + " , ".join(parts) + " ]\n"
+
+
+def _toml_regex(pattern: str) -> str:
+    return pattern.replace("'", r"\x27")

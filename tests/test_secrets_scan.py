@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +31,7 @@ _PASSED = {
 
 _FAKE = '''
 import json
+import re
 import os
 import sys
 from pathlib import Path
@@ -105,6 +107,7 @@ class Gitleaks:
 
 _BOB_HOME_STUB = '''
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -767,12 +770,13 @@ def test_the_scope_config_escapes_and_dedupes_the_excludes(
     run = run_secrets_gate(repo, Config(exclude=("gen+x", "tests", "gen+x", ".git")), {})
 
     detect = _calls(bin_dir)[1]
+    root = re.escape(repo.resolve().as_posix())
     assert detect["config"] == (
         "[extend]\n"
         "useDefault = true\n"
         "[[allowlists]]\n"
-        r"paths = [ '''(^|/)gen\+x(/|$)''' , '''(^|/)tests(/|$)''' , "
-        r"'''(^|/)\.git(/|$)''' , '''(^|/)\.bob(/|$)''' ]"
+        f"paths = [ '''^{root}/(.*/)?gen\\+x(/|$)''' , '''^{root}/(.*/)?tests(/|$)''' , "
+        f"'''^{root}/(.*/)?\\.git(/|$)''' , '''^{root}/(.*/)?\\.bob(/|$)''' ]"
         "\n"
     )
     assert _seen(run) == _PASSED
