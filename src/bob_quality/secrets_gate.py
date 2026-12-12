@@ -107,7 +107,7 @@ def secret_waiver_id(cwd: Path, out_dir: Path, target: str) -> str:
 
 def _saved_secret(path: Path, target: str) -> tuple[str, int, int] | None:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_bytes())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(payload, dict):

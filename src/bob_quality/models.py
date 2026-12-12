@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Literal, NewType, TypedDict
+from typing import Literal, NewType, TypedDict, cast
 
 from bob_quality.churn import ChurnSection, ChurnUnavailable
 from bob_quality.messages import Text
@@ -20,7 +20,7 @@ class SecretRow:
     file: str
     line: int
     rule_id: str
-    digest: str
+    digest: str = ""
     end_line: int | None = None
 
     def __post_init__(self) -> None:
@@ -31,7 +31,7 @@ class SecretRow:
         return f"{SECRET_PREFIX}{self.rule_id}:{self.file}:{self.line}"
 
     def last_line(self) -> int:
-        return self.line if self.end_line is None else self.end_line
+        return cast(int, self.end_line)
 
     def waiver_id(self) -> str:
         """The report shows `target()`; only `.bob/waivers.yaml` holds the digest."""

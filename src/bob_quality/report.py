@@ -1337,7 +1337,7 @@ def _secret_row(row: dict[str, object], path: Path) -> SecretRow:
     line = _integer(row.get("line"), path)
     rule_id = _text(row.get("rule_id"), path)
     end_line = _integer(row.get("end_line", line), path)
-    secret = SecretRow(file, line, rule_id, "", end_line)
+    secret = SecretRow(file, line, rule_id, end_line=end_line)
     if _text(row.get("waiver_id", secret.target()), path) != secret.target():
         raise _invalid_saved(path)
     return secret
