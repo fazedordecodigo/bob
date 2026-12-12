@@ -147,10 +147,11 @@ def _reason_text(entry: dict[str, object], index: int) -> str:
 
 def _required_text(entry: dict[str, object], key: str, index: int) -> str:
     value = entry.get(key)
+    name = _item_field(index, key)
     if not isinstance(value, str) or not value.strip():
-        raise WaiverError(
-            msg("waiver.field_string", path=_WAIVER_FILE, field=_item_field(index, key))
-        )
+        raise WaiverError(msg("waiver.field_string", path=_WAIVER_FILE, field=name))
+    if not _one_line(value):
+        raise WaiverError(msg("waiver.reason_line", path=_WAIVER_FILE, field=name))
     return value.strip()
 
 

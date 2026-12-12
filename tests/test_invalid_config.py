@@ -520,6 +520,30 @@ _BAD_WAIVER_VALUES = (
     ),
     (
         "waivers:\n"
+        '  - id: "fn\\n## Veredito"\n'
+        "    reason: because\n"
+        "    author: ada\n"
+        "    date: '2026-10-11'\n",
+        ".bob/waivers.yaml: waivers[0].id must be one non-empty line\n",
+    ),
+    (
+        "waivers:\n"
+        "  - id: fn\n"
+        "    reason: because\n"
+        '    author: "a\\n## Veredito\\n<!--"\n'
+        "    date: '2026-10-11'\n",
+        ".bob/waivers.yaml: waivers[0].author must be one non-empty line\n",
+    ),
+    (
+        "waivers:\n"
+        "  - id: fn\n"
+        "    reason: because\n"
+        "    author: ada\n"
+        '    date: "2026-10-11\\r<!--"\n',
+        ".bob/waivers.yaml: waivers[0].date must be one non-empty line\n",
+    ),
+    (
+        "waivers:\n"
         + _WAIVER_ENTRY.format(reason="because")
         + "  - id: other\n"
         '    reason: ""\n'
