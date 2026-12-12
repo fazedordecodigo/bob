@@ -8,7 +8,7 @@ from typing import Any, Callable, Literal, TypeGuard
 
 import yaml
 
-from bob_quality.diff import path_is_excluded
+from bob_quality.diff import is_option_like, path_is_excluded
 from bob_quality.messages import DEFAULT_LANGUAGE, LANGUAGES, Language, msg
 from bob_quality.security_scanners import severity_vocabulary
 from bob_quality.yaml_text import parse_yaml
@@ -45,6 +45,7 @@ _CheckKind = Literal[
     "language",
     "only_true",
     "vocabulary",
+    "revision",
 ]
 _BoundKind = Literal["gt", "at_least", "at_most"]
 _Failure = tuple[str, str, dict[str, object]]
@@ -93,7 +94,7 @@ _SCHEMA = _Node(
     attr="",
     checks=(),
     children=(
-        _Node("base", "base", (_Check("string"),), empty_is_default=True),
+        _Node("base", "base", (_Check("string"), _Check("revision")), empty_is_default=True),
         _Node(
             "language",
             "language",
@@ -671,6 +672,12 @@ def _vocabulary_at(check: _Check, value: list[str] | tuple[str, ...]) -> _Failur
     return None
 
 
+def _revision(check: _Check, value: object) -> _Failure | None:
+    if isinstance(value, str) and not is_option_like(value):
+        return None
+    return ("config.key_revision", "", {})
+
+
 def _language(check: _Check, value: object) -> _Failure | None:
     if value is None:
         return None
@@ -706,6 +713,7 @@ _UNBOUND: dict[_CheckKind, _FailFn] = {
     "language": _language,
     "only_true": _only_true,
     "vocabulary": _vocabulary,
+    "revision": _revision,
 }
 
 

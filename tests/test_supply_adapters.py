@@ -14,7 +14,7 @@ from bob_quality.adapters.deptry import (
     run_deptry,
 )
 from bob_quality.adapters.knip import KnipHit, parse_knip_json, run_knip
-from bob_quality.adapters.manifests import AddedPackage, added_packages
+from bob_quality.adapters.manifests import AddedPackage, _git_show, added_packages
 from bob_quality.adapters.registries import (
     AdvisoriesFound,
     AdvisoriesUndecided,
@@ -431,6 +431,15 @@ def test_probe_advisories_marks_the_whole_batch_when_the_body_is_not_aligned() -
         AdvisoriesUndecided("undecided"),
         AdvisoriesUndecided("timeout"),
     )
+
+
+def test_git_show_reads_an_option_like_base_as_a_revision(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "pyproject.toml").write_text(_PYPROJECT_BASE)
+    _commit(repo, "base")
+
+    assert _git_show(repo, "--output=../escaped", "pyproject.toml") is None
+    assert list(tmp_path.glob("escaped*")) == []
 
 
 def test_added_packages_keeps_a_new_root_pin_and_ignores_a_version_bump(tmp_path: Path) -> None:
