@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from collections.abc import Mapping, Set
+from collections.abc import Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -34,8 +34,27 @@ def current_commit(cwd: Path) -> str:
 
 def changed_lines(cwd: Path, base: str) -> dict[str, set[int]]:
     """Linhas do lado novo por arquivo relativo ao root."""
-    patch = _git(cwd, "diff", "--unified=0", f"{base}...HEAD")
-    return parse_unified_diff(patch)
+    return parse_unified_diff(unified_diff(cwd, f"{base}...HEAD"))
+
+
+def unified_diff(cwd: Path, revisions: str) -> str:
+    """`git diff --unified=0` com saída fixa: texto, sem cor, sem driver externo e sem aspas."""
+    patch = _git_raw(
+        cwd,
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--unified=0",
+        "--text",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-relative",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        revisions,
+    )
+    return os.fsdecode(patch)
 
 
 class ChangedLines(set[int]):
@@ -162,29 +181,83 @@ def parse_unified_diff(patch: str) -> dict[str, set[int]]:
 
 
 def parse_diff_hunks(patch: str) -> dict[str, list[DiffHunk]]:
+    """Hunks por arquivo, lidos pela estrutura do diff.
+
+    Cabeçalhos `+++ ` só valem entre `diff --git` e o primeiro `@@` do arquivo. As linhas de
+    um hunk são consumidas pela contagem declarada no `@@`, então o conteúdo nunca vira
+    cabeçalho.
+    """
     files: dict[str, list[DiffHunk]] = {}
     current: str | None = None
-    for line in patch.splitlines():
-        if line.startswith("+++ "):
-            target = line[4:].strip()
-            if target == "/dev/null":
-                current = None
-                continue
-            if target.startswith("b/"):
-                target = target[2:]
-            current = target
+    in_header = False
+    lines = iter(patch.split("\n"))
+    for line in lines:
+        if line.startswith("diff --git "):
+            current, in_header = None, True
             continue
-        if current is None:
+        if in_header and line.startswith("+++ "):
+            current = _target_path(line[4:])
             continue
         match = FULL_HUNK_RE.match(line)
         if not match:
             continue
-        old_start, old_count, new_start, new_count = match.groups()
-        old = range(int(old_start), int(old_start) + int(old_count or "1"))
-        anchor = int(new_start)
-        new = range(anchor, anchor + int(new_count or "1"))
+        in_header = False
+        old_start, old_count, new_start, new_count = (int(group or "1") for group in match.groups())
+        _skip_hunk_body(lines, old_count, new_count)
+        if current is None:
+            continue
+        old = range(old_start, old_start + old_count)
+        new = range(new_start, new_start + new_count)
         files.setdefault(current, []).append(DiffHunk(old, new))
     return files
+
+
+def _skip_hunk_body(lines: Iterator[str], old: int, new: int) -> None:
+    while old > 0 or new > 0:
+        line = next(lines, None)
+        if line is None:
+            return
+        marker = line[:1]
+        if marker in ("", " "):
+            old, new = old - 1, new - 1
+        elif marker == "-":
+            old -= 1
+        elif marker == "+":
+            new -= 1
+
+
+def _target_path(raw: str) -> str | None:
+    target = raw.removesuffix("\t")
+    if target.startswith('"'):
+        target = unquote_c_path(target)
+    if target == "/dev/null":
+        return None
+    return target.removeprefix("b/")
+
+
+_C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def unquote_c_path(quoted: str) -> str:
+    """Desfaz o quoting C do Git (`"caf\\303\\251.py"` → `café.py`)."""
+    body = quoted[1:-1] if len(quoted) >= 2 and quoted.endswith('"') else quoted[1:]
+    raw = bytearray()
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char != "\\" or index + 1 >= len(body):
+            raw += os.fsencode(char)
+            index += 1
+            continue
+        escaped = body[index + 1]
+        octal = body[index + 1 : index + 4]
+        if len(octal) == 3 and all(digit in "01234567" for digit in octal):
+            raw.append(int(octal, 8) & 0xFF)
+            index += 4
+            continue
+        raw += bytes([_C_ESCAPES[escaped]]) if escaped in _C_ESCAPES else os.fsencode(escaped)
+        index += 2
+    return os.fsdecode(bytes(raw))
 
 
 def function_is_changed(file: str, start: int, end: int, lines: dict[str, set[int]]) -> bool:

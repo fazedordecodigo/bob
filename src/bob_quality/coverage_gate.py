@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -453,18 +454,22 @@ def _write_patch(cwd: Path, base: str, dest: Path) -> None:
             "diff.noprefix=no",
             "-c",
             "diff.mnemonicprefix=no",
+            "-c",
+            "core.quotePath=false",
             "diff",
+            "--text",
             "--no-color",
             "--no-ext-diff",
+            "--no-textconv",
+            "--no-relative",
             "--unified=0",
             f"{base}...HEAD",
         ],
         cwd=cwd,
         capture_output=True,
-        text=True,
         stdin=subprocess.DEVNULL,
     )
     if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout).strip()
+        detail = os.fsdecode(completed.stderr or completed.stdout).strip()
         raise ToolError(detail or msg("coverage.unreadable"))
-    dest.write_text(completed.stdout)
+    dest.write_text(completed.stdout.decode("utf-8", "replace"), encoding="utf-8")
