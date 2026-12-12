@@ -151,5 +151,29 @@ def test_a_target_path_with_a_space_drops_the_trailing_tab() -> None:
 
 
 def test_unquote_c_path_handles_the_git_escapes() -> None:
-    assert unquote_c_path('"b/a\\tb\\n\\"c\\\\d"') == 'b/a\tb\n"c\\d'
+    assert unquote_c_path('"\\a\\b\\t\\n\\v\\f\\r\\"\\\\"') == '\a\b\t\n\v\f\r"\\'
     assert unquote_c_path('"b/relat\\303\\263rio.py"') == "b/relatório.py"
+    assert unquote_c_path('"b/\\001x\\177"') == "b/\x01x\x7f"
+
+
+def test_a_truncated_hunk_keeps_what_it_declared() -> None:
+    patch = "diff --git a/x.py b/x.py\n+++ b/x.py\n@@ -1,0 +1,3 @@\n+a"
+
+    assert parse_unified_diff(patch) == {"x.py": {1, 2, 3}}
+
+
+def test_an_empty_line_inside_a_hunk_counts_as_context() -> None:
+    patch = (
+        "diff --git a/x.py b/x.py\n"
+        "+++ b/x.py\n"
+        "@@ -1,2 +1,3 @@\n"
+        "\n"
+        "+++ /dev/null\n"
+        " b\n"
+        "@@ -9 +10 @@\n"
+        "-old\n"
+        "\\ No newline at end of file\n"
+        "+new\n"
+    )
+
+    assert parse_unified_diff(patch) == {"x.py": {1, 2, 3, 10}}

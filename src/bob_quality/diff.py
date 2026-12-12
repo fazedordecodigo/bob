@@ -235,29 +235,20 @@ def _target_path(raw: str) -> str | None:
     return target.removeprefix("b/")
 
 
-_C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+_C_ESCAPES = {b"a": 7, b"b": 8, b"t": 9, b"n": 10, b"v": 11, b"f": 12, b"r": 13}
+_C_ESCAPE_RE = re.compile(rb"\\([0-7]{3}|.)", re.DOTALL)
 
 
 def unquote_c_path(quoted: str) -> str:
     """Desfaz o quoting C do Git (`"caf\\303\\251.py"` → `café.py`)."""
-    body = quoted[1:-1] if len(quoted) >= 2 and quoted.endswith('"') else quoted[1:]
-    raw = bytearray()
-    index = 0
-    while index < len(body):
-        char = body[index]
-        if char != "\\" or index + 1 >= len(body):
-            raw += os.fsencode(char)
-            index += 1
-            continue
-        escaped = body[index + 1]
-        octal = body[index + 1 : index + 4]
-        if len(octal) == 3 and all(digit in "01234567" for digit in octal):
-            raw.append(int(octal, 8) & 0xFF)
-            index += 4
-            continue
-        raw += bytes([_C_ESCAPES[escaped]]) if escaped in _C_ESCAPES else os.fsencode(escaped)
-        index += 2
-    return os.fsdecode(bytes(raw))
+    return os.fsdecode(_C_ESCAPE_RE.sub(_c_escape, os.fsencode(quoted[1:-1])))
+
+
+def _c_escape(match: re.Match[bytes]) -> bytes:
+    token = match.group(1)
+    if len(token) == 3:
+        return bytes([int(token, 8)])
+    return bytes([_C_ESCAPES.get(token, token[0])])
 
 
 def function_is_changed(file: str, start: int, end: int, lines: dict[str, set[int]]) -> bool:
