@@ -29,7 +29,7 @@ O workflow roda em dois casos.
 - Um push na `main` que altera `website/**` ou `docs/**`. Um commit que altera só o arquivo do workflow não publica. Dispare-o a partir da `main`.
 - `workflow_dispatch` na `main`. O input `ref` é opcional e só escolhe a árvore a construir. Vazio constrói o commit da `main` em que o workflow roda.
 
-O job de build tem `contents: read`. O checkout usa `persist-credentials: false` e faz checkout de `inputs.ref` quando ele está definido, senão de `github.sha`. Ele instala o Node `22.18.0` e em seguida roda `npm ci`, `npm run build` e `npm test` em `website/`. O artefato do Pages é `website/build`.
+O job de build tem `contents: read`. Ele falha se a execução não estiver em `refs/heads/main`. O checkout usa `persist-credentials: false` e `fetch-depth: 0`. O job resolve `inputs.ref` (ou `github.sha`, quando vazio) para um commit e falha se esse commit não for ancestral do commit da `main` em que a execução roda (`git merge-base --is-ancestor`). O head de um pull request, outra branch ou uma tag fora da `main` não é construído. Ele instala o Node `22.18.0` e em seguida roda `npm ci`, `npm run build` e `npm test` em `website/`. O artefato do Pages é `website/build`.
 
 O job de deploy depende do job de build. O token dele tem `pages: write` e `id-token: write`, e nada mais. Ele roda no ambiente `github-pages`. Os passos são `actions/configure-pages` (`enablement: false`), `actions/deploy-pages` e depois a verificação de saúde. As três actions de Pages são as actions oficiais `actions/*`, pinadas por SHA de commit.
 
@@ -73,7 +73,7 @@ Tempo esperado: cerca de 5 minutos do push até a verificação de saúde passar
 gh workflow run pages.yml --repo fazedordecodigo/bob --ref main -f ref=<commit-sha>
 ```
 
-Alvo: o workflow roda na `main`. `<commit-sha>` é só a árvore a construir, e ela ainda precisa conter `website/` e `docs/`. Omita `-f ref=` para construir a ponta da `main`.
+Alvo: o workflow roda na `main`. `<commit-sha>` é só a árvore a construir. Ele precisa ser um commit que já está na `main`, e a árvore ainda precisa conter `website/` e `docs/`. Omita `-f ref=` para construir a ponta da `main`.
 
 Tempo esperado: cerca de 5 minutos, ou cerca de 7 minutos quando a verificação de saúde usa todas as tentativas.
 
