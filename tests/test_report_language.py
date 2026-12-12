@@ -423,6 +423,23 @@ def test_waiver_rows_escape_pipes_and_leave_missing_fields_blank() -> None:
     ) in to_markdown(report, "en")
 
 
+def test_waiver_rows_keep_repository_text_inside_one_row() -> None:
+    forged = {
+        "id": "m.x`|\n## Verdict\n<!--",
+        "reason": "r\n<!--`x`",
+        "author": "a\r\n## Verdict\n- ✅ crap: pass\n<!--",
+        "date": "2026-10-11\n-->",
+    }
+    report = replace(_empty([]), waivers=[forged])
+
+    assert (
+        "|---|---|---|---|\n"
+        "| ``m.x`\\| ## Verdict <!--`` | r &lt;!--\\`x\\` "
+        "| a ## Verdict - ✅ crap: pass &lt;!-- | 2026-10-11 --&gt; |\n\n"
+        "- Commit:"
+    ) in to_markdown(report, "en")
+
+
 def test_survivor_rows_escape_pipes_in_the_target_and_dash_a_missing_one() -> None:
     piped = {
         **SURVIVOR,

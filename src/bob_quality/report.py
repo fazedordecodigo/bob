@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import date
 from pathlib import Path
 from typing import get_args
@@ -348,10 +349,11 @@ def _waiver_section(waivers: list[WaiverRow]) -> list[Text]:
     lines.append(msg("report.waiver_header"))
     lines.append("|---|---|---|---|")
     for item in waivers:
-        reason = str(item.get("reason") or "").replace("|", "\\|")
-        lines.append(
-            f"| `{item.get('id', '')}` | {reason} | {item.get('author', '')} | {item.get('date', '')} |"
-        )
+        target = _md_code(item.get("id", ""))
+        reason = _md_text(item.get("reason", ""))
+        author = _md_text(item.get("author", ""))
+        when = _md_text(item.get("date", ""))
+        lines.append(f"| {target} | {reason} | {author} | {when} |")
     lines.append("")
     return lines
 
@@ -608,6 +610,30 @@ def _finding_row(item: dict[str, object]) -> str:
     waiver = _cell(item.get("waiver_id"))
     disposition = _cell(item.get("disposition"))
     return f"| `{file}` | {item.get('line')} | `{code}` | {disposition} | `{waiver}` |"
+
+
+_MD_TEXT_ESCAPES = str.maketrans(
+    {"\\": "\\\\", "|": "\\|", "`": "\\`", "<": "&lt;", ">": "&gt;"}
+)
+
+
+def _md_line(value: object) -> str:
+    return " ".join(str(value).splitlines()).strip()
+
+
+def _md_text(value: object) -> str:
+    """Valor do repositório numa célula de tabela: uma linha, sem pipe, crase nem HTML."""
+    return _md_line(value).translate(_MD_TEXT_ESCAPES)
+
+
+def _md_code(value: object) -> str:
+    """Valor do repositório num code span de célula: a cerca é maior que toda sequência de crases."""
+    text = _md_line(value).replace("|", "\\|")
+    if not text:
+        return "``"
+    fence = "`" * (max((len(run) for run in re.findall("`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
 
 
 def _cell(value: object) -> str:
