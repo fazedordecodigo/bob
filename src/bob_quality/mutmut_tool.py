@@ -22,7 +22,12 @@ def pytest_exit_code(cwd: Path) -> int:
     """Roda a suíte uma vez. Devolve o exit code do pytest, sem transformar falha em erro de ferramenta."""
     env = _clean_env()
     try:
-        completed = run_suite([sys.executable, "-m", "pytest", "-q"], cwd, env, timeout=900)
+        completed = run_suite(
+            [sys.executable, "-m", "pytest", "-q"],
+            cwd,
+            env,
+            timeout=900,
+        )
     except subprocess.TimeoutExpired as exc:
         raise ToolError(msg("mutmut.baseline_timeout")) from exc
     return completed.returncode

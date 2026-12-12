@@ -64,7 +64,7 @@ def run_suite(
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
-        preexec_fn=_DIE_WITH_PARENT,
+        preexec_fn=_die_with_parent_hook(),
     ) as process:
         try:
             stdout, stderr = process.communicate(timeout=timeout)
@@ -85,7 +85,7 @@ def _die_with_parent_hook() -> Callable[[], None] | None:
     if not sys.platform.startswith("linux"):
         return None
     try:
-        prctl = ctypes.CDLL(None, use_errno=True).prctl
+        prctl = ctypes.CDLL(None).prctl
     except (OSError, AttributeError):
         return None
     sigkill = int(signal.SIGKILL)
@@ -96,16 +96,14 @@ def _die_with_parent_hook() -> Callable[[], None] | None:
     return hook
 
 
-_DIE_WITH_PARENT = _die_with_parent_hook()
+_CAN_KILL_GROUP = hasattr(os, "killpg") and hasattr(signal, "SIGKILL")
 
 
 def _kill_group(pgid: int) -> None:
-    killpg = getattr(os, "killpg", None)
-    sigkill = getattr(signal, "SIGKILL", None)
-    if killpg is None or sigkill is None:
+    if not _CAN_KILL_GROUP:
         return
     try:
-        killpg(pgid, sigkill)
+        os.killpg(pgid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         return
 

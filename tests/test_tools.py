@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -127,6 +128,58 @@ def _alive(pid: int) -> bool:
         # O processo pode sumir entre abrir e ler o arquivo (ESRCH).
         return False
     return "\nState:\tZ" not in status
+
+
+def test_run_suite_runs_in_cwd_and_returns_its_args(tmp_path: Path) -> None:
+    args = [sys.executable, "-c", "import os; print(os.getcwd())"]
+
+    completed = run_suite(args, tmp_path, dict(os.environ), timeout=30)
+
+    assert completed.args == args
+    assert Path(completed.stdout.strip()).resolve() == tmp_path.resolve()
+
+
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="precisa de /proc")
+def test_run_suite_never_hands_bob_stdin_to_the_suite() -> None:
+    read_end, write_end = os.pipe()
+    saved = os.dup(0)
+    os.dup2(read_end, 0)
+    try:
+        completed = run_suite(
+            [sys.executable, "-c", "import os; print(os.readlink('/proc/self/fd/0'))"],
+            None,
+            dict(os.environ),
+            timeout=30,
+        )
+    finally:
+        os.dup2(saved, 0)
+        for fd in (saved, read_end, write_end):
+            os.close(fd)
+
+    assert completed.stdout == "/dev/null\n"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG é do Linux")
+def test_run_suite_child_is_marked_to_die_with_bob() -> None:
+    script = (
+        "import ctypes\n"
+        "sig = ctypes.c_int(0)\n"
+        "ctypes.CDLL(None).prctl(2, ctypes.byref(sig))\n"
+        "print(sig.value)\n"
+    )
+
+    completed = run_suite([sys.executable, "-c", script], None, dict(os.environ), timeout=30)
+
+    assert completed.stdout == f"{int(signal.SIGKILL)}\n"
+
+
+def test_run_suite_timeout_kills_the_suite(tmp_path: Path) -> None:
+    started = time.monotonic()
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_suite([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, dict(os.environ), timeout=0.5)
+
+    assert time.monotonic() - started < 30
 
 
 @pytest.mark.skipif(not Path("/proc").is_dir(), reason="precisa de /proc")
