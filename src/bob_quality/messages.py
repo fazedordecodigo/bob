@@ -201,6 +201,7 @@ _EN: dict[str, str] = {
         "no survivor matches {target}: copy file::function or a Target from the last mutation report"
     ),
     "waiver.duplicate_id": "{path}: {field} repeats {earlier}",
+    "waiver.secret_unreadable": "cannot read the lines of {target}: run bob check again",
     "coverage.invalid_json": "invalid coverage.json",
     "coverage.no_files": "coverage.json without a files key",
     "coverage.invalid_entry": "invalid entry for {path}",
@@ -682,6 +683,7 @@ _PT_BR: dict[str, str] = {
         " copie arquivo::função ou um Alvo do último relatório de mutação"
     ),
     "waiver.duplicate_id": "{path}: {field} repete {earlier}",
+    "waiver.secret_unreadable": "não foi possível ler as linhas de {target}: rode o bob check de novo",
     "coverage.invalid_json": "coverage.json inválido",
     "coverage.no_files": "coverage.json sem chave files",
     "coverage.invalid_entry": "entrada inválida para {path}",

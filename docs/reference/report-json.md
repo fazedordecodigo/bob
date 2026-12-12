@@ -30,8 +30,8 @@ Optional fields, omitted when that gate did not produce them:
 | `supply` | the gate measured | `measured`, `skipped`, `findings` |
 | `diff_coverage` | at least one language measured | per-language percents and `uncovered` rows of `file` and `line` |
 | `typing` | the gate was requested | `absent`, `checkers`, `findings` |
-| `secrets` | the gate measured | blocking findings, each with `file`, `line`, `rule_id`, and `waiver_id` |
-| `secrets_waived` | the gate measured | waived findings, each with `file`, `line`, `rule_id`, `waiver_id`, `in_diff`, and `reason` |
+| `secrets` | the gate measured | blocking findings, each with `file`, `line`, `end_line`, `rule_id`, and `waiver_id`, the `secret:<rule>:<file>:<line>` target for `bob waive`; a report written before `end_line` and `waiver_id` still loads |
+| `secrets_waived` | the gate measured | waived findings, each with `file`, `line`, `end_line`, `rule_id`, `waiver_id`, `in_diff`, and `reason` |
 | `cognitive` | the gate was requested | `file`, `name`, `start_line`, `end_line`, `score`, `language`, `waiver_id` |
 | `dead_code` | the gate was requested | `symbols`, each with `file`, `line`, `name`, `kind`, `language`, `confidence`, `waiver`. `kind` stays English |
 | `security` | the gate was requested | `findings` and `unmeasured`. A finding has `tool`, `rule`, `file`, `line`, `end_line`, `severity`, `disposition`, and `waiver`. Disposition is `fail`, `warn`, `waived`, or `off_diff` |

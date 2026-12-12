@@ -77,7 +77,6 @@ from bob_quality.test_smells import waiver_id
 JSON_LANGUAGE: Language = "en"
 _VULTURE_KIND: dict[str, VultureKind] = {kind: kind for kind in get_args(VultureKind)}
 _KNIP_KIND: dict[str, KnipKind] = {kind: kind for kind in get_args(KnipKind)}
-_SECRET_DIGEST = re.compile(r"[0-9a-f]{12}")
 
 GATE_MARK: dict[GateStatus, str] = {
     "passed": "✅",
@@ -675,7 +674,7 @@ def _secret_table(rows: tuple[SecretRow, ...]) -> list[Text]:
 
 
 def _secret_table_row(row: SecretRow) -> str:
-    return f"| `{row.waiver_id()}` | {row.file} | {row.line} | {row.rule_id} |"
+    return f"| `{row.target()}` | {row.file} | {row.line} | {row.rule_id} |"
 
 
 def _waived_secret_table(items: tuple[WaivedSecret, ...]) -> list[Text]:
@@ -688,7 +687,7 @@ def _waived_secret_table_row(item: WaivedSecret) -> Text:
     row = item.row
     return msg(
         "report.secrets_waived_row",
-        target=row.waiver_id(),
+        target=row.target(),
         file=row.file,
         line=row.line,
         rule=row.rule_id,
@@ -701,8 +700,9 @@ def secret_row(row: SecretRow) -> dict[str, object]:
     return {
         "file": row.file,
         "line": row.line,
+        "end_line": row.last_line(),
         "rule_id": row.rule_id,
-        "waiver_id": row.waiver_id(),
+        "waiver_id": row.target(),
     }
 
 
@@ -1332,15 +1332,15 @@ def _secrets(payload: dict[str, object], path: Path) -> SecretLedger | None:
 
 
 def _secret_row(row: dict[str, object], path: Path) -> SecretRow:
+    """A v1 report written before `end_line` and `waiver_id` still loads."""
     file = _text(row.get("file"), path)
     line = _integer(row.get("line"), path)
     rule_id = _text(row.get("rule_id"), path)
-    waiver_id = _text(row.get("waiver_id"), path)
-    prefix = SecretRow(file, line, rule_id, "").waiver_id()
-    digest = waiver_id.removeprefix(prefix)
-    if not waiver_id.startswith(prefix) or _SECRET_DIGEST.fullmatch(digest) is None:
+    end_line = _integer(row.get("end_line", line), path)
+    secret = SecretRow(file, line, rule_id, "", end_line)
+    if _text(row.get("waiver_id", secret.target()), path) != secret.target():
         raise _invalid_saved(path)
-    return SecretRow(file, line, rule_id, digest)
+    return secret
 
 
 def _waived_secret(row: dict[str, object], path: Path) -> WaivedSecret:

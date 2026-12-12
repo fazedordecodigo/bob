@@ -337,12 +337,13 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["file", "line", "rule_id", "waiver_id"],
+        "required": ["file", "line", "rule_id"],
         "properties": {
           "file": { "type": "string" },
           "line": { "type": "integer", "minimum": 1 },
+          "end_line": { "type": "integer", "minimum": 1 },
           "rule_id": { "type": "string" },
-          "waiver_id": { "type": "string", "pattern": "^secret:.+:[0-9a-f]{12}$" }
+          "waiver_id": { "type": "string", "pattern": "^secret:.+:[1-9][0-9]*$" }
         }
       }
     },
@@ -351,12 +352,13 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["file", "line", "rule_id", "waiver_id", "in_diff", "reason"],
+        "required": ["file", "line", "end_line", "rule_id", "waiver_id", "in_diff", "reason"],
         "properties": {
           "file": { "type": "string" },
           "line": { "type": "integer", "minimum": 1 },
+          "end_line": { "type": "integer", "minimum": 1 },
           "rule_id": { "type": "string" },
-          "waiver_id": { "type": "string", "pattern": "^secret:.+:[0-9a-f]{12}$" },
+          "waiver_id": { "type": "string", "pattern": "^secret:.+:[1-9][0-9]*$" },
           "in_diff": { "type": "boolean" },
           "reason": { "type": "string" }
         }

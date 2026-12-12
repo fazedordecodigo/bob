@@ -30,8 +30,8 @@ Campos opcionais, omitidos quando aquele gate não os produziu:
 | `supply` | o gate mediu | `measured`, `skipped`, `findings` |
 | `diff_coverage` | pelo menos uma linguagem mediu | percentuais por linguagem e linhas `uncovered` de `file` e `line` |
 | `typing` | o gate foi pedido | `absent`, `checkers`, `findings` |
-| `secrets` | o gate mediu | achados que bloqueiam, cada um com `file`, `line`, `rule_id` e `waiver_id` |
-| `secrets_waived` | o gate mediu | achados dispensados, cada um com `file`, `line`, `rule_id`, `waiver_id`, `in_diff` e `reason` |
+| `secrets` | o gate mediu | achados que bloqueiam, cada um com `file`, `line`, `end_line`, `rule_id` e `waiver_id`, o alvo `secret:<rule>:<file>:<line>` do `bob waive`; um relatório gravado antes de `end_line` e `waiver_id` ainda carrega |
+| `secrets_waived` | o gate mediu | achados dispensados, cada um com `file`, `line`, `end_line`, `rule_id`, `waiver_id`, `in_diff` e `reason` |
 | `cognitive` | o gate foi pedido | `file`, `name`, `start_line`, `end_line`, `score`, `language`, `waiver_id` |
 | `dead_code` | o gate foi pedido | `symbols`, cada um com `file`, `line`, `name`, `kind`, `language`, `confidence`, `waiver`. `kind` permanece em inglês |
 | `security` | o gate foi pedido | `findings` e `unmeasured`. Um achado tem `tool`, `rule`, `file`, `line`, `end_line`, `severity`, `disposition` e `waiver`. Disposition é `fail`, `warn`, `waived` ou `off_diff` |

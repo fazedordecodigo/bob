@@ -516,7 +516,7 @@ def _secret(**overrides: object) -> dict[str, object]:
     }
     row.update(overrides)
     row.setdefault(
-        "waiver_id", f"secret:{row['rule_id']}:{row['file']}:{row['line']}:0123456789ab"
+        "waiver_id", f"secret:{row['rule_id']}:{row['file']}:{row['line']}"
     )
     return row
 
@@ -661,22 +661,35 @@ def test_report_renders_saved_secrets(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert "\n\n## Secrets\n\n| Target | File | Line | Rule |\n|---|---|---:|---|\n" in markdown
     assert (
-        "| `secret:aws-access-token:src/app.py:12:0123456789ab` | src/app.py | 12 | aws-access-token |"
+        "| `secret:aws-access-token:src/app.py:12` | src/app.py | 12 | aws-access-token |"
         in markdown
     )
     assert (
-        "| `secret:generic-api-key:src/old.py:2:0123456789ab` | src/old.py | 2 | generic-api-key |"
+        "| `secret:generic-api-key:src/old.py:2` | src/old.py | 2 | generic-api-key |"
         in markdown
     )
     assert "\n\nWaived; does not block.\n\n" in markdown
     assert (
-        "| `secret:aws-access-token:src/app.py:13:0123456789ab` | src/app.py | 13 "
+        "| `secret:aws-access-token:src/app.py:13` | src/app.py | 13 "
         "| aws-access-token | outside the diff | placeholder |"
     ) in markdown
     assert (
-        "| `secret:aws-access-token:src/app.py:14:0123456789ab` | src/app.py | 14 "
+        "| `secret:aws-access-token:src/app.py:14` | src/app.py | 14 "
         "| aws-access-token | changed line | fixture |"
     ) in markdown
+
+
+def test_report_renders_a_v1_secret_row_without_end_line_or_waiver_id(tmp_path: Path) -> None:
+    payload = {**_MINIMAL, "exit_code": 1}
+    payload["gates"] = [{"name": "secrets", "status": "failed", "reason": "1 new secret in the diff"}]
+    payload["secrets"] = [{"file": "src/app.py", "line": 12, "rule_id": "aws-access-token"}]
+    _save(tmp_path, payload)
+
+    result = _invoke(tmp_path, "report")
+    markdown = (tmp_path / ".bob" / "report.md").read_text()
+
+    assert result.returncode == 1, result.stderr
+    assert "| `secret:aws-access-token:src/app.py:12` | src/app.py | 12 | aws-access-token |" in markdown
 
 
 def test_report_renders_saved_security_and_types(tmp_path: Path) -> None:
@@ -1180,8 +1193,11 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
         {**_MINIMAL, "secrets": [_secret(line="12")]},
         {**_MINIMAL, "secrets": [_secret(file=1)]},
         {**_MINIMAL, "secrets": [_secret(rule_id=1)]},
-        {**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:12")]},
-        {**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:13:0123456789ab")]},
+        {**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:12:0123456789ab")]},
+        {**_MINIMAL, "secrets": [_secret(end_line="12")]},
+        {**_MINIMAL, "secrets": [_secret(end_line=11)]},
+        {**_MINIMAL, "secrets": [], "secrets_waived": [{**_secret(end_line=11), "in_diff": True, "reason": "x"}]},
+        {**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:13")]},
         {**_MINIMAL, "secrets": [_secret(waiver_id=1)]},
         {**_MINIMAL, "secrets": [_secret(waiver_id="0123456789ab")]},
         {**_MINIMAL, "secrets": [], "secrets_waived": "nope"},

@@ -67,7 +67,7 @@ O comando grava estes campos:
 
 Um `--reason` ausente, um motivo vazio ou um motivo com quebra de linha sai com `4`. Essa mensagem segue o idioma da saída. Um id que já aparece uma vez é substituído e o comando sai com `0`. Um arquivo que já contém duas linhas com um id sai com `4` e os bytes permanecem.
 
-Para outros gates, passe o id completo, conforme [Gates e waivers](gates-and-waivers.md). Os prefixos aceitos são `cognitive:`, `coverage:`, `tests:`, `supply:`, `sast:`, `typing:`, `secret:` e `dead:`. O comando confere o prefixo, não se o id casa com um achado; esses ids não exigem uma execução de mutação. Um id que não casa com nada deixa o achado sem waiver.
+Para outros gates, passe o id completo, conforme [Gates e waivers](gates-and-waivers.md). Os prefixos aceitos são `cognitive:`, `coverage:`, `tests:`, `supply:`, `sast:`, `typing:`, `secret:` e `dead:`. O comando confere o prefixo, não se o id casa com um achado; esses ids não exigem uma execução de mutação. Um id que não casa com nada deixa o achado sem waiver. Um alvo `secret:` listado em `.bob/report.json` ganha o digest do conteúdo no fim, conforme [Gates e waivers](gates-and-waivers.md).
 
 Um `waivers.yaml` que é YAML válido com o formato errado sai com `4`. O stderr em inglês nomeia `.bob/waivers.yaml` e o campo, como em `.bob/waivers.yaml: waivers[0].reason must be a string`. Um erro de sintaxe YAML nomeia o arquivo e o erro do parser. Uma chave repetida nomeia a chave e a linha, como em `invalid YAML in .bob/waivers.yaml: found duplicate key 'id' on line 3`. A execução não grava `report.md` nem `report.json`, e o arquivo permanece como está. `check`, `doctor`, `waive` e `report` compartilham este preflight, inclusive quando `--lang` é `pt-BR`.
 

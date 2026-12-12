@@ -698,7 +698,7 @@ def test_end_line_widens_the_digest(
 
     digest = secret_digest((repo / "src" / "a.py").read_bytes(), 2, 4)
     assert digest is not None
-    assert run.ledger == SecretLedger(blocking=(SecretRow("src/a.py", 2, _AWS, digest),))
+    assert run.ledger == SecretLedger(blocking=(SecretRow("src/a.py", 2, _AWS, digest, 4),))
 
 
 def test_duplicate_findings_collapse_and_rows_sort(

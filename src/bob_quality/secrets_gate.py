@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeGuard
 
 from bob_quality import user_dirs
 from bob_quality.config import Config
@@ -81,10 +82,61 @@ def secret_digest(content: bytes, start: int, end: int) -> str | None:
     return hashlib.sha256(text).hexdigest()[:_DIGEST_LENGTH]
 
 
+def secret_waiver_id(cwd: Path, out_dir: Path, target: str) -> str:
+    """Append the digest of the current lines to a target from the last report.
+
+    The report shows only `secret:<rule>:<file>:<line>`, so a reader without the
+    file cannot check a guessed credential against it.
+    """
+    wanted = target.strip()
+    row = _saved_secret(out_dir / "report.json", wanted)
+    if row is None:
+        return target
+    file, start, end = row
+    try:
+        digest = _line_digest(cwd / file, start, end)
+    except GitleaksParseError:
+        raise WaiverError(msg("waiver.secret_unreadable", target=wanted)) from None
+    return f"{wanted}:{digest}"
+
+
+def _saved_secret(path: Path, target: str) -> tuple[str, int, int] | None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    for row in (*_saved_rows(payload, "secrets"), *_saved_rows(payload, "secrets_waived")):
+        if row.get("waiver_id") == target:
+            return _saved_position(row)
+    return None
+
+
+def _saved_rows(payload: dict[str, object], key: str) -> list[dict[str, object]]:
+    rows = payload.get(key)
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _saved_position(row: dict[str, object]) -> tuple[str, int, int] | None:
+    file = row.get("file")
+    start = row.get("line")
+    end = row.get("end_line", start)
+    if not isinstance(file, str) or not _is_line(start) or not _is_line(end):
+        return None
+    return file, start, end
+
+
+def _is_line(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _deduped(findings: tuple[SecretRow, ...]) -> tuple[SecretRow, ...]:
     chosen: dict[str, SecretRow] = {}
     for row in findings:
-        chosen.setdefault(row.waiver_id(), row)
+        chosen.setdefault(row.target(), row)
     return tuple(sorted(chosen.values(), key=lambda row: (row.file, row.line, row.rule_id)))
 
 
@@ -327,8 +379,8 @@ def _finding_row(item: object, cwd: Path) -> SecretRow | None:
     if start is None:
         return None
     shown = _repo_file(file_name, cwd)
-    digest = _line_digest(cwd / shown, start, _end_line(item, start))
-    return SecretRow(shown, start, rule_id, digest)
+    end = _end_line(item, start)
+    return SecretRow(shown, start, rule_id, _line_digest(cwd / shown, start, end), end)
 
 
 def _end_line(item: dict[str, object], start: int) -> int:
