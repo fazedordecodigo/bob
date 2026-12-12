@@ -472,4 +472,4 @@ def _write_patch(cwd: Path, base: str, dest: Path) -> None:
     if completed.returncode != 0:
         detail = os.fsdecode(completed.stderr or completed.stdout).strip()
         raise ToolError(detail or msg("coverage.unreadable"))
-    dest.write_text(completed.stdout.decode("utf-8", "replace"), encoding="utf-8")
+    dest.write_bytes(completed.stdout.decode(errors="replace").encode())

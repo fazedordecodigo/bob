@@ -50,7 +50,6 @@ def unified_diff(cwd: Path, revisions: str) -> str:
         "--no-ext-diff",
         "--no-textconv",
         "--no-relative",
-        "--src-prefix=a/",
         "--dst-prefix=b/",
         revisions,
     )
@@ -183,47 +182,30 @@ def parse_unified_diff(patch: str) -> dict[str, set[int]]:
 def parse_diff_hunks(patch: str) -> dict[str, list[DiffHunk]]:
     """Hunks por arquivo, lidos pela estrutura do diff.
 
-    Cabeçalhos `+++ ` só valem entre `diff --git` e o primeiro `@@` do arquivo. As linhas de
-    um hunk são consumidas pela contagem declarada no `@@`, então o conteúdo nunca vira
-    cabeçalho.
+    O alvo vem do primeiro `+++ ` depois de `diff --git`, antes do primeiro `@@`. Depois dele,
+    toda linha de conteúdo começa com ` `, `-`, `+` ou `\\`, então nunca vira cabeçalho nem
+    abre um hunk.
     """
     files: dict[str, list[DiffHunk]] = {}
     current: str | None = None
-    in_header = False
     lines = iter(patch.split("\n"))
     for line in lines:
         if line.startswith("diff --git "):
-            current, in_header = None, True
-            continue
-        if in_header and line.startswith("+++ "):
-            current = _target_path(line[4:])
-            continue
-        match = FULL_HUNK_RE.match(line)
-        if not match:
-            continue
-        in_header = False
-        old_start, old_count, new_start, new_count = (int(group or "1") for group in match.groups())
-        _skip_hunk_body(lines, old_count, new_count)
-        if current is None:
-            continue
-        old = range(old_start, old_start + old_count)
-        new = range(new_start, new_start + new_count)
-        files.setdefault(current, []).append(DiffHunk(old, new))
+            current = _file_target(lines)
+        elif (match := FULL_HUNK_RE.match(line)) and current is not None:
+            counts = (int(group or "1") for group in match.groups())
+            old_start, old_count, new_start, new_count = counts
+            old = range(old_start, old_start + old_count)
+            new = range(new_start, new_start + new_count)
+            files.setdefault(current, []).append(DiffHunk(old, new))
     return files
 
 
-def _skip_hunk_body(lines: Iterator[str], old: int, new: int) -> None:
-    while old > 0 or new > 0:
-        line = next(lines, None)
-        if line is None:
-            return
-        marker = line[:1]
-        if marker in ("", " "):
-            old, new = old - 1, new - 1
-        elif marker == "-":
-            old -= 1
-        elif marker == "+":
-            new -= 1
+def _file_target(lines: Iterator[str]) -> str | None:
+    for line in lines:
+        if line.startswith("+++ "):
+            return _target_path(line[4:])
+    return None
 
 
 def _target_path(raw: str) -> str | None:

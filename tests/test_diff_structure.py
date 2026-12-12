@@ -5,6 +5,9 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
+from bob_quality import diff
 from bob_quality.coverage_gate import _write_patch
 from bob_quality.diff import changed_lines, parse_diff_hunks, parse_unified_diff, unquote_c_path
 from bob_quality.mutation_scope import mutation_lines
@@ -112,6 +115,24 @@ def test_the_parser_ignores_header_lookalikes_inside_a_hunk() -> None:
     assert [hunk.new for hunk in parse_diff_hunks(patch)["x.py"]] == [range(2, 4), range(7, 8)]
 
 
+def test_a_file_without_hunks_does_not_take_the_next_file_lines() -> None:
+    patch = (
+        "diff --git a/m.sh b/m.sh\n"
+        "old mode 100644\n"
+        "new mode 100755\n"
+        "diff --git a/x.py b/x.py\n"
+        "--- a/x.py\n"
+        "+++ b/x.py\n"
+        "@@ -0,0 +1 @@\n"
+        "+x\n"
+        "diff --git a/n.sh b/n.sh\n"
+        "old mode 100644\n"
+        "new mode 100755\n"
+    )
+
+    assert parse_unified_diff(patch) == {"x.py": {1}}
+
+
 def test_a_header_outside_a_file_section_is_ignored() -> None:
     patch = "+++ b/ghost.py\n@@ -0,0 +1 @@\n+x\n"
 
@@ -162,7 +183,7 @@ def test_a_truncated_hunk_keeps_what_it_declared() -> None:
     assert parse_unified_diff(patch) == {"x.py": {1, 2, 3}}
 
 
-def test_an_empty_line_inside_a_hunk_counts_as_context() -> None:
+def test_lines_after_the_first_hunk_never_become_a_header() -> None:
     patch = (
         "diff --git a/x.py b/x.py\n"
         "+++ b/x.py\n"
@@ -177,3 +198,30 @@ def test_an_empty_line_inside_a_hunk_counts_as_context() -> None:
     )
 
     assert parse_unified_diff(patch) == {"x.py": {1, 2, 3, 10}}
+
+
+def test_unified_diff_pins_the_git_output(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_git_raw(cwd: Path, *args: str) -> bytes:
+        calls.append(args)
+        return "+++ b/relatório.py\n".encode()
+
+    monkeypatch.setattr(diff, "_git_raw", fake_git_raw)
+
+    assert diff.unified_diff(tmp_path, "main...HEAD") == "+++ b/relatório.py\n"
+    assert calls == [
+        (
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--unified=0",
+            "--text",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-relative",
+            "--dst-prefix=b/",
+            "main...HEAD",
+        )
+    ]
