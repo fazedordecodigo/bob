@@ -101,14 +101,19 @@ def test_empty_include_uses_the_working_directory(tmp_path: Path) -> None:
 
 
 def test_suite_env_drops_the_runner_command_files(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"):
+    command_files = ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STATE", "GITHUB_STEP_SUMMARY")
+    for name in command_files:
         monkeypatch.setenv(name, f"/tmp/{name}")
     monkeypatch.setenv("PYTEST_ADDOPTS", "-x")
     monkeypatch.setenv("GITHUB_REPOSITORY", "fazedordecodigo/bob")
+    monkeypatch.setenv("KEEP_ME", "yes")
 
     env = suite_env(frozenset({"GITHUB_REPOSITORY"}))
 
-    assert not {key for key in env if key.startswith("GITHUB_") or key.startswith("PYTEST_")}
+    assert not set(command_files) & set(env)
+    assert "GITHUB_REPOSITORY" not in env
+    assert not any(key.startswith("PYTEST_") for key in env)
+    assert env["KEEP_ME"] == "yes"
 
 
 def _alive(pid: int) -> bool:
