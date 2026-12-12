@@ -29,6 +29,28 @@ _SEMGREP_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 _MEASURED = frozenset({0, 1})
 SEMGREP_VERSION = "1.180.0"
 SEMGREP_RUNNER = "uvx"
+SEMGREP_BUILTIN_EXCLUDE = (
+    ".git",
+    ".svn",
+    "_darcs",
+    "build/",
+    "vendor/",
+    "dist/",
+    "*.min.js",
+    ".env/",
+    ".tox/",
+    "node_modules/",
+    ".npm/",
+    ".yarn/",
+    ".venv/",
+    "_opam/",
+    "_build/",
+    "_cargo/",
+    "test/",
+    "tests/",
+    "testsuite/",
+    "*_test.go",
+)
 
 
 @dataclass(frozen=True)
@@ -126,7 +148,7 @@ def _semgrep_argv(ctx: ScanContext) -> list[str]:
         "--config",
         str(ctx.scan_root / ".semgrep"),
     ]
-    for item in ctx.exclude:
+    for item in (*ctx.exclude, *SEMGREP_BUILTIN_EXCLUDE):
         argv.extend(["--exclude", item])
     for suffix in ctx.suffixes:
         argv.extend(["--include", f"*{suffix}"])

@@ -157,6 +157,32 @@ def test_scanner_commands_are_pinned(tmp_path: Path) -> None:
         "node_modules",
         "--exclude",
         "dist",
+        *[
+            arg
+            for pattern in (
+                ".git",
+                ".svn",
+                "_darcs",
+                "build/",
+                "vendor/",
+                "dist/",
+                "*.min.js",
+                ".env/",
+                ".tox/",
+                "node_modules/",
+                ".npm/",
+                ".yarn/",
+                ".venv/",
+                "_opam/",
+                "_build/",
+                "_cargo/",
+                "test/",
+                "tests/",
+                "testsuite/",
+                "*_test.go",
+            )
+            for arg in ("--exclude", pattern)
+        ],
         "--include",
         "*.ts",
         "--include",

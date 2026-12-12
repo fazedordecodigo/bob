@@ -594,6 +594,22 @@ def test_semgrep_does_not_read_semgrepignore_files() -> None:
     assert "--x-ignore-semgrepignore-files" in row.argv(ctx)
 
 
+def test_semgrep_keeps_its_builtin_exclusions(tmp_path: Path) -> None:
+    repo = _init(tmp_path, "typescript")
+    _commit(repo, ".semgrep/rules.yml", RULE, "rules")
+    _commit(repo, "src/vendor/lib.ts", TS_CLEAN, "vendored")
+    _commit(repo, "src/bundle.min.js", "export const ready = 1;\n", "bundle")
+    _on_branch(repo, "src/vendor/lib.ts", TS_EVAL)
+    _commit(repo, "src/bundle.min.js", "eval(code);\n", "rebuild bundle")
+
+    result = _check(repo)
+
+    assert result.returncode == 0
+    payload, _ = _report(repo)
+    assert _gate(payload) == {"name": "security", "status": "passed", "reason": None}
+    assert _findings(payload) == []
+
+
 def test_a_missing_language_warns_when_another_measured(tmp_path: Path) -> None:
     repo = _init(tmp_path, "python, typescript")
     _commit(repo, "src/app.py", "def ready():\n    return 1\n", "ready")
