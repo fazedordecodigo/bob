@@ -268,7 +268,7 @@ class _ShowState:
 
 def _parse_show(raw: str) -> tuple[str, int, str]:
     state = _ShowState()
-    for line in raw.splitlines():
+    for line in raw.split("\n"):
         _consume_show_line(state, line)
     return state.file, state.change_line, _operator(state.removed, state.added)
 

@@ -245,6 +245,29 @@ def test_show_joins_every_changed_line_and_reads_headers_only_between_hunks() ->
     assert mutant.operator == "left ; right ; keep -> one ; two ; keep2"
 
 
+def test_show_splits_records_only_on_newline_like_mutmut() -> None:
+    show = "\n".join(
+        [
+            "--- src/app/bump.py",
+            "+++ src/app/bump.py",
+            "@@ -1,3 +1,3 @@",
+            " def bump(x=2):",
+            " # antes\u2028depois",
+            "-return x + 1",
+            "+return x - 1",
+        ]
+    )
+
+    mutant = mutants_from_raw(
+        "    app.bump.x_bump__mutmut_1: survived\n",
+        {"app.bump.x_bump__mutmut_1": show},
+    )[0]
+
+    assert mutant.file == "src/app/bump.py"
+    assert mutant.line == 3
+    assert mutant.operator == "return x + 1 -> return x - 1"
+
+
 def test_show_reads_a_removed_line_starting_with_dashes_as_part_of_the_hunk() -> None:
     show = "\n".join(
         [
