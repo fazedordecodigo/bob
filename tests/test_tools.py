@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from bob_quality.tools import PythonStarted, ToolError, _coverage_rc, _ensure_combined, _run
+from bob_quality.tools import (
+    PythonStarted,
+    ToolError,
+    _coverage_rc,
+    _ensure_combined,
+    _run,
+    run_suite,
+    suite_env,
+)
 from helpers import in_both
 
 
@@ -88,3 +98,44 @@ def test_empty_include_uses_the_working_directory(tmp_path: Path) -> None:
     assert "data_file = " + str(tmp_path / "coverage.data") in text
     assert "    " + str(tmp_path.resolve()) in text
     assert "XX" not in text
+
+
+def test_suite_env_drops_the_runner_command_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STATE", "GITHUB_STEP_SUMMARY"):
+        monkeypatch.setenv(name, f"/tmp/{name}")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-x")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "fazedordecodigo/bob")
+
+    env = suite_env(frozenset({"GITHUB_REPOSITORY"}))
+
+    assert not {key for key in env if key.startswith("GITHUB_") or key.startswith("PYTEST_")}
+
+
+def _alive(pid: int) -> bool:
+    try:
+        status = Path(f"/proc/{pid}/status").read_text()
+    except FileNotFoundError:
+        return False
+    return "\nState:\tZ" not in status
+
+
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="precisa de /proc")
+def test_run_suite_kills_processes_left_behind_by_the_suite(tmp_path: Path) -> None:
+    pid_file = tmp_path / "orphan.pid"
+    script = (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+        " stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        "print('done')\n"
+    )
+
+    completed = run_suite([sys.executable, "-c", script], tmp_path, dict(os.environ), timeout=30)
+
+    assert completed.returncode == 0
+    assert completed.stdout == "done\n"
+    orphan = int(pid_file.read_text())
+    deadline = time.monotonic() + 5
+    while _alive(orphan) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(orphan)
