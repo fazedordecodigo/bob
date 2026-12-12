@@ -123,7 +123,8 @@ def test_suite_env_drops_the_runner_command_files(monkeypatch: pytest.MonkeyPatc
 def _alive(pid: int) -> bool:
     try:
         status = Path(f"/proc/{pid}/status").read_text()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
+        # O processo pode sumir entre abrir e ler o arquivo (ESRCH).
         return False
     return "\nState:\tZ" not in status
 
