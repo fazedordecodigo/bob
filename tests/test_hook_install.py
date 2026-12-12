@@ -3,6 +3,7 @@
 import os
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -332,10 +333,14 @@ def test_write_error_leaves_no_temporary(
     def boom(*_args: object, **_kwargs: object) -> None:
         raise OSError(28, "boom")
 
+    def closing_boom(fd: int, *_args: object, **_kwargs: object) -> None:
+        os.close(fd)
+        boom()
+
     if target == "write_bytes":
-        monkeypatch.setattr(Path, "write_bytes", boom)
+        monkeypatch.setattr(hook_install.os, "fdopen", closing_boom)
     elif target == "chmod":
-        monkeypatch.setattr(hook_install.os, "chmod", boom)
+        monkeypatch.setattr(hook_install.os, "fchmod", boom)
     else:
         monkeypatch.setattr(hook_install.os, "replace", boom)
     with pytest.raises(OSError, match="boom"):
@@ -359,7 +364,28 @@ def test_temporary_is_next_to_the_hook(
     monkeypatch.setattr(hook_install.os, "replace", wrapped)
     install_hook(repo, BOB)
 
-    assert seen == [(dest.with_name(f"pre-push.tmp-{os.getpid()}"), dest)]
+    assert len(seen) == 1
+    src, dst = seen[0]
+    assert dst == dest
+    assert isinstance(src, Path)
+    assert src.parent == dest.parent
+    assert src.name.startswith("pre-push.tmp-")
+    assert src.name != f"pre-push.tmp-{os.getpid()}"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks POSIX")
+def test_a_planted_temporary_link_is_not_followed(tmp_path: Path) -> None:
+    repo = _repo(tmp_path / "repo")
+    dest = repo / ".git" / "hooks" / "pre-push"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    victim = tmp_path / "victim"
+    victim.write_text("original\n")
+    planted = dest.with_name(f"pre-push.tmp-{os.getpid()}")
+    os.symlink(victim, planted)
+    install_hook(repo, BOB)
+    assert victim.read_text() == "original\n"
+    assert dest.is_file() and not dest.is_symlink()
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o755
 
 
 @pytest.mark.parametrize(

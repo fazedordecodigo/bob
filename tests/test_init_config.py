@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -85,8 +86,9 @@ def test_render_config_is_the_ct7_text(include: tuple[str, ...], rendered: str) 
     ("item", "expected"),
     [
         ("app_1.x-y", "app_1.x-y"),
-        ("módulo", "módulo"),
-        ("a b", "a b"),
+        ("módulo", '"módulo"'),
+        ("a b", '"a b"'),
+        ("$(touch x)", '"$(touch x)"'),
         ("true", '"true"'),
         ("1.0", '"1.0"'),
         ("a,b", '"a,b"'),
@@ -212,7 +214,7 @@ def test_non_ascii_folder_names_are_read(repo: Path) -> None:
     _git(repo, "add", "módulo/a.py")
     assert write_default_config(repo) == ConfigResult("created", ("módulo",))
     text = (repo / "bob.yaml").read_text(encoding="utf-8")
-    assert "  include: [módulo]\n" in text
+    assert '  include: ["módulo"]\n' in text
 
 
 @pytest.mark.parametrize("kind", ["file", "link", "dir"])
@@ -255,14 +257,12 @@ def test_validates_the_temporary_file_before_renaming(
 
     monkeypatch.setattr(init_config, "load_config", spy)
     write_default_config(repo)
-    assert seen == [
-        (
-            repo / f"bob.yaml.tmp-{os.getpid()}",
-            repo,
-            render_config(("src",)),
-            False,
-        )
-    ]
+    assert len(seen) == 1
+    path, cwd, text, published = seen[0]
+    assert path.parent == repo
+    assert path.name.startswith("bob.yaml.tmp-")
+    assert path.name != f"bob.yaml.tmp-{os.getpid()}"
+    assert (cwd, text, published) == (repo, render_config(("src",)), False)
     assert (repo / "bob.yaml").is_file()
     assert _temps(repo) == []
 
@@ -302,10 +302,11 @@ def test_write_error_leaves_no_temporary(
 ) -> None:
     _write(repo, "src/a.py")
 
-    def boom(_self: Path, _data: bytes) -> None:
+    def boom(fd: int, *_args: object, **_kwargs: object) -> None:
+        os.close(fd)
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(Path, "write_bytes", boom)
+    monkeypatch.setattr(init_config.os, "fdopen", boom)
     with pytest.raises(PermissionError):
         write_default_config(repo)
     assert not (repo / "bob.yaml").exists()
@@ -382,3 +383,18 @@ def test_quote_passes_ensure_ascii_false(monkeypatch: pytest.MonkeyPatch) -> Non
     assert len(seen) == 1
     assert seen[0]["ensure_ascii"] is False
     assert text.splitlines()[3] == '  include: ["true"]'
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks POSIX")
+def test_a_planted_temporary_link_is_not_followed(repo: Path, tmp_path: Path) -> None:
+    _write(repo, "src/a.py")
+    victim = tmp_path / "victim"
+    victim.write_text("original\n")
+    planted = repo / f"bob.yaml.tmp-{os.getpid()}"
+    os.symlink(victim, planted)
+    write_default_config(repo)
+    assert victim.read_text() == "original\n"
+    assert planted.is_symlink()
+    target = repo / "bob.yaml"
+    assert target.is_file() and not target.is_symlink()
+    assert target.read_text(encoding="utf-8") == render_config(("src",))

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from bob_quality.exclusive_file import create_exclusive
 from bob_quality.messages import msg
 from bob_quality.tools import ToolError
 
@@ -125,10 +126,11 @@ def _current(dest: Path, text: bytes) -> bool:
 
 
 def _write(dest: Path, text: bytes) -> None:
-    tmp = dest.with_name(f"pre-push.tmp-{os.getpid()}")
+    fd, tmp = create_exclusive(dest.parent, "pre-push.tmp-")
     try:
-        tmp.write_bytes(text)
-        os.chmod(tmp, _MODE)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(text)
+            os.fchmod(handle.fileno(), _MODE)
         os.replace(tmp, dest)
     except BaseException:
         tmp.unlink(missing_ok=True)
