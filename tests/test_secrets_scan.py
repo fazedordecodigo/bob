@@ -12,7 +12,7 @@ import pytest
 
 from bob_quality.config import Config
 from bob_quality.models import SecretLedger, SecretRow
-from bob_quality.secrets_gate import SecretsRun, run_secrets_gate
+from bob_quality.secrets_gate import SecretsRun, _scope_toml, run_secrets_gate
 from helpers import in_both
 
 _UNREADABLE = (
@@ -803,6 +803,19 @@ def test_the_scope_config_keeps_quotes_in_the_root_out_of_the_toml_string(
         "\n"
     )
     assert _seen(run) == _PASSED
+
+
+def test_the_scope_config_anchors_a_repo_at_the_filesystem_root() -> None:
+    text = _scope_toml(Config(exclude=("tests",)), Path("/"))
+
+    assert text == (
+        "[extend]\n"
+        "useDefault = true\n"
+        "[[allowlists]]\n"
+        "paths = [ '''^/(.*/)?tests(/|$)''' , '''^/(.*/)?\\.git(/|$)''' , "
+        "'''^/(.*/)?\\.bob(/|$)''' ]\n"
+    )
+    assert re.search(r"^/(.*/)?tests(/|$)", "/src/tests/fixture.py")
 
 
 def test_gitleaks_runs_without_the_config_and_pytest_env(
