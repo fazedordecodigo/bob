@@ -207,9 +207,9 @@ Measured exits are mypy `0` and `1`, pyright `0` and `1`, and tsc `0`, `1`, and 
 
 `bob check --gates secrets`. It runs `gitleaks detect --no-git` with gitleaks 8.30.1 on the `paths.include` roots.
 
-A secret on a new diff line, with no waiver, leaves the gate `failed` and exits `1`. The waiver id is the whole string `secret:<rule>:<file>:<line>`. The id does not carry the secret value. The report lists the file, the line, and the rule id. It does not print the secret. Raw gitleaks output stays outside `.bob/`.
+A secret on a new diff line, with no waiver, leaves the gate `failed` and exits `1`. The waiver id is the whole string `secret:<rule>:<file>:<line>:<digest>`. `<digest>` is the first 12 hex characters of the SHA-256 of the text of the flagged lines, from gitleaks `StartLine` to `EndLine`. Any change to that text, a new credential on the same line included, gives a new id, so the old waiver stops matching and the row is a new finding. Copy the id from the report's Target column. The id does not carry the secret value. The report lists the file, the line, and the rule id. It does not print the secret. Raw gitleaks output stays outside `.bob/`.
 
-A finding off the diff appears in the Markdown and does not change the exit. A waived finding is in neither list.
+A finding off the diff appears in the Markdown and does not change the exit. A waived finding does not change the exit either. It appears under `Waived; does not block.` with its waiver reason and whether it is on a changed line, and in the JSON field `secrets_waived`.
 
 The `secrets` key is an empty mapping. It does not turn the gate on. A `.gitleaksignore` file under an include root leaves the gate `not_run` and exits `4`, before the binary is called. Those entries belong in `.bob/waivers.yaml`.
 

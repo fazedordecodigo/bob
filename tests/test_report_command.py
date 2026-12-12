@@ -515,6 +515,9 @@ def _secret(**overrides: object) -> dict[str, object]:
         "rule_id": "aws-access-token",
     }
     row.update(overrides)
+    row.setdefault(
+        "waiver_id", f"secret:{row['rule_id']}:{row['file']}:{row['line']}:0123456789ab"
+    )
     return row
 
 
@@ -646,6 +649,10 @@ def test_report_renders_saved_secrets(tmp_path: Path) -> None:
         _secret(),
         _secret(file="src/old.py", line=2, rule_id="generic-api-key"),
     ]
+    payload["secrets_waived"] = [
+        {**_secret(line=13), "in_diff": False, "reason": "placeholder"},
+        {**_secret(line=14), "in_diff": True, "reason": "fixture"},
+    ]
     _save(tmp_path, payload)
 
     result = _invoke(tmp_path, "report")
@@ -653,8 +660,23 @@ def test_report_renders_saved_secrets(tmp_path: Path) -> None:
 
     assert result.returncode == 0
     assert "\n\n## Secrets\n\n| Target | File | Line | Rule |\n|---|---|---:|---|\n" in markdown
-    assert "| `secret:aws-access-token:src/app.py:12` | src/app.py | 12 | aws-access-token |" in markdown
-    assert "| `secret:generic-api-key:src/old.py:2` | src/old.py | 2 | generic-api-key |" in markdown
+    assert (
+        "| `secret:aws-access-token:src/app.py:12:0123456789ab` | src/app.py | 12 | aws-access-token |"
+        in markdown
+    )
+    assert (
+        "| `secret:generic-api-key:src/old.py:2:0123456789ab` | src/old.py | 2 | generic-api-key |"
+        in markdown
+    )
+    assert "\n\nWaived; does not block.\n\n" in markdown
+    assert (
+        "| `secret:aws-access-token:src/app.py:13:0123456789ab` | src/app.py | 13 "
+        "| aws-access-token | outside the diff | placeholder |"
+    ) in markdown
+    assert (
+        "| `secret:aws-access-token:src/app.py:14:0123456789ab` | src/app.py | 14 "
+        "| aws-access-token | changed line | fixture |"
+    ) in markdown
 
 
 def test_report_renders_saved_security_and_types(tmp_path: Path) -> None:
@@ -1158,6 +1180,16 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
         {**_MINIMAL, "secrets": [_secret(line="12")]},
         {**_MINIMAL, "secrets": [_secret(file=1)]},
         {**_MINIMAL, "secrets": [_secret(rule_id=1)]},
+        {**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:12")]},
+        {**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:13:0123456789ab")]},
+        {**_MINIMAL, "secrets": [_secret(waiver_id=1)]},
+        {**_MINIMAL, "secrets": [_secret(waiver_id="0123456789ab")]},
+        {**_MINIMAL, "secrets": [], "secrets_waived": "nope"},
+        {**_MINIMAL, "secrets": [], "secrets_waived": [{**_secret(waiver_id="secret:x"), "in_diff": True, "reason": "x"}]},
+        {**_MINIMAL, "secrets": [], "secrets_waived": [_secret()]},
+        {**_MINIMAL, "secrets": [], "secrets_waived": [{**_secret(), "in_diff": 1, "reason": "x"}]},
+        {**_MINIMAL, "secrets": [], "secrets_waived": [{**_secret(), "in_diff": True, "reason": 1}]},
+        {**_MINIMAL, "secrets": [_secret()], "secrets_waived": [{**_secret(), "in_diff": True, "reason": "x"}]},
         {
             **_MINIMAL,
             "secrets": [

@@ -337,11 +337,28 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["file", "line", "rule_id"],
+        "required": ["file", "line", "rule_id", "waiver_id"],
         "properties": {
           "file": { "type": "string" },
           "line": { "type": "integer", "minimum": 1 },
-          "rule_id": { "type": "string" }
+          "rule_id": { "type": "string" },
+          "waiver_id": { "type": "string", "pattern": "^secret:.+:[0-9a-f]{12}$" }
+        }
+      }
+    },
+    "secrets_waived": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "rule_id", "waiver_id", "in_diff", "reason"],
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "rule_id": { "type": "string" },
+          "waiver_id": { "type": "string", "pattern": "^secret:.+:[0-9a-f]{12}$" },
+          "in_diff": { "type": "boolean" },
+          "reason": { "type": "string" }
         }
       }
     },

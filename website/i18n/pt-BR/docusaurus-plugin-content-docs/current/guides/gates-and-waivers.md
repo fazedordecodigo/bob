@@ -207,9 +207,9 @@ Os exits medidos são mypy `0` e `1`, pyright `0` e `1`, e tsc `0`, `1` e `2`. m
 
 `bob check --gates secrets`. Ele roda `gitleaks detect --no-git` com gitleaks 8.30.1 nas raízes de `paths.include`.
 
-Um segredo numa linha nova do diff, sem waiver, deixa o gate `failed` e sai com `1`. O id do waiver é a string inteira `secret:<rule>:<file>:<line>`. O id não carrega o valor do segredo. O relatório lista o arquivo, a linha e o id da regra. Ele não imprime o segredo. A saída bruta do gitleaks fica fora de `.bob/`.
+Um segredo numa linha nova do diff, sem waiver, deixa o gate `failed` e sai com `1`. O id do waiver é a string inteira `secret:<rule>:<file>:<line>:<digest>`. `<digest>` são os 12 primeiros caracteres hexadecimais do SHA-256 do texto das linhas apontadas, do `StartLine` ao `EndLine` do gitleaks. Qualquer mudança nesse texto, inclusive uma credencial nova na mesma linha, gera um id novo, então o waiver antigo deixa de casar e a linha vira achado novo. Copie o id da coluna Alvo do relatório. O id não carrega o valor do segredo. O relatório lista o arquivo, a linha e o id da regra. Ele não imprime o segredo. A saída bruta do gitleaks fica fora de `.bob/`.
 
-Um achado fora do diff aparece no Markdown e não muda o exit. Um achado com waiver não está em nenhuma das duas listas.
+Um achado fora do diff aparece no Markdown e não muda o exit. Um achado com waiver também não muda o exit. Ele aparece sob `Waived; does not block.` com o motivo do waiver e se está numa linha alterada, e no campo JSON `secrets_waived`.
 
 A chave `secrets` é um mapeamento vazio. Ela não liga o gate. Um arquivo `.gitleaksignore` sob uma raiz de include deixa o gate `not_run` e sai com `4`, antes de o binário ser chamado. Essas entradas pertencem a `.bob/waivers.yaml`.
 
