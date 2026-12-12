@@ -136,12 +136,19 @@ def _smell_field(report: Report) -> dict[str, object]:
     return {"test_smells": [smell_row(smell) for smell in report.test_smells]}
 
 
+def _secrets_fields(report: Report) -> dict[str, object]:
+    if report.secrets is None:
+        return {}
+    return {
+        "secrets": [secret_row(row) for row in report.secrets.blocking],
+        "secrets_waived": [waived_secret_row(item) for item in report.secrets.waived],
+    }
+
+
 def _json_tail(payload: dict[str, object], report: Report) -> None:
     if report.typing is not None:
         payload["typing"] = report.typing
-    if report.secrets is not None:
-        payload["secrets"] = [secret_row(row) for row in report.secrets.blocking]
-        payload["secrets_waived"] = [waived_secret_row(item) for item in report.secrets.waived]
+    payload.update(_secrets_fields(report))
     if _cognitive_requested(report):
         payload["cognitive"] = [cognitive_row(item) for item in report.cognitive]
     if report.dead_code is not None:
