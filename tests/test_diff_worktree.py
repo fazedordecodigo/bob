@@ -341,10 +341,14 @@ def test_changed_lines_puts_the_base_after_end_of_options(
         calls.append(args)
         return ""
 
+    def spy_git_raw(cwd: Path, *args: str) -> bytes:
+        calls.append(args)
+        return b""
+
     monkeypatch.setattr(diff, "_git", spy_git)
+    monkeypatch.setattr(diff, "_git_raw", spy_git_raw)
 
     assert changed_lines(tmp_path, "main") == {}
-    assert calls == [
-        ("rev-parse", "--verify", "--quiet", "--end-of-options", "main^{commit}"),
-        ("diff", "--unified=0", "--end-of-options", "main...HEAD"),
-    ]
+    assert calls[0] == ("rev-parse", "--verify", "--quiet", "--end-of-options", "main^{commit}")
+    assert calls[1][-2:] == ("--end-of-options", "main...HEAD")
+    assert len(calls) == 2

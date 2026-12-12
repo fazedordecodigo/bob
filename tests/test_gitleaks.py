@@ -185,7 +185,9 @@ def server() -> Iterator[_Server]:
     httpd.routes = {}
     httpd.requests = []
     httpd.daemon_threads = True
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     thread.start()
     httpd.base = f"http://127.0.0.1:{httpd.server_address[1]}"
     try:
