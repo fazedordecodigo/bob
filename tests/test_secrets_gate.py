@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
@@ -136,6 +137,7 @@ def test_secret_digest_follows_the_line_text() -> None:
     assert secret_digest(b"line\n" + content, 3, 3) == first
     assert secret_digest(content, 1, 1) == secret_digest(b"a = 1\n", 1, 1)
     assert secret_digest(content, 2, 3) != first
+    assert secret_digest(content, 2, 3) == hashlib.sha256(b"token = 'x'\nb = 2").hexdigest()[:12]
     assert secret_digest(content, 0, 1) is None
     assert secret_digest(content, 2, 1) is None
     assert secret_digest(content, 5, 5) is None

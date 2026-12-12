@@ -334,7 +334,7 @@ def _finding_row(item: object, cwd: Path) -> SecretRow | None:
 def _end_line(item: dict[str, object], start: int) -> int:
     end = item.get("EndLine", start)
     if isinstance(end, bool) or not isinstance(end, int):
-        raise GitleaksParseError(msg("secrets.unreadable"))
+        raise GitleaksParseError
     return max(end, start)
 
 
@@ -342,10 +342,10 @@ def _line_digest(path: Path, start: int, end: int) -> str:
     try:
         content = path.read_bytes()
     except OSError:
-        raise GitleaksParseError(msg("secrets.unreadable")) from None
+        raise GitleaksParseError from None
     digest = secret_digest(content, start, end)
     if digest is None:
-        raise GitleaksParseError(msg("secrets.unreadable"))
+        raise GitleaksParseError
     return digest
 
 

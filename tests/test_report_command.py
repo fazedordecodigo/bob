@@ -651,6 +651,7 @@ def test_report_renders_saved_secrets(tmp_path: Path) -> None:
     ]
     payload["secrets_waived"] = [
         {**_secret(line=13), "in_diff": False, "reason": "placeholder"},
+        {**_secret(line=14), "in_diff": True, "reason": "fixture"},
     ]
     _save(tmp_path, payload)
 
@@ -671,6 +672,10 @@ def test_report_renders_saved_secrets(tmp_path: Path) -> None:
     assert (
         "| `secret:aws-access-token:src/app.py:13:0123456789ab` | src/app.py | 13 "
         "| aws-access-token | outside the diff | placeholder |"
+    ) in markdown
+    assert (
+        "| `secret:aws-access-token:src/app.py:14:0123456789ab` | src/app.py | 14 "
+        "| aws-access-token | changed line | fixture |"
     ) in markdown
 
 
@@ -1178,6 +1183,9 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
         {**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:12")]},
         {**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:13:0123456789ab")]},
         {**_MINIMAL, "secrets": [_secret(waiver_id=1)]},
+        {**_MINIMAL, "secrets": [_secret(waiver_id="0123456789ab")]},
+        {**_MINIMAL, "secrets": [], "secrets_waived": "nope"},
+        {**_MINIMAL, "secrets": [], "secrets_waived": [{**_secret(waiver_id="secret:x"), "in_diff": True, "reason": "x"}]},
         {**_MINIMAL, "secrets": [], "secrets_waived": [_secret()]},
         {**_MINIMAL, "secrets": [], "secrets_waived": [{**_secret(), "in_diff": 1, "reason": "x"}]},
         {**_MINIMAL, "secrets": [], "secrets_waived": [{**_secret(), "in_diff": True, "reason": 1}]},
