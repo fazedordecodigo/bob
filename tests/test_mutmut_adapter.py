@@ -218,7 +218,7 @@ def test_show_reads_a_column_zero_edit_and_a_backslash_line() -> None:
     assert mutant.operator == "return 1 -> return 2"
 
 
-def test_show_joins_every_changed_line_and_skips_the_next_file_header() -> None:
+def test_show_joins_every_changed_line_and_reads_headers_only_between_hunks() -> None:
     show = "\n".join(
         [
             "--- src/app/a.py",
@@ -243,6 +243,31 @@ def test_show_joins_every_changed_line_and_skips_the_next_file_header() -> None:
 
     assert mutant.file == "src/app/b.py"
     assert mutant.operator == "left ; right ; keep -> one ; two ; keep2"
+
+
+def test_show_reads_a_removed_line_starting_with_dashes_as_part_of_the_hunk() -> None:
+    show = "\n".join(
+        [
+            "--- src/app/weak.py",
+            "+++ src/app/weak.py",
+            "@@ -2,3 +2,3 @@",
+            " def classify(valor, limite):",
+            "--- valor > limite",
+            "++++ valor",
+            "+-- valor >= limite",
+            "-+++ valor",
+            "\\ No newline at end of file",
+        ]
+    )
+
+    mutant = mutants_from_raw(
+        "    app.weak.x_classify__mutmut_1: survived\n",
+        {"app.weak.x_classify__mutmut_1": show},
+    )[0]
+
+    assert mutant.file == "src/app/weak.py"
+    assert mutant.line == 3
+    assert mutant.operator == "-- valor > limite ; +++ valor -> +++ valor ; -- valor >= limite"
 
 
 def test_show_without_an_edit_has_an_empty_operator() -> None:

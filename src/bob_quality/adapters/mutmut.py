@@ -24,7 +24,9 @@ from bob_quality.models import (
 _RESULT_RE = re.compile(r"^\s+(\S+):\s+(.+?)\s*$")
 _FUNCTION_RE = re.compile(r"(?:^|\.)x_(?P<name>.+?)__mutmut_\d+$")
 _METHOD_RE = re.compile(r"(?:^|\.)xǁ(?P<class_name>.+)ǁ(?P<name>.+?)__mutmut_\d+$")
-_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)")
+_HUNK_RE = re.compile(
+    r"^@@ -\d+(?:,(?P<old_count>\d+))? \+(?P<new_start>\d+)(?:,(?P<new_count>\d+))? @@"
+)
 # Linhas que `mutmut run` 3.8 imprime antes de sair 1 quando a suíte falha.
 _STATS_FAILED_RE = re.compile(r"failed to collect stats\. runner returned (\d+)")
 _CLEAN_FAILED = "Failed to run clean test"
@@ -260,7 +262,8 @@ class _ShowState:
         self.added: list[str] = []
         self.new_line = 0
         self.change_line = 0
-        self.in_hunk = False
+        self.old_left = 0
+        self.new_left = 0
 
 
 def _parse_show(raw: str) -> tuple[str, int, str]:
@@ -271,24 +274,27 @@ def _parse_show(raw: str) -> tuple[str, int, str]:
 
 
 def _consume_show_line(state: _ShowState, line: str) -> None:
-    if _consume_show_header(state, line):
+    if line.startswith("\\"):
         return
-    if state.in_hunk:
+    if state.old_left > 0 or state.new_left > 0:
         _consume_hunk_line(state, line)
+        return
+    _consume_show_header(state, line)
 
 
-def _consume_show_header(state: _ShowState, line: str) -> bool:
+def _consume_show_header(state: _ShowState, line: str) -> None:
     if line.startswith("--- "):
         state.file = line[4:].strip().removeprefix("a/")
-        return True
-    if line.startswith("+++ ") or line.startswith("\\"):
-        return True
+        return
     hunk = _HUNK_RE.match(line)
     if hunk:
-        state.new_line = int(hunk.group(1))
-        state.in_hunk = True
-        return True
-    return False
+        state.new_line = int(hunk.group("new_start"))
+        state.old_left = _hunk_count(hunk.group("old_count"))
+        state.new_left = _hunk_count(hunk.group("new_count"))
+
+
+def _hunk_count(count: str | None) -> int:
+    return 1 if count is None else int(count)
 
 
 def _consume_hunk_line(state: _ShowState, line: str) -> None:
@@ -297,11 +303,15 @@ def _consume_hunk_line(state: _ShowState, line: str) -> None:
             state.change_line = state.new_line
         state.added.append(line[1:].strip())
         state.new_line += 1
+        state.new_left -= 1
         return
     if line.startswith("-"):
         state.removed.append(line[1:].strip())
+        state.old_left -= 1
         return
     state.new_line += 1
+    state.old_left -= 1
+    state.new_left -= 1
 
 
 def _operator(removed: list[str], added: list[str]) -> str:
