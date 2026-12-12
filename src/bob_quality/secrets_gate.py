@@ -363,7 +363,7 @@ def _scope_toml(config: Config, root: Path) -> str:
         if name not in names:
             names.append(name)
     # gitleaks matches these against absolute paths; anchor them at the repo root.
-    anchor = _toml_regex(re.escape(root.as_posix().rstrip("/")))
+    anchor = _toml_regex(re.escape(root.as_posix()))
     parts = [f"'''^{anchor}/(.*/)?{_toml_regex(re.escape(name))}(/|$)'''" for name in names]
     return "[extend]\nuseDefault = true\n[[allowlists]]\npaths = [ " + " , ".join(parts) + " ]\n"
 

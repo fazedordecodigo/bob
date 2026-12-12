@@ -361,7 +361,7 @@ def test_one_bad_include_discards_partial_rows(
     assert _SENTINEL not in (repo / ".bob" / "report.md").read_text()
 
 
-@pytest.mark.parametrize("parent", [".", "tests", "it's"])
+@pytest.mark.parametrize("parent", [".", "tests", "it'''s"])
 def test_real_gitleaks_fails_a_new_synthetic_key_and_hides_it(tmp_path: Path, parent: str) -> None:
     repo = init_python_repo(tmp_path / parent / "repo")
     commit_on_branch(
@@ -388,8 +388,11 @@ def test_real_gitleaks_fails_a_new_synthetic_key_and_hides_it(tmp_path: Path, pa
     assert payload["gates"][0]["status"] == "failed"
 
 
-def test_real_gitleaks_still_skips_an_excluded_dir_under_the_repo(tmp_path: Path) -> None:
-    repo = init_python_repo(tmp_path / "tests" / "repo")
+@pytest.mark.parametrize("parent", ["tests", "it'''s"])
+def test_real_gitleaks_still_skips_an_excluded_dir_under_the_repo(
+    tmp_path: Path, parent: str
+) -> None:
+    repo = init_python_repo(tmp_path / parent / "repo")
     commit_on_branch(
         repo,
         "leak",
