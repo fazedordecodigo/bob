@@ -9,7 +9,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TypeVar
 
-from bob_quality.diff import DiffHunk, GitError, _git, parse_diff_hunks
+from bob_quality.diff import DiffHunk, GitError, _git, parse_diff_hunks, unified_diff
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -30,7 +30,7 @@ def mutation_lines(
         return lines
     try:
         ancestor = _git(cwd, "merge-base", base, "HEAD").strip()
-        hunks = parse_diff_hunks(_git(cwd, "diff", "--unified=0", f"{ancestor}..HEAD"))
+        hunks = parse_diff_hunks(unified_diff(cwd, f"{ancestor}..HEAD"))
     except GitError:
         return lines
     return {

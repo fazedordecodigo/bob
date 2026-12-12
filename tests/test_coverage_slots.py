@@ -328,9 +328,9 @@ def test_write_patch_asks_git_for_the_unified_diff(
     dest = tmp_path / "patch.diff"
     calls: list[tuple[list[str], dict[str, object]]] = []
 
-    def spy(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def spy(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         calls.append((list(args), kwargs))
-        return subprocess.CompletedProcess(args, 0, "diff --git a/a b/a\n", "")
+        return subprocess.CompletedProcess(args, 0, b"diff --git a/a b/a\n+\xff\n", b"")
 
     monkeypatch.setattr(subprocess, "run", spy)
     _write_patch(tmp_path, "origin/main", dest)
@@ -342,19 +342,23 @@ def test_write_patch_asks_git_for_the_unified_diff(
         "diff.noprefix=no",
         "-c",
         "diff.mnemonicprefix=no",
+        "-c",
+        "core.quotePath=false",
         "diff",
+        "--text",
         "--no-color",
         "--no-ext-diff",
+        "--no-textconv",
+        "--no-relative",
         "--unified=0",
         "origin/main...HEAD",
     ]
     assert kwargs == {
         "cwd": tmp_path,
         "capture_output": True,
-        "text": True,
         "stdin": subprocess.DEVNULL,
     }
-    assert dest.read_text() == "diff --git a/a b/a\n"
+    assert dest.read_text(encoding="utf-8") == "diff --git a/a b/a\n+\ufffd\n"
 
 
 def test_write_patch_prefers_stderr_when_git_fails(
