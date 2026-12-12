@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,9 +13,11 @@ import yaml
 from bob_quality import suite_fingerprint
 from bob_quality.config import DEFAULT_EXCLUDE, _SUFFIX_LANGUAGE, load_config
 from bob_quality.diff import path_is_excluded
+from bob_quality.exclusive_file import create_exclusive
 from bob_quality.yaml_text import parse_yaml
 
 CONFIG_NAME = "bob.yaml"
+_SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 ConfigState = Literal["created", "preserved", "created_no_code"]
 
 
@@ -65,7 +68,7 @@ def write_default_config(project: Path) -> ConfigResult:
 def _render_item(item: str) -> str:
     if item == ".":
         return '"."'
-    if _plain(item):
+    if _SAFE_NAME.fullmatch(item) and _plain(item):
         return item
     return _quote(item)
 
@@ -128,9 +131,10 @@ def _is_code(project: Path, name: str) -> bool:
 
 
 def _publish(project: Path, target: Path, include: tuple[str, ...]) -> None:
-    tmp = project / f"bob.yaml.tmp-{os.getpid()}"
+    fd, tmp = create_exclusive(project, "bob.yaml.tmp-")
     try:
-        tmp.write_bytes(render_config(include).encode())
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(render_config(include).encode())
         load_config(tmp, project)
         os.replace(tmp, target)
     except Exception:
