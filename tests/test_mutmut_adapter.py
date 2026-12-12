@@ -253,10 +253,10 @@ def test_show_reads_a_removed_line_starting_with_dashes_as_part_of_the_hunk() ->
             "@@ -2,3 +2,3 @@",
             " def classify(valor, limite):",
             "--- valor > limite",
+            "\\ No newline at end of file",
             "++++ valor",
             "+-- valor >= limite",
             "-+++ valor",
-            "\\ No newline at end of file",
         ]
     )
 
@@ -288,9 +288,15 @@ def test_show_ends_each_hunk_at_its_line_counts() -> None:
             " ctx",
             "+p",
             "+q",
-            "@@ -20 +20 @@",
+            "@@ -20,2 +20,2 @@",
             "-z",
             "+w",
+            " tail",
+            "--- src/app/c.py",
+            "+++ src/app/c.py",
+            "@@ -1 +1 @@",
+            "-m",
+            "+n",
         ]
     )
 
@@ -299,9 +305,9 @@ def test_show_ends_each_hunk_at_its_line_counts() -> None:
         {"app.a.x_touch__mutmut_1": show},
     )[0]
 
-    assert mutant.file == "src/app/b.py"
+    assert mutant.file == "src/app/c.py"
     assert mutant.line == 1
-    assert mutant.operator == "a ; x ; y ; z -> b ; p ; q ; w"
+    assert mutant.operator == "a ; x ; y ; z ; m -> b ; p ; q ; w ; n"
 
 
 def test_show_without_an_edit_has_an_empty_operator() -> None:
