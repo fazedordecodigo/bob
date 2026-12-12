@@ -75,6 +75,7 @@ class Scanner:
     installed: Installed
     pinned_version: str | None = None
     runner: str | None = None
+    ignore_file: str | None = None
 
 
 def _bandit_argv(ctx: ScanContext) -> list[str]:
@@ -116,6 +117,7 @@ def _semgrep_argv(ctx: ScanContext) -> list[str]:
     argv = [
         *semgrep_command("scan"),
         "--disable-nosem",
+        "--x-ignore-semgrepignore-files",
         "--error",
         "--quiet",
         "--json",
@@ -178,6 +180,7 @@ _SCANNERS: tuple[Scanner, ...] = (
         installed=_semgrep_installed,
         pinned_version=SEMGREP_VERSION,
         runner=SEMGREP_RUNNER,
+        ignore_file=".semgrepignore",
     ),
 )
 
