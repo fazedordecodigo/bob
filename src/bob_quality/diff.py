@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from collections.abc import Mapping, Set
+from collections.abc import Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
@@ -34,8 +34,26 @@ def current_commit(cwd: Path) -> str:
 
 def changed_lines(cwd: Path, base: str) -> dict[str, set[int]]:
     """Linhas do lado novo por arquivo relativo ao root."""
-    patch = _git(cwd, "diff", "--unified=0", f"{base}...HEAD")
-    return parse_unified_diff(patch)
+    return parse_unified_diff(unified_diff(cwd, f"{base}...HEAD"))
+
+
+def unified_diff(cwd: Path, revisions: str) -> str:
+    """`git diff --unified=0` com saída fixa: texto, sem cor, sem driver externo e sem aspas."""
+    patch = _git_raw(
+        cwd,
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--unified=0",
+        "--text",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-relative",
+        "--dst-prefix=b/",
+        revisions,
+    )
+    return os.fsdecode(patch)
 
 
 class ChangedLines(set[int]):
@@ -162,29 +180,57 @@ def parse_unified_diff(patch: str) -> dict[str, set[int]]:
 
 
 def parse_diff_hunks(patch: str) -> dict[str, list[DiffHunk]]:
+    """Hunks por arquivo, lidos pela estrutura do diff.
+
+    O alvo vem do primeiro `+++ ` depois de `diff --git`, antes do primeiro `@@`. Depois dele,
+    toda linha de conteúdo começa com ` `, `-`, `+` ou `\\`, então nunca vira cabeçalho nem
+    abre um hunk.
+    """
     files: dict[str, list[DiffHunk]] = {}
     current: str | None = None
-    for line in patch.splitlines():
-        if line.startswith("+++ "):
-            target = line[4:].strip()
-            if target == "/dev/null":
-                current = None
-                continue
-            if target.startswith("b/"):
-                target = target[2:]
-            current = target
-            continue
-        if current is None:
-            continue
-        match = FULL_HUNK_RE.match(line)
-        if not match:
-            continue
-        old_start, old_count, new_start, new_count = match.groups()
-        old = range(int(old_start), int(old_start) + int(old_count or "1"))
-        anchor = int(new_start)
-        new = range(anchor, anchor + int(new_count or "1"))
-        files.setdefault(current, []).append(DiffHunk(old, new))
+    lines = iter(patch.split("\n"))
+    for line in lines:
+        if line.startswith("diff --git "):
+            current = _file_target(lines)
+        elif (match := FULL_HUNK_RE.match(line)) and current is not None:
+            counts = (int(group or "1") for group in match.groups())
+            old_start, old_count, new_start, new_count = counts
+            old = range(old_start, old_start + old_count)
+            new = range(new_start, new_start + new_count)
+            files.setdefault(current, []).append(DiffHunk(old, new))
     return files
+
+
+def _file_target(lines: Iterator[str]) -> str | None:
+    for line in lines:
+        if line.startswith("+++ "):
+            return _target_path(line[4:])
+    return None
+
+
+def _target_path(raw: str) -> str | None:
+    target = raw.removesuffix("\t")
+    if target.startswith('"'):
+        target = unquote_c_path(target)
+    if target == "/dev/null":
+        return None
+    return target.removeprefix("b/")
+
+
+_C_ESCAPES = {b"a": 7, b"b": 8, b"t": 9, b"n": 10, b"v": 11, b"f": 12, b"r": 13}
+_C_ESCAPE_RE = re.compile(rb"\\([0-7]{3}|.)", re.DOTALL)
+
+
+def unquote_c_path(quoted: str) -> str:
+    """Desfaz o quoting C do Git (`"caf\\303\\251.py"` → `café.py`)."""
+    return os.fsdecode(_C_ESCAPE_RE.sub(_c_escape, os.fsencode(quoted[1:-1])))
+
+
+def _c_escape(match: re.Match[bytes]) -> bytes:
+    token = match.group(1)
+    if len(token) == 3:
+        return bytes([int(token, 8)])
+    return bytes([_C_ESCAPES.get(token, token[0])])
 
 
 def function_is_changed(file: str, start: int, end: int, lines: dict[str, set[int]]) -> bool:
