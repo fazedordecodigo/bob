@@ -29,7 +29,7 @@ The workflow runs in two cases.
 - A push to `main` that changes `website/**` or `docs/**`. A commit that changes only the workflow file does not publish. Dispatch it from `main`.
 - `workflow_dispatch` on `main`. The input `ref` is optional and only selects the tree to build. Empty builds the `main` commit the workflow runs on.
 
-The build job has `contents: read`. Checkout uses `persist-credentials: false` and checks out `inputs.ref` when it is set, otherwise `github.sha`. It installs Node `22.18.0`, then runs `npm ci`, `npm run build`, and `npm test` in `website/`. The Pages artifact is `website/build`.
+The build job has `contents: read`. It fails unless the run is on `refs/heads/main`. Checkout uses `persist-credentials: false` and `fetch-depth: 0`. The job resolves `inputs.ref` (or `github.sha` when it is empty) to a commit and fails unless that commit is an ancestor of the `main` commit the run is on (`git merge-base --is-ancestor`). A pull request head, another branch, or a tag outside `main` does not build. It installs Node `22.18.0`, then runs `npm ci`, `npm run build`, and `npm test` in `website/`. The Pages artifact is `website/build`.
 
 The deploy job needs the build job. Its token has `pages: write` and `id-token: write`, and nothing else. It runs in the `github-pages` environment. The steps are `actions/configure-pages` (`enablement: false`), `actions/deploy-pages`, then the health check. The three Pages actions are the official `actions/*` actions, pinned by commit SHA.
 
@@ -73,7 +73,7 @@ Expected time: about 5 minutes from the push until the health check passes. The 
 gh workflow run pages.yml --repo fazedordecodigo/bob --ref main -f ref=<commit-sha>
 ```
 
-Target: the workflow runs on `main`. `<commit-sha>` is only the tree to build, and it must still contain `website/` and `docs/`. Omit `-f ref=` to build the tip of `main`.
+Target: the workflow runs on `main`. `<commit-sha>` is only the tree to build. It must be a commit already on `main`, and it must still contain `website/` and `docs/`. Omit `-f ref=` to build the tip of `main`.
 
 Expected time: about 5 minutes, or about 7 minutes when the health check uses every retry.
 

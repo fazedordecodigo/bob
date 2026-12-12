@@ -29,11 +29,36 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Only on main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "pages: run on main (ref: $REF)" >&2
+            exit 1
+          fi
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-          ref: ${{ inputs.ref || github.sha }}
+      - name: Select the commit to build
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          REF="${INPUT_REF:-$GITHUB_SHA}"
+          case "$REF" in
+            -*) echo "pages: invalid ref: $REF" >&2; exit 1 ;;
+          esac
+          SHA="$(git rev-parse --verify --quiet "${REF}^{commit}" ||
+                 git rev-parse --verify --quiet "refs/remotes/origin/${REF}^{commit}" || true)"
+          if [ -z "$SHA" ] || ! git merge-base --is-ancestor "$SHA" "$GITHUB_SHA"; then
+            echo "pages: $REF is not a commit on the main of this run" >&2
+            exit 1
+          fi
+          git checkout --detach "$SHA"
+          echo "pages: building $SHA"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.18.0"
