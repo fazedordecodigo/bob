@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -144,3 +145,31 @@ def test_run_suite_kills_processes_left_behind_by_the_suite(tmp_path: Path) -> N
     while _alive(orphan) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not _alive(orphan)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG é do Linux")
+def test_run_suite_child_dies_when_bob_is_killed(tmp_path: Path) -> None:
+    pid_file = tmp_path / "child.pid"
+    child = f"import time; open({str(pid_file)!r}, 'w').write('ok'); time.sleep(60)"
+    script = (
+        "import os, sys\n"
+        "from bob_quality.tools import run_suite\n"
+        f"run_suite([sys.executable, '-c', {child!r}], None, dict(os.environ))\n"
+    )
+    parent = subprocess.Popen([sys.executable, "-c", script])
+    try:
+        deadline = time.monotonic() + 30
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert pid_file.exists()
+        children = Path(f"/proc/{parent.pid}/task/{parent.pid}/children").read_text().split()
+        assert len(children) == 1
+        grandchild = int(children[0])
+    finally:
+        parent.kill()
+        parent.wait()
+
+    deadline = time.monotonic() + 5
+    while _alive(grandchild) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(grandchild)

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import signal
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,6 +58,7 @@ def run_suite(
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
+        preexec_fn=_DIE_WITH_PARENT,
     ) as process:
         try:
             stdout, stderr = process.communicate(timeout=timeout)
@@ -67,6 +69,28 @@ def run_suite(
         finally:
             _kill_group(process.pid)
     return subprocess.CompletedProcess(list(args), process.returncode, stdout, stderr)
+
+
+_PR_SET_PDEATHSIG = 1
+
+
+def _die_with_parent_hook() -> Callable[[], None] | None:
+    """No Linux, o filho morre junto se o bob morrer antes do `finally` (SIGKILL, timeout do mutmut)."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        prctl = ctypes.CDLL(None, use_errno=True).prctl
+    except (OSError, AttributeError):
+        return None
+    sigkill = int(signal.SIGKILL)
+
+    def hook() -> None:
+        prctl(_PR_SET_PDEATHSIG, sigkill)
+
+    return hook
+
+
+_DIE_WITH_PARENT = _die_with_parent_hook()
 
 
 def _kill_group(pgid: int) -> None:
