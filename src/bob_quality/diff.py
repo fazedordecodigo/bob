@@ -39,20 +39,29 @@ def is_option_like(revision: str) -> bool:
     return revision.startswith("-")
 
 
-def verify_base(cwd: Path, base: str) -> None:
-    """Confirma que `base` nomeia um commit antes de entrar no argv de outro git."""
+def verify_base(cwd: Path, base: str) -> str:
+    """O commit que `base` nomeia, resolvido antes de entrar no argv de outro git.
+
+    `base` é resolvido sozinho e só o objeto encontrado é descascado: um `^{commit}`
+    colado em `:/<padrão>` entraria no padrão da busca.
+    """
     if is_option_like(base):
         raise GitError(msg("git.base_option", base=base))
     try:
-        _git(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{base}^{{commit}}")
+        found = _rev_parse(cwd, base)
+        return _rev_parse(cwd, f"{found}^{{commit}}")
     except GitError as exc:
         raise GitError(msg("git.base_not_commit", base=base)) from exc
 
 
+def _rev_parse(cwd: Path, revision: str) -> str:
+    return _git(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", revision).strip()
+
+
 def changed_lines(cwd: Path, base: str) -> dict[str, set[int]]:
     """Linhas do lado novo por arquivo relativo ao root."""
-    verify_base(cwd, base)
-    return parse_unified_diff(unified_diff(cwd, f"{base}...HEAD"))
+    commit = verify_base(cwd, base)
+    return parse_unified_diff(unified_diff(cwd, f"{commit}...HEAD"))
 
 
 def unified_diff(cwd: Path, revisions: str) -> str:

@@ -309,6 +309,8 @@ def test_code_appended_to_a_file_still_without_final_newline_stays_out(tmp_path:
         ("-p", "base must not start with -: -p"),
         ("no-such-branch", "base is not a commit: no-such-branch"),
         ("main:src", "base is not a commit: main:src"),
+        ("main^{tree}", "base is not a commit: main^{tree}"),
+        (":/no such message", "base is not a commit: :/no such message"),
     ],
 )
 def test_changed_lines_rejects_a_base_that_is_not_a_commit(
@@ -326,8 +328,24 @@ def test_changed_lines_rejects_a_base_that_is_not_a_commit(
 def test_verify_base_accepts_a_commit(tmp_path: Path) -> None:
     repo = _branch(tmp_path, FLOW, FLOW.replace("x > 0", "x > 1"), FLOW.replace("x > 0", "x > 1"))
 
-    verify_base(repo, "main")
-    verify_base(repo, "HEAD~1")
+    main = subprocess.run(
+        ["git", "rev-parse", "main"], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    subprocess.run(["git", "tag", "-a", "-m", "v1", "v1", "main"], cwd=repo, check=True)
+
+    assert verify_base(repo, "main") == main
+    assert verify_base(repo, "HEAD~1") == main
+    assert verify_base(repo, "v1") == main
+
+
+def test_changed_lines_accepts_a_commit_message_search(tmp_path: Path) -> None:
+    repo = _branch(tmp_path, FLOW, FLOW.replace("x > 0", "x > 1"), FLOW.replace("x > 0", "x > 1"))
+    subprocess.run(["git", "commit", "--allow-empty", "-m", "prepare release"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "--allow-empty", "-m", "later"], cwd=repo, check=True)
+
+    assert verify_base(repo, ":/prepare release") == verify_base(repo, "HEAD~1")
+    assert changed_lines(repo, ":/prepare release") == {}
+    assert changed_lines(repo, ":/^main") == {FILE: {5}}
 
 
 def test_changed_lines_puts_the_base_after_end_of_options(
@@ -339,7 +357,7 @@ def test_changed_lines_puts_the_base_after_end_of_options(
 
     def spy_git(cwd: Path, *args: str) -> str:
         calls.append(args)
-        return ""
+        return "c0ffee\n"
 
     def spy_git_raw(cwd: Path, *args: str) -> bytes:
         calls.append(args)
@@ -349,6 +367,9 @@ def test_changed_lines_puts_the_base_after_end_of_options(
     monkeypatch.setattr(diff, "_git_raw", spy_git_raw)
 
     assert changed_lines(tmp_path, "main") == {}
-    assert calls[0] == ("rev-parse", "--verify", "--quiet", "--end-of-options", "main^{commit}")
-    assert calls[1][-2:] == ("--end-of-options", "main...HEAD")
-    assert len(calls) == 2
+    assert calls[:2] == [
+        ("rev-parse", "--verify", "--quiet", "--end-of-options", "main"),
+        ("rev-parse", "--verify", "--quiet", "--end-of-options", "c0ffee^{commit}"),
+    ]
+    assert calls[2][-2:] == ("--end-of-options", "c0ffee...HEAD")
+    assert len(calls) == 3
