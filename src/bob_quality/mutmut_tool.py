@@ -56,7 +56,7 @@ def mutmut_show(cwd: Path, mutant_id: str) -> str:
 
 
 def _clean_env() -> dict[str, str]:
-    env = suite_env(frozenset({"MUTANT_UNDER_TEST"}))
+    env = suite_env()
     # A suíte deste repo inclui um teste que dispara o mutmut. Sem esta marca,
     # a baseline e a coleta reentram nele.
     env["BOB_SKIP_MUTMUT_DOGFOOD"] = "1"

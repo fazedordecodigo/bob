@@ -108,11 +108,14 @@ def test_suite_env_drops_the_runner_command_files(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("PYTEST_ADDOPTS", "-x")
     monkeypatch.setenv("GITHUB_REPOSITORY", "fazedordecodigo/bob")
     monkeypatch.setenv("KEEP_ME", "yes")
+    # Mantém o valor que o mutmut deixou, para o trampolim seguir no mesmo mutante.
+    monkeypatch.setenv("MUTANT_UNDER_TEST", os.environ.get("MUTANT_UNDER_TEST", ""))
 
     env = suite_env(frozenset({"GITHUB_REPOSITORY"}))
 
     assert not set(command_files) & set(env)
     assert "GITHUB_REPOSITORY" not in env
+    assert "MUTANT_UNDER_TEST" not in env
     assert not any(key.startswith("PYTEST_") for key in env)
     assert env["KEEP_ME"] == "yes"
 

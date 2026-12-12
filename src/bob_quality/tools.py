@@ -27,12 +27,18 @@ _RUNNER_COMMAND_FILES = frozenset(
 )
 
 
+# A suíte roda o código do projeto, nunca um mutante do bob. Herdar a marca do
+# mutmut faria um mutante que dispara a suíte real disparar outra dentro dela.
+_MUTMUT_MARK = "MUTANT_UNDER_TEST"
+
+
 def suite_env(extra_drop: frozenset[str] = frozenset()) -> dict[str, str]:
-    """Ambiente para rodar a suíte do projeto, sem PYTEST_* nem os arquivos de comando do runner."""
+    """Ambiente da suíte do projeto: sem PYTEST_*, sem a marca do mutmut, sem os arquivos de comando do runner."""
     return {
         key: value
         for key, value in os.environ.items()
         if not key.startswith("PYTEST_")
+        and key != _MUTMUT_MARK
         and key not in _RUNNER_COMMAND_FILES
         and key not in extra_drop
     }
