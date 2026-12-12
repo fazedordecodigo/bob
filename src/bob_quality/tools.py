@@ -66,12 +66,11 @@ def run_suite(
         start_new_session=True,
         preexec_fn=_die_with_parent_hook(),
     ) as process:
+        # No timeout, o TimeoutExpired original (com a saída parcial) sobe sem
+        # esperar EOF nos pipes: um serviço que a suíte pôs em outra sessão pode
+        # mantê-los abertos. O `with` fecha os pipes e só espera o filho direto.
         try:
             stdout, stderr = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill_group(process.pid)
-            process.communicate()
-            raise
         finally:
             _kill_group(process.pid)
     return subprocess.CompletedProcess(list(args), process.returncode, stdout, stderr)

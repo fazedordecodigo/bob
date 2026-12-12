@@ -182,6 +182,33 @@ def test_run_suite_timeout_kills_the_suite(tmp_path: Path) -> None:
     assert time.monotonic() - started < 30
 
 
+def test_run_suite_timeout_does_not_wait_for_a_service_holding_its_pipes(tmp_path: Path) -> None:
+    pid_file = tmp_path / "service.pid"
+    script = (
+        "import subprocess, sys, time\n"
+        "service = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+        " start_new_session=True)\n"
+        f"open({str(pid_file)!r}, 'w').write(str(service.pid))\n"
+        "print('parcial', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    started = time.monotonic()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired) as caught:
+            run_suite([sys.executable, "-c", script], tmp_path, dict(os.environ), timeout=2)
+        elapsed = time.monotonic() - started
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    assert elapsed < 30
+    assert caught.value.timeout == 2
+    assert caught.value.output == b"parcial\n"
+
+
 @pytest.mark.skipif(not Path("/proc").is_dir(), reason="precisa de /proc")
 def test_run_suite_kills_processes_left_behind_by_the_suite(tmp_path: Path) -> None:
     pid_file = tmp_path / "orphan.pid"
