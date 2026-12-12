@@ -30,7 +30,8 @@ Campos opcionais, omitidos quando aquele gate não os produziu:
 | `supply` | o gate mediu | `measured`, `skipped`, `findings` |
 | `diff_coverage` | pelo menos uma linguagem mediu | percentuais por linguagem e linhas `uncovered` de `file` e `line` |
 | `typing` | o gate foi pedido | `absent`, `checkers`, `findings` |
-| `secrets` | o gate mediu | achados que bloqueiam, cada um com `file`, `line` e `rule_id` |
+| `secrets` | o gate mediu | achados que bloqueiam, cada um com `file`, `line`, `rule_id` e `waiver_id` |
+| `secrets_waived` | o gate mediu | achados dispensados, cada um com `file`, `line`, `rule_id`, `waiver_id`, `in_diff` e `reason` |
 | `cognitive` | o gate foi pedido | `file`, `name`, `start_line`, `end_line`, `score`, `language`, `waiver_id` |
 | `dead_code` | o gate foi pedido | `symbols`, cada um com `file`, `line`, `name`, `kind`, `language`, `confidence`, `waiver`. `kind` permanece em inglês |
 | `security` | o gate foi pedido | `findings` e `unmeasured`. Um achado tem `tool`, `rule`, `file`, `line`, `end_line`, `severity`, `disposition` e `waiver`. Disposition é `fail`, `warn`, `waived` ou `off_diff` |
@@ -38,7 +39,7 @@ Campos opcionais, omitidos quando aquele gate não os produziu:
 
 `churn` é opcional no schema e é sempre gravado. Um objeto medido tem `kind`, `window_days`, `ends_on`, `files`, `hotspots` e `diffusion`. Cada arquivo tem `path`, `commits` e `relative`. `relative` é a taxa, ou `null`.
 
-Depois de `mutation`, a ordem de renderização é `test_smells` quando esse gate rodou, `supply` quando mediu, `diff_coverage` quando pelo menos uma linguagem mediu, `typing` quando foi pedido, `secrets` quando mediu, `cognitive` quando foi pedido, `dead_code` quando foi pedido, e `security` quando foi pedido. `churn` vem em seguida, antes de `reproduce` e `exit_code`. Um check que não rodou um gate omite essa chave. `schema_version` permanece `1`.
+Depois de `mutation`, a ordem de renderização é `test_smells` quando esse gate rodou, `supply` quando mediu, `diff_coverage` quando pelo menos uma linguagem mediu, `typing` quando foi pedido, `secrets` e `secrets_waived` quando mediu, `cognitive` quando foi pedido, `dead_code` quando foi pedido, e `security` quando foi pedido. `churn` vem em seguida, antes de `reproduce` e `exit_code`. Um check que não rodou um gate omite essa chave. `schema_version` permanece `1`.
 
 ## O que não muda com o idioma da saída
 

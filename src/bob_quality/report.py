@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import date
 from pathlib import Path
 from typing import get_args
@@ -67,6 +68,7 @@ from bob_quality.models import (
     VultureKind,
     Warn,
     Waived,
+    WaivedSecret,
     WaiverRow,
     flatten_uncovered,
 )
@@ -75,6 +77,7 @@ from bob_quality.test_smells import waiver_id
 JSON_LANGUAGE: Language = "en"
 _VULTURE_KIND: dict[str, VultureKind] = {kind: kind for kind in get_args(VultureKind)}
 _KNIP_KIND: dict[str, KnipKind] = {kind: kind for kind in get_args(KnipKind)}
+_SECRET_DIGEST = re.compile(r"[0-9a-f]{12}")
 
 GATE_MARK: dict[GateStatus, str] = {
     "passed": "✅",
@@ -138,6 +141,7 @@ def _json_tail(payload: dict[str, object], report: Report) -> None:
         payload["typing"] = report.typing
     if report.secrets is not None:
         payload["secrets"] = [secret_row(row) for row in report.secrets.blocking]
+        payload["secrets_waived"] = [waived_secret_row(item) for item in report.secrets.waived]
     if _cognitive_requested(report):
         payload["cognitive"] = [cognitive_row(item) for item in report.cognitive]
     if report.dead_code is not None:
@@ -623,10 +627,12 @@ def _secrets_lines(report: Report) -> list[Text]:
         lines.extend(_secret_table(ledger.blocking))
     else:
         lines.append(msg("report.no_secrets"))
-    if not ledger.outside_diff:
-        return lines
-    lines.extend(["", msg("report.secrets_outside"), ""])
-    lines.extend(_secret_table(ledger.outside_diff))
+    if ledger.outside_diff:
+        lines.extend(["", msg("report.secrets_outside"), ""])
+        lines.extend(_secret_table(ledger.outside_diff))
+    if ledger.waived:
+        lines.extend(["", msg("report.secrets_waived"), ""])
+        lines.extend(_waived_secret_table(ledger.waived))
     return lines
 
 
@@ -640,8 +646,36 @@ def _secret_table_row(row: SecretRow) -> str:
     return f"| `{row.waiver_id()}` | {row.file} | {row.line} | {row.rule_id} |"
 
 
+def _waived_secret_table(items: tuple[WaivedSecret, ...]) -> list[Text]:
+    lines: list[Text] = [msg("report.secrets_waived_header"), "|---|---|---:|---|---|---|"]
+    lines.extend(_waived_secret_table_row(item) for item in items)
+    return lines
+
+
+def _waived_secret_table_row(item: WaivedSecret) -> Text:
+    row = item.row
+    return msg(
+        "report.secrets_waived_row",
+        target=row.waiver_id(),
+        file=row.file,
+        line=row.line,
+        rule=row.rule_id,
+        diff=msg("report.secrets_in_diff" if item.in_diff else "report.secrets_off_diff"),
+        reason=_cell(item.reason),
+    )
+
+
 def secret_row(row: SecretRow) -> dict[str, object]:
-    return {"file": row.file, "line": row.line, "rule_id": row.rule_id}
+    return {
+        "file": row.file,
+        "line": row.line,
+        "rule_id": row.rule_id,
+        "waiver_id": row.waiver_id(),
+    }
+
+
+def waived_secret_row(item: WaivedSecret) -> dict[str, object]:
+    return {**secret_row(item.row), "in_diff": item.in_diff, "reason": item.reason}
 
 
 def _dead_lines(report: Report) -> list[Text]:
@@ -1257,17 +1291,31 @@ def _secrets(payload: dict[str, object], path: Path) -> SecretLedger | None:
         return None
     try:
         rows = tuple(_secret_row(row, path) for row in _dicts(payload["secrets"], path))
-        return SecretLedger(rows)
+        waived = tuple(
+            _waived_secret(row, path) for row in _dicts(payload.get("secrets_waived", []), path)
+        )
+        return SecretLedger(rows, waived=waived)
     except ValueError:
         raise _invalid_saved(path) from None
 
 
 def _secret_row(row: dict[str, object], path: Path) -> SecretRow:
-    return SecretRow(
-        _text(row.get("file"), path),
-        _integer(row.get("line"), path),
-        _text(row.get("rule_id"), path),
-    )
+    file = _text(row.get("file"), path)
+    line = _integer(row.get("line"), path)
+    rule_id = _text(row.get("rule_id"), path)
+    waiver_id = _text(row.get("waiver_id"), path)
+    prefix = SecretRow(file, line, rule_id, "").waiver_id()
+    digest = waiver_id.removeprefix(prefix)
+    if not waiver_id.startswith(prefix) or _SECRET_DIGEST.fullmatch(digest) is None:
+        raise _invalid_saved(path)
+    return SecretRow(file, line, rule_id, digest)
+
+
+def _waived_secret(row: dict[str, object], path: Path) -> WaivedSecret:
+    in_diff = row.get("in_diff")
+    if not isinstance(in_diff, bool):
+        raise _invalid_saved(path)
+    return WaivedSecret(_secret_row(row, path), _text(row.get("reason"), path), in_diff)
 
 
 def _dead_section(payload: dict[str, object], path: Path) -> DeadSection | None:

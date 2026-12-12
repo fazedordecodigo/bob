@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,10 +15,11 @@ from bob_quality.config import Config
 from bob_quality.diff import function_is_changed
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import Text, msg, reason
-from bob_quality.models import SECRET_PREFIX, GateResult, SecretLedger, SecretRow
+from bob_quality.models import SECRET_PREFIX, GateResult, SecretLedger, SecretRow, WaivedSecret
 from bob_quality.waivers import WaiverError, load_waivers
 
 _VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
+_DIGEST_LENGTH = 12
 _DROPPED_ENV = frozenset({"GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"})
 
 
@@ -41,21 +44,24 @@ class SecretsJudgment:
 def judge_secrets(
     findings: tuple[SecretRow, ...],
     diff_lines: dict[str, set[int]],
-    waiver_ids: frozenset[str],
+    waivers: Mapping[str, str],
 ) -> SecretsJudgment:
-    applicable = {item for item in waiver_ids if item.startswith(SECRET_PREFIX)}
+    applicable = {key: value for key, value in waivers.items() if key.startswith(SECRET_PREFIX)}
     blocking: list[SecretRow] = []
     outside: list[SecretRow] = []
+    waived: list[WaivedSecret] = []
     for row in _deduped(findings):
-        if row.waiver_id() in applicable:
-            continue
-        if function_is_changed(row.file, row.line, row.line, diff_lines):
+        in_diff = function_is_changed(row.file, row.line, row.line, diff_lines)
+        reason_text = applicable.get(row.waiver_id())
+        if reason_text is not None:
+            waived.append(WaivedSecret(row, reason_text, in_diff))
+        elif in_diff:
             blocking.append(row)
         else:
             outside.append(row)
     blocked = bool(blocking)
     return SecretsJudgment(
-        SecretLedger(tuple(blocking), tuple(outside)),
+        SecretLedger(tuple(blocking), tuple(outside), tuple(waived)),
         GateResult(
             "secrets",
             "failed" if blocked else "passed",
@@ -63,6 +69,16 @@ def judge_secrets(
         ),
         GATE_FAILED if blocked else PASSED,
     )
+
+
+def secret_digest(content: bytes, start: int, end: int) -> str | None:
+    lines = content.split(b"\n")
+    if content.endswith(b"\n"):
+        lines.pop()
+    if start < 1 or end < start or end > len(lines):
+        return None
+    text = b"\n".join(line.removesuffix(b"\r") for line in lines[start - 1 : end])
+    return hashlib.sha256(text).hexdigest()[:_DIGEST_LENGTH]
 
 
 def _deduped(findings: tuple[SecretRow, ...]) -> tuple[SecretRow, ...]:
@@ -129,14 +145,14 @@ def run_secrets_gate(
         return _unmeasured(msg("secrets.version"))
     versions = {"gitleaks": version}
     try:
-        waiver_ids = frozenset(item.id for item in load_waivers(cwd))
+        waivers = {item.id: item.reason for item in load_waivers(cwd)}
     except WaiverError as exc:
         return _unmeasured(reason(exc), versions)
     with tempfile.TemporaryDirectory(prefix="bob-gitleaks-") as tmp:
         found = _scan_roots(Path(tmp), binary, roots, cwd, config)
     if found is None:
         return _unmeasured(msg("secrets.unreadable"), versions)
-    judgment = judge_secrets(found, diff_lines, waiver_ids)
+    judgment = judge_secrets(found, diff_lines, waivers)
     return SecretsRun(judgment.result, judgment.ledger, judgment.exit_code, versions)
 
 
@@ -310,7 +326,27 @@ def _finding_row(item: object, cwd: Path) -> SecretRow | None:
     start = _start_line(item)
     if start is None:
         return None
-    return SecretRow(_repo_file(file_name, cwd), start, rule_id)
+    shown = _repo_file(file_name, cwd)
+    digest = _line_digest(cwd / shown, start, _end_line(item, start))
+    return SecretRow(shown, start, rule_id, digest)
+
+
+def _end_line(item: dict[str, object], start: int) -> int:
+    end = item.get("EndLine", start)
+    if isinstance(end, bool) or not isinstance(end, int):
+        raise GitleaksParseError(msg("secrets.unreadable"))
+    return max(end, start)
+
+
+def _line_digest(path: Path, start: int, end: int) -> str:
+    try:
+        content = path.read_bytes()
+    except OSError:
+        raise GitleaksParseError(msg("secrets.unreadable")) from None
+    digest = secret_digest(content, start, end)
+    if digest is None:
+        raise GitleaksParseError(msg("secrets.unreadable"))
+    return digest
 
 
 def _required_text(item: dict[str, object], key: str) -> str:

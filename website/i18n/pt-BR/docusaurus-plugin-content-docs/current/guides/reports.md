@@ -27,7 +27,7 @@ O schema é `src/bob_quality/schemas/report_v1.json`. `schema_version` é `1`.
 13. `## Diff tests`, só quando `test_smells` rodou. O id é `tests:<file>:<line>:<rule>`.
 14. `## New dependencies`, só quando o gate de supply mediu.
 15. `## Types`, só quando o gate de typing foi pedido.
-16. `## Secrets`, só quando o gate de secrets mediu. O target é `secret:<rule>:<file>:<line>`. A linha `Outside the diff; does not block.` introduz achados que não mudam o exit.
+16. `## Secrets`, só quando o gate de secrets mediu. O target é `secret:<rule>:<file>:<line>:<digest>`. A linha `Outside the diff; does not block.` introduz achados que não mudam o exit. A linha `Waived; does not block.` introduz achados que um waiver casou, com a coluna de diff e o motivo do waiver.
 17. `## Cognitive complexity`, só quando `cognitive` foi pedido, inclusive `not_run`.
 18. `## Dead code`, só quando `dead_code` foi pedido, inclusive `not_run`.
 19. `## Security`, só quando `security` rodou, inclusive `not_run`. A disposition no Markdown é traduzida. O JSON mantém `fail`, `warn`, `waived` e `off_diff`.

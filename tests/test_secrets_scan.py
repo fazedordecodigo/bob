@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from bob_quality.config import Config
-from bob_quality.models import SecretLedger, SecretRow
-from bob_quality.secrets_gate import SecretsRun, run_secrets_gate
+from bob_quality.models import SecretLedger, SecretRow, WaivedSecret
+from bob_quality.secrets_gate import SecretsRun, run_secrets_gate, secret_digest
 from helpers import in_both
 
 _UNREADABLE = (
@@ -131,7 +131,19 @@ def _empty_bob_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     (root / "src").mkdir(parents=True)
+    for name in ("a.py", "b.py"):
+        _numbered(root / "src" / name)
     return root
+
+
+def _numbered(path: Path) -> None:
+    path.write_text("".join(f"line {number} of {path.name}\n" for number in range(1, 11)))
+
+
+def _row(repo: Path, file: str, line: int, rule: str) -> SecretRow:
+    digest = secret_digest((repo / file).read_bytes(), line, line)
+    assert digest is not None
+    return SecretRow(file, line, rule, digest)
 
 
 def test_a_missing_include_stops_before_gitleaks(
@@ -484,7 +496,7 @@ def test_report_paths_become_the_repo_relative_posix_path(
     run = run_secrets_gate(repo, Config(), {"src/a.py": {3}})
 
     assert run.exit_code == 1
-    assert run.ledger == SecretLedger(blocking=(SecretRow("src/a.py", 3, _AWS),))
+    assert run.ledger == SecretLedger(blocking=(_row(repo, "src/a.py", 3, _AWS),))
 
 
 @pytest.mark.parametrize("code", [0, 1])
@@ -517,7 +529,7 @@ def test_a_finding_on_a_diff_line_blocks(
         "name": "secrets",
         "status": "failed",
         "reason": ("1 new secret in the diff", "1 segredo novo no diff"),
-        "ledger": SecretLedger(blocking=(SecretRow("src/a.py", 3, _AWS),)),
+        "ledger": SecretLedger(blocking=(_row(repo, "src/a.py", 3, _AWS),)),
         "versions": {"gitleaks": "8.30.1"},
     }
 
@@ -534,7 +546,7 @@ def test_a_finding_off_the_diff_passes(
         "name": "secrets",
         "status": "passed",
         "reason": ("1 secret outside the diff", "1 segredo fora do diff"),
-        "ledger": SecretLedger(outside_diff=(SecretRow("src/a.py", 3, _AWS),)),
+        "ledger": SecretLedger(outside_diff=(_row(repo, "src/a.py", 3, _AWS),)),
         "versions": {"gitleaks": "8.30.1"},
     }
 
@@ -553,7 +565,7 @@ def test_two_new_secrets_are_counted(
         "status": "failed",
         "reason": ("2 new secrets in the diff", "2 segredos novos no diff"),
         "ledger": SecretLedger(
-            blocking=(SecretRow("src/a.py", 3, _AWS), SecretRow("src/a.py", 4, _AWS)),
+            blocking=(_row(repo, "src/a.py", 3, _AWS), _row(repo, "src/a.py", 4, _AWS)),
         ),
         "versions": {"gitleaks": "8.30.1"},
     }
@@ -576,8 +588,8 @@ def test_one_new_and_one_outside_secret_join_both_counts(
             "1 segredo novo no diff; 1 segredo fora do diff",
         ),
         "ledger": SecretLedger(
-            blocking=(SecretRow("src/a.py", 3, _AWS),),
-            outside_diff=(SecretRow("src/a.py", 4, _AWS),),
+            blocking=(_row(repo, "src/a.py", 3, _AWS),),
+            outside_diff=(_row(repo, "src/a.py", 4, _AWS),),
         ),
         "versions": {"gitleaks": "8.30.1"},
     }
@@ -586,10 +598,11 @@ def test_one_new_and_one_outside_secret_join_both_counts(
 def test_only_a_secret_waiver_id_drops_its_row(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    waived = _row(repo, "src/a.py", 3, _AWS)
     (repo / ".bob").mkdir()
     (repo / ".bob" / "waivers.yaml").write_text(
         "waivers:\n"
-        "  - id: 'secret:aws-access-token:src/a.py:3'\n"
+        f"  - id: '{waived.waiver_id()}'\n"
         "    reason: fixture key\n"
         "    author: bob-test\n"
         "    date: '2026-10-13'\n"
@@ -608,9 +621,81 @@ def test_only_a_secret_waiver_id_drops_its_row(
         "name": "secrets",
         "status": "failed",
         "reason": ("1 new secret in the diff", "1 segredo novo no diff"),
-        "ledger": SecretLedger(blocking=(SecretRow("src/b.py", 4, _AWS),)),
+        "ledger": SecretLedger(
+            blocking=(_row(repo, "src/b.py", 4, _AWS),),
+            waived=(WaivedSecret(waived, "fixture key", True),),
+        ),
         "versions": {"gitleaks": "8.30.1"},
     }
+
+
+def test_a_waiver_stops_matching_when_the_line_text_changes(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    placeholder = _row(repo, "src/a.py", 3, _AWS)
+    (repo / ".bob").mkdir()
+    (repo / ".bob" / "waivers.yaml").write_text(
+        "waivers:\n"
+        f"  - id: '{placeholder.waiver_id()}'\n"
+        "    reason: placeholder\n"
+        "    author: bob-test\n"
+        "    date: '2026-10-13'\n"
+    )
+    path = repo / "src" / "a.py"
+    path.write_text(path.read_text().replace("line 3 of a.py", "line 3 of a.py, real key"))
+    _install(tmp_path, monkeypatch, Gitleaks((Detect(_report(("src/a.py", 3, _AWS))),)))
+
+    run = run_secrets_gate(repo, Config(), {"src/a.py": {3}})
+
+    replaced = _row(repo, "src/a.py", 3, _AWS)
+    assert replaced.waiver_id() != placeholder.waiver_id()
+    assert _seen(run) == {
+        "exit_code": 1,
+        "name": "secrets",
+        "status": "failed",
+        "reason": ("1 new secret in the diff", "1 segredo novo no diff"),
+        "ledger": SecretLedger(blocking=(replaced,)),
+        "versions": {"gitleaks": "8.30.1"},
+    }
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"File": "src/missing.py", "StartLine": 1, "RuleID": _AWS},
+        {"File": "src/a.py", "StartLine": 11, "RuleID": _AWS},
+        {"File": "src/a.py", "StartLine": 1, "EndLine": "2", "RuleID": _AWS},
+    ],
+    ids=["missing file", "past the end", "text EndLine"],
+)
+def test_a_row_whose_text_cannot_be_read_is_exit_4(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, item: dict[str, object]
+) -> None:
+    _install(tmp_path, monkeypatch, Gitleaks((Detect(json.dumps([item])),)))
+
+    run = run_secrets_gate(repo, Config(), {"src/a.py": {1}})
+
+    assert _seen(run) == {
+        "exit_code": 4,
+        "name": "secrets",
+        "status": "not_run",
+        "reason": _UNREADABLE,
+        "ledger": None,
+        "versions": {"gitleaks": "8.30.1"},
+    }
+
+
+def test_end_line_widens_the_digest(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item = {"File": "src/a.py", "StartLine": 2, "EndLine": 4, "RuleID": _AWS}
+    _install(tmp_path, monkeypatch, Gitleaks((Detect(json.dumps([item])),)))
+
+    run = run_secrets_gate(repo, Config(), {"src/a.py": {2}})
+
+    digest = secret_digest((repo / "src" / "a.py").read_bytes(), 2, 4)
+    assert digest is not None
+    assert run.ledger == SecretLedger(blocking=(SecretRow("src/a.py", 2, _AWS, digest),))
 
 
 def test_duplicate_findings_collapse_and_rows_sort(
@@ -638,13 +723,13 @@ def test_duplicate_findings_collapse_and_rows_sort(
         ),
         "ledger": SecretLedger(
             blocking=(
-                SecretRow("src/a.py", 1, _AWS),
-                SecretRow("src/a.py", 1, "generic-api-key"),
+                _row(repo, "src/a.py", 1, _AWS),
+                _row(repo, "src/a.py", 1, "generic-api-key"),
             ),
             outside_diff=(
-                SecretRow("src/a.py", 2, _AWS),
-                SecretRow("src/a.py", 3, "a-rule"),
-                SecretRow("src/b.py", 1, _AWS),
+                _row(repo, "src/a.py", 2, _AWS),
+                _row(repo, "src/a.py", 3, "a-rule"),
+                _row(repo, "src/b.py", 1, _AWS),
             ),
         ),
         "versions": {"gitleaks": "8.30.1"},
@@ -674,6 +759,7 @@ def test_rows_from_two_roots_merge_sorted(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (repo / "lib").mkdir()
+    _numbered(repo / "lib" / "a.py")
     first = Detect(_report(("src/b.py", 1, _AWS)))
     second = Detect(_report(("lib/a.py", 5, _AWS)))
     _install(tmp_path, monkeypatch, Gitleaks((first, second)))
@@ -686,7 +772,7 @@ def test_rows_from_two_roots_merge_sorted(
         "status": "passed",
         "reason": ("2 secrets outside the diff", "2 segredos fora do diff"),
         "ledger": SecretLedger(
-            outside_diff=(SecretRow("lib/a.py", 5, _AWS), SecretRow("src/b.py", 1, _AWS)),
+            outside_diff=(_row(repo, "lib/a.py", 5, _AWS), _row(repo, "src/b.py", 1, _AWS)),
         ),
         "versions": {"gitleaks": "8.30.1"},
     }
@@ -707,7 +793,7 @@ def test_each_detect_starts_after_the_previous_report_is_gone(
         (str((repo / "lib").resolve()), False),
     ]
     assert run.exit_code == 1
-    assert run.ledger == SecretLedger(blocking=(SecretRow("src/a.py", 3, _AWS),))
+    assert run.ledger == SecretLedger(blocking=(_row(repo, "src/a.py", 3, _AWS),))
 
 
 def test_detect_receives_the_exact_argv_from_the_repo_root(

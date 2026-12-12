@@ -31,6 +31,8 @@ from bob_quality.suite_memo import SuiteMemo
 DIFF = {"src/a.py": {3}}
 CLONE = Clone("src/a.py", 1, 2, "src/b.py", 3, 4, 2, 10, 0.9, "python")
 
+_DIGEST = "0123456789ab"
+
 
 def _forbid(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(*_args: object, **_kwargs: object) -> None:
@@ -452,7 +454,7 @@ def test_absorb_records_each_gate_from_the_arguments_it_received(monkeypatch) ->
     out = Path("/out")
     metric = _metric("add", "src/app.py", changed=True, crap=4.0)
     violation = DepViolation("pkg.a", "pkg.b", "cycle", True)
-    ledger = SecretLedger(blocking=(SecretRow("src/app.py", 3, "aws-access-token"),))
+    ledger = SecretLedger(blocking=(SecretRow("src/app.py", 3, "aws-access-token", _DIGEST),))
     mutation = MutationOutcome(
         GateResult("mutate", "failed"),
         3,
@@ -617,8 +619,8 @@ def test_assemble_copies_measurement_and_keeps_secrets() -> None:
     outside = DepViolation("pkg.out", "pkg.dst", "cycle", False)
     ledger = SecretLedger(
         blocking=(
-            SecretRow("src/a.py", 1, "aws-access-token"),
-            SecretRow("src/a.py", 2, "aws-access-token"),
+            SecretRow("src/a.py", 1, "aws-access-token", _DIGEST),
+            SecretRow("src/a.py", 2, "aws-access-token", _DIGEST),
         )
     )
     survivor = {"id": "m", "file": "src/app.py", "waiver": None, "blocking": True}
