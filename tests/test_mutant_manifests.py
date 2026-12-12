@@ -396,9 +396,9 @@ def test_git_show_passes_the_blob_args_and_an_empty_missing_file(
     assert _git_show(tmp_path, "main", "missing.txt") == ""
     assert _git_show(tmp_path, "main", "bad.txt") is None
     assert seen == [
-        (["git", "show", "main:pyproject.toml"], tmp_path, False),
-        (["git", "show", "main:missing.txt"], tmp_path, False),
-        (["git", "show", "main:bad.txt"], tmp_path, False),
+        (["git", "show", "--end-of-options", "main:pyproject.toml"], tmp_path, False),
+        (["git", "show", "--end-of-options", "main:missing.txt"], tmp_path, False),
+        (["git", "show", "--end-of-options", "main:bad.txt"], tmp_path, False),
     ]
 
 

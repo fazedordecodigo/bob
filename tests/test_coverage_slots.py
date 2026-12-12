@@ -351,6 +351,7 @@ def test_write_patch_asks_git_for_the_unified_diff(
         "--no-textconv",
         "--no-relative",
         "--unified=0",
+        "--end-of-options",
         "origin/main...HEAD",
     ]
     assert kwargs == {

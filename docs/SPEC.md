@@ -69,7 +69,7 @@ Exit codes (inspirados no mutator do Bob):
 - `3` mutante sobrevivente sem waiver, ou `no_coverage` nas funções do diff
 - `4` erro de configuração ou ferramenta ausente
 
-Um uso inválido da linha de comando sai com `4`, não grava relatório, e o stderr não menciona baseline. A ajuda (`-h`, `--help`) continua saindo com `0`.
+Um uso inválido da linha de comando sai com `4`, não grava relatório, e o stderr não menciona baseline. Um `--base` que começa com `-` é uso inválido (`--base must not start with -: <valor>`), e um `base` assim no `bob.yaml` sai com `4` como chave inválida (`bob.yaml: base must not start with -`). Antes do diff, o bob confirma com `git rev-parse --verify` que a base nomeia um commit. Se não nomeia, sai com `4` e o motivo `base is not a commit: <valor>`. A ajuda (`-h`, `--help`) continua saindo com `0`.
 
 Num monorepo com Python e TypeScript, a ausência do Node não é exit `4`. O Python continua medido. O TypeScript aparece no relatório como pulado, com aviso. O exit code é o dos gates que rodaram: `0` e veredito ⚠️ (não ✅) quando o CRAP medido cabe no limite; `1` e veredito ❌ quando estoura, e o motivo ainda cita o TypeScript pulado. Exit `4` continua quando a ferramenta ausente impede a medição pedida (repositório só TypeScript sem Node, ou configuração inválida).
 

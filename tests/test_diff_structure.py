@@ -222,6 +222,7 @@ def test_unified_diff_pins_the_git_output(monkeypatch: pytest.MonkeyPatch, tmp_p
             "--no-textconv",
             "--no-relative",
             "--dst-prefix=b/",
+            "--end-of-options",
             "main...HEAD",
         )
     ]

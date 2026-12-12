@@ -9,6 +9,7 @@ from typing import NoReturn
 
 from bob_quality.check import run_check
 from bob_quality.config import Config, ConfigError, reject_config_types, resolve_language
+from bob_quality.diff import is_option_like
 from bob_quality.doctor import run_doctor
 from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.messages import DEFAULT_LANGUAGE, Language, reason, render, t
@@ -229,7 +230,15 @@ def _parse(argv: list[str] | None) -> _Invocation:
     if _negative_ceiling(args):
         print(t(DEFAULT_LANGUAGE, "cli.max_new_clones_negative"), file=sys.stderr)
         return _Rejected()
+    if _option_like_base(args):
+        print(t(DEFAULT_LANGUAGE, "cli.base_option", base=args.base), file=sys.stderr)
+        return _Rejected()
     return _Ready(lang, args)
+
+
+def _option_like_base(args: argparse.Namespace) -> bool:
+    base = getattr(args, "base", None)
+    return base is not None and is_option_like(base)
 
 
 def _negative_ceiling(args: argparse.Namespace) -> bool:

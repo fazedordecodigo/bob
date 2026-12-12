@@ -29,7 +29,7 @@ def mutation_lines(
     if not python:
         return lines
     try:
-        ancestor = _git(cwd, "merge-base", base, "HEAD").strip()
+        ancestor = _git(cwd, "merge-base", "--end-of-options", base, "HEAD").strip()
         hunks = parse_diff_hunks(unified_diff(cwd, f"{ancestor}..HEAD"))
     except GitError:
         return lines

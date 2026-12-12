@@ -29,6 +29,7 @@ _BROKEN_YAML = (
     ("languages: 5\n", "bob.yaml: languages must be a list of strings\n"),
     ("dependencies: [1]\n", "bob.yaml: dependencies must be a mapping\n"),
     ("base: [main]\n", "bob.yaml: base must be a string\n"),
+    ("base: --output=escaped\n", "bob.yaml: base must not start with -\n"),
     (
         "base: main\nbase: trunk\n",
         "invalid YAML in bob.yaml: found duplicate key 'base' on line 2\n",

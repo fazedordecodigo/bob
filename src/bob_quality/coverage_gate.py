@@ -463,6 +463,7 @@ def _write_patch(cwd: Path, base: str, dest: Path) -> None:
             "--no-textconv",
             "--no-relative",
             "--unified=0",
+            "--end-of-options",
             f"{base}...HEAD",
         ],
         cwd=cwd,

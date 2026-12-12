@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
+from bob_quality.messages import msg
+
 FULL_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _NO_NEWLINE = chr(92)
 _PATHSPEC_MODES = ("GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
@@ -32,9 +34,34 @@ def current_commit(cwd: Path) -> str:
     return _git(cwd, "rev-parse", "HEAD").strip()
 
 
+def is_option_like(revision: str) -> bool:
+    """Uma revisão que começa com `-` seria lida pelo git como opção."""
+    return revision.startswith("-")
+
+
+def verify_base(cwd: Path, base: str) -> str:
+    """O commit que `base` nomeia, resolvido antes de entrar no argv de outro git.
+
+    `base` é resolvido sozinho e só o objeto encontrado é descascado: um `^{commit}`
+    colado em `:/<padrão>` entraria no padrão da busca.
+    """
+    if is_option_like(base):
+        raise GitError(msg("git.base_option", base=base))
+    try:
+        found = _rev_parse(cwd, base)
+        return _rev_parse(cwd, f"{found}^{{commit}}")
+    except GitError as exc:
+        raise GitError(msg("git.base_not_commit", base=base)) from exc
+
+
+def _rev_parse(cwd: Path, revision: str) -> str:
+    return _git(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", revision).strip()
+
+
 def changed_lines(cwd: Path, base: str) -> dict[str, set[int]]:
     """Linhas do lado novo por arquivo relativo ao root."""
-    return parse_unified_diff(unified_diff(cwd, f"{base}...HEAD"))
+    commit = verify_base(cwd, base)
+    return parse_unified_diff(unified_diff(cwd, f"{commit}...HEAD"))
 
 
 def unified_diff(cwd: Path, revisions: str) -> str:
@@ -51,6 +78,7 @@ def unified_diff(cwd: Path, revisions: str) -> str:
         "--no-textconv",
         "--no-relative",
         "--dst-prefix=b/",
+        "--end-of-options",
         revisions,
     )
     return os.fsdecode(patch)

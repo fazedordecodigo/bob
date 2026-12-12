@@ -190,7 +190,7 @@ def test_baseline_and_merge_base_keep_the_git_detail(
     )
 
     def fake_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-        assert (cwd, args) == (tmp_path, ("merge-base", "main", "HEAD"))
+        assert (cwd, args) == (tmp_path, ("merge-base", "--end-of-options", "main", "HEAD"))
         return subprocess.CompletedProcess(args, 1, "", "fatal: boom")
 
     monkeypatch.setattr(security_gate, "_git", fake_git)
