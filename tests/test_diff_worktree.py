@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from bob_quality.diff import GitError, changed_lines, worktree_lines
+from bob_quality.diff import GitError, changed_lines, verify_base, worktree_lines
+from bob_quality.messages import reason, render
 from helpers import commit_on_branch, commit_on_main, init_python_repo
 
 FILE = "src/app/flow.py"
@@ -299,3 +300,31 @@ def test_code_appended_to_a_file_still_without_final_newline_stays_out(tmp_path:
     )
 
     assert _projected(repo) == {2}
+
+
+@pytest.mark.parametrize(
+    ("base", "english"),
+    [
+        ("--output=../escaped", "base must not start with -: --output=../escaped"),
+        ("-p", "base must not start with -: -p"),
+        ("no-such-branch", "base is not a commit: no-such-branch"),
+        ("main:src", "base is not a commit: main:src"),
+    ],
+)
+def test_changed_lines_rejects_a_base_that_is_not_a_commit(
+    tmp_path: Path, base: str, english: str
+) -> None:
+    repo = _branch(tmp_path, FLOW, FLOW.replace("x > 0", "x > 1"), FLOW.replace("x > 0", "x > 1"))
+
+    with pytest.raises(GitError) as caught:
+        changed_lines(repo, base)
+
+    assert render(reason(caught.value), "en") == english
+    assert list(tmp_path.glob("escaped*")) == []
+
+
+def test_verify_base_accepts_a_commit(tmp_path: Path) -> None:
+    repo = _branch(tmp_path, FLOW, FLOW.replace("x > 0", "x > 1"), FLOW.replace("x > 0", "x > 1"))
+
+    verify_base(repo, "main")
+    verify_base(repo, "HEAD~1")

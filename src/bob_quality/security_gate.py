@@ -166,7 +166,7 @@ def _baseline(
 
 
 def _merge_base(cwd: Path, base: str) -> str:
-    completed = _git(cwd, "merge-base", base, "HEAD")
+    completed = _git(cwd, "merge-base", "--end-of-options", base, "HEAD")
     if completed.returncode != 0:
         raise _PrepError(_git_detail(completed))
     return completed.stdout.strip()

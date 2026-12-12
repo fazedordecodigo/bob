@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
+from bob_quality.messages import msg
+
 FULL_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _NO_NEWLINE = chr(92)
 _PATHSPEC_MODES = ("GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
@@ -32,9 +34,25 @@ def current_commit(cwd: Path) -> str:
     return _git(cwd, "rev-parse", "HEAD").strip()
 
 
+def is_option_like(revision: str) -> bool:
+    """Uma revisão que começa com `-` seria lida pelo git como opção."""
+    return revision.startswith("-")
+
+
+def verify_base(cwd: Path, base: str) -> None:
+    """Confirma que `base` nomeia um commit antes de entrar no argv de outro git."""
+    if is_option_like(base):
+        raise GitError(msg("git.base_option", base=base))
+    try:
+        _git(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{base}^{{commit}}")
+    except GitError as exc:
+        raise GitError(msg("git.base_not_commit", base=base)) from exc
+
+
 def changed_lines(cwd: Path, base: str) -> dict[str, set[int]]:
     """Linhas do lado novo por arquivo relativo ao root."""
-    patch = _git(cwd, "diff", "--unified=0", f"{base}...HEAD")
+    verify_base(cwd, base)
+    patch = _git(cwd, "diff", "--unified=0", "--end-of-options", f"{base}...HEAD")
     return parse_unified_diff(patch)
 
 

@@ -171,6 +171,28 @@ def test_check_exits_4_when_config_is_missing(tmp_path: Path) -> None:
     assert not (repo / ".bob").exists()
 
 
+def test_check_rejects_a_base_that_git_would_read_as_an_option(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+
+    result = run_bob(repo, "check", "--base=--output=../escaped", "--gates", "deps")
+
+    assert result.returncode == 4
+    assert result.stdout == ""
+    assert result.stderr == "--base must not start with -: --output=../escaped\n"
+    assert not (repo / ".bob").exists()
+    assert list(tmp_path.glob("escaped*")) == []
+
+
+def test_check_exits_4_when_base_is_not_a_commit(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+
+    result = run_bob(repo, "check", "--base", "no-such-branch", "--gates", "deps")
+    payload = json.loads((repo / ".bob" / "report.json").read_text())
+
+    assert result.returncode == 4
+    assert payload["gates"][0]["reason"] == "base is not a commit: no-such-branch"
+
+
 def test_check_does_not_reenter_parent_pytest_via_addopts(tmp_path: Path) -> None:
     """`bob check` no fixture não pode herdar PYTEST_ADDOPTS do pytest pai."""
     repo = init_python_repo(tmp_path / "repo")
