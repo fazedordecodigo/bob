@@ -51,8 +51,12 @@ jobs:
           case "$REF" in
             -*) echo "pages: invalid ref: $REF" >&2; exit 1 ;;
           esac
-          SHA="$(git rev-parse --verify --quiet "${REF}^{commit}" ||
-                 git rev-parse --verify --quiet "refs/remotes/origin/${REF}^{commit}" || true)"
+          if [[ "$REF" == refs/heads/* ]]; then
+            SHA="$(git rev-parse --verify --quiet "refs/remotes/origin/${REF#refs/heads/}^{commit}" || true)"
+          else
+            SHA="$(git rev-parse --verify --quiet "${REF}^{commit}" ||
+                   git rev-parse --verify --quiet "refs/remotes/origin/${REF}^{commit}" || true)"
+          fi
           if [ -z "$SHA" ] || ! git merge-base --is-ancestor "$SHA" "$GITHUB_SHA"; then
             echo "pages: $REF is not a commit on the main of this run" >&2
             exit 1
