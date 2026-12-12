@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bob_quality.messages import Language, Message, Text, msg, render, t
-from bob_quality.tools import ToolError
+from bob_quality.tools import ToolError, run_suite, suite_env
 
 _NPM_PACKAGE = "bob-quality-tools"
 _FILESYSTEM_DENIED = re.compile(r"\bcode (EACCES|EPERM|EROFS)\b")
@@ -373,13 +373,10 @@ def run_vitest_under_c8(
     wrapper = reports_dir.parent / "vitest.bob.config.mjs"
     wrapper.write_text(_VITEST_WRAPPER)
     user_config = _user_vitest_config(cwd)
-    completed = subprocess.run(
+    completed = run_suite(
         _c8_argv(prefix, cwd, include, exclude, reports_dir, wrapper, reporters),
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        env=_vitest_env(prefix, user_config),
+        cwd,
+        _vitest_env(prefix, user_config),
     )
     _raise_if_c8_failed(completed, reports_dir)
     return completed.returncode
@@ -428,7 +425,7 @@ def _c8_argv(
 
 
 def _vitest_env(prefix: Path, user_config: Path | None) -> dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+    env = suite_env()
     env["BOB_VITEST_SETUP"] = str(prefix / "js" / "flush-coverage.mjs")
     if user_config is None:
         return env

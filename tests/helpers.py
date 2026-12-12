@@ -9,7 +9,7 @@ import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 from bob_quality.cli import main
 from bob_quality.messages import Language, Text, reason, render
@@ -49,6 +49,20 @@ BAD_LANGUAGE_YAML: tuple[tuple[str, str], ...] = (
     ("- base\n", "bob.yaml must be a mapping\n"),
     (":\n  - [\n", "invalid YAML in bob.yaml: while parsing a block mapping\n"),
 )
+
+
+SuiteFake = Callable[..., "subprocess.CompletedProcess[str]"]
+
+
+def suite_runner(fake: SuiteFake) -> Callable[..., "subprocess.CompletedProcess[str]"]:
+    """Troca `run_suite` por um fake com a assinatura de `subprocess.run`."""
+
+    def run(
+        args: list[str], cwd: Path | None, env: dict[str, str], timeout: float | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        return fake(list(args), cwd=cwd, env=env, timeout=timeout)
+
+    return run
 
 
 def in_both(text: Text | BaseException) -> tuple[str, str]:

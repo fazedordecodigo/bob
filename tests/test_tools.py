@@ -2,12 +2,24 @@
 
 from __future__ import annotations
 
+import os
+import signal
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from bob_quality.tools import PythonStarted, ToolError, _coverage_rc, _ensure_combined, _run
+from bob_quality.tools import (
+    PythonStarted,
+    ToolError,
+    _coverage_rc,
+    _ensure_combined,
+    _run,
+    run_suite,
+    suite_env,
+)
 from helpers import in_both
 
 
@@ -88,3 +100,133 @@ def test_empty_include_uses_the_working_directory(tmp_path: Path) -> None:
     assert "data_file = " + str(tmp_path / "coverage.data") in text
     assert "    " + str(tmp_path.resolve()) in text
     assert "XX" not in text
+
+
+def test_suite_env_drops_the_runner_command_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    command_files = ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STATE", "GITHUB_STEP_SUMMARY")
+    for name in command_files:
+        monkeypatch.setenv(name, f"/tmp/{name}")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-x")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "fazedordecodigo/bob")
+    monkeypatch.setenv("KEEP_ME", "yes")
+    # Mantém o valor que o mutmut deixou, para o trampolim seguir no mesmo mutante.
+    monkeypatch.setenv("MUTANT_UNDER_TEST", os.environ.get("MUTANT_UNDER_TEST", ""))
+
+    env = suite_env(frozenset({"GITHUB_REPOSITORY"}))
+
+    assert not set(command_files) & set(env)
+    assert "GITHUB_REPOSITORY" not in env
+    assert "MUTANT_UNDER_TEST" not in env
+    assert not any(key.startswith("PYTEST_") for key in env)
+    assert env["KEEP_ME"] == "yes"
+
+
+def _alive(pid: int) -> bool:
+    try:
+        status = Path(f"/proc/{pid}/status").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        # O processo pode sumir entre abrir e ler o arquivo (ESRCH).
+        return False
+    return "\nState:\tZ" not in status
+
+
+def test_run_suite_runs_in_cwd_and_returns_its_args(tmp_path: Path) -> None:
+    args = [sys.executable, "-c", "import os; print(os.getcwd())"]
+
+    completed = run_suite(args, tmp_path, dict(os.environ), timeout=30)
+
+    assert completed.args == args
+    assert Path(completed.stdout.strip()).resolve() == tmp_path.resolve()
+
+
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="precisa de /proc")
+def test_run_suite_never_hands_bob_stdin_to_the_suite() -> None:
+    read_end, write_end = os.pipe()
+    saved = os.dup(0)
+    os.dup2(read_end, 0)
+    try:
+        completed = run_suite(
+            [sys.executable, "-c", "import os; print(os.readlink('/proc/self/fd/0'))"],
+            None,
+            dict(os.environ),
+            timeout=30,
+        )
+    finally:
+        os.dup2(saved, 0)
+        for fd in (saved, read_end, write_end):
+            os.close(fd)
+
+    assert completed.stdout == "/dev/null\n"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG é do Linux")
+def test_run_suite_child_is_marked_to_die_with_bob() -> None:
+    script = (
+        "import ctypes\n"
+        "sig = ctypes.c_int(0)\n"
+        "ctypes.CDLL(None).prctl(2, ctypes.byref(sig))\n"
+        "print(sig.value)\n"
+    )
+
+    completed = run_suite([sys.executable, "-c", script], None, dict(os.environ), timeout=30)
+
+    assert completed.stdout == f"{int(signal.SIGKILL)}\n"
+
+
+def test_run_suite_timeout_kills_the_suite(tmp_path: Path) -> None:
+    started = time.monotonic()
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_suite([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, dict(os.environ), timeout=0.5)
+
+    assert time.monotonic() - started < 30
+
+
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="precisa de /proc")
+def test_run_suite_kills_processes_left_behind_by_the_suite(tmp_path: Path) -> None:
+    pid_file = tmp_path / "orphan.pid"
+    script = (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+        " stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
+        "print('done')\n"
+    )
+
+    completed = run_suite([sys.executable, "-c", script], tmp_path, dict(os.environ), timeout=30)
+
+    assert completed.returncode == 0
+    assert completed.stdout == "done\n"
+    orphan = int(pid_file.read_text())
+    deadline = time.monotonic() + 5
+    while _alive(orphan) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(orphan)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="PR_SET_PDEATHSIG é do Linux")
+def test_run_suite_child_dies_when_bob_is_killed(tmp_path: Path) -> None:
+    pid_file = tmp_path / "child.pid"
+    child = f"import time; open({str(pid_file)!r}, 'w').write('ok'); time.sleep(60)"
+    script = (
+        "import os, sys\n"
+        "from bob_quality.tools import run_suite\n"
+        f"run_suite([sys.executable, '-c', {child!r}], None, dict(os.environ))\n"
+    )
+    parent = subprocess.Popen([sys.executable, "-c", script])
+    try:
+        deadline = time.monotonic() + 30
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert pid_file.exists()
+        children = Path(f"/proc/{parent.pid}/task/{parent.pid}/children").read_text().split()
+        assert len(children) == 1
+        grandchild = int(children[0])
+    finally:
+        parent.kill()
+        parent.wait()
+
+    deadline = time.monotonic() + 5
+    while _alive(grandchild) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _alive(grandchild)

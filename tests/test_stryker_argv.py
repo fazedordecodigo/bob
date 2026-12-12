@@ -11,7 +11,7 @@ import pytest
 from bob_quality.config import load_config
 from bob_quality.deps_gate import _TS_EXTENSIONS
 from bob_quality.diff import changed_lines
-from helpers import commit_on_branch, in_both, init_ts_repo
+from helpers import commit_on_branch, in_both, init_ts_repo, suite_runner
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = Path(__file__).parent / "fixtures" / "raw"
@@ -21,14 +21,17 @@ DRY_RUN = (RAW / "stryker-initial-test-run.txt").read_text()
 def _only_stryker(monkeypatch: pytest.MonkeyPatch, fake):
     from bob_quality import stryker_gate
 
-    real_run = subprocess.run
+    real_run_suite = stryker_gate.run_suite
+    faked = suite_runner(fake)
 
-    def wrapped(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def wrapped(
+        args: list[str], cwd: Path | None, env: dict[str, str], timeout: float | None = None
+    ) -> subprocess.CompletedProcess[str]:
         if args and args[0] == "npx":
-            return fake(args, **kwargs)
-        return real_run(args, **kwargs)
+            return faked(args, cwd, env, timeout)
+        return real_run_suite(args, cwd, env, timeout)
 
-    monkeypatch.setattr(stryker_gate.subprocess, "run", wrapped)
+    monkeypatch.setattr(stryker_gate, "run_suite", wrapped)
 
 
 SAFE_TS = """\
@@ -136,9 +139,6 @@ def test_incremental_argv_deletes_a_stale_report_and_ignores_exit_1(
         seen.append(report.exists())
         report.write_text(_KILLED)
         assert kwargs["cwd"] == repo
-        assert kwargs["capture_output"] is True
-        assert kwargs["text"] is True
-        assert kwargs["stdin"] is subprocess.DEVNULL
         assert f"--import {PLUGIN.resolve()}" in kwargs["env"]["NODE_OPTIONS"]
         return subprocess.CompletedProcess(args, 1, stdout="", stderr="")
 
