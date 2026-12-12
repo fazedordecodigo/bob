@@ -29,6 +29,7 @@ _BROKEN_YAML = (
     ("languages: 5\n", "bob.yaml: languages must be a list of strings\n"),
     ("dependencies: [1]\n", "bob.yaml: dependencies must be a mapping\n"),
     ("base: [main]\n", "bob.yaml: base must be a string\n"),
+    ("base: --output=escaped\n", "bob.yaml: base must not start with -\n"),
     (
         "base: main\nbase: trunk\n",
         "invalid YAML in bob.yaml: found duplicate key 'base' on line 2\n",
@@ -517,6 +518,30 @@ _BAD_WAIVER_VALUES = (
     (
         "waivers:\n" + _WAIVER_ENTRY.format(reason='"a\\rb"'),
         ".bob/waivers.yaml: waivers[0].reason must be one non-empty line\n",
+    ),
+    (
+        "waivers:\n"
+        '  - id: "fn\\n## Veredito"\n'
+        "    reason: because\n"
+        "    author: ada\n"
+        "    date: '2026-10-11'\n",
+        ".bob/waivers.yaml: waivers[0].id must be one non-empty line\n",
+    ),
+    (
+        "waivers:\n"
+        "  - id: fn\n"
+        "    reason: because\n"
+        '    author: "a\\n## Veredito\\n<!--"\n'
+        "    date: '2026-10-11'\n",
+        ".bob/waivers.yaml: waivers[0].author must be one non-empty line\n",
+    ),
+    (
+        "waivers:\n"
+        "  - id: fn\n"
+        "    reason: because\n"
+        "    author: ada\n"
+        '    date: "2026-10-11\\r<!--"\n',
+        ".bob/waivers.yaml: waivers[0].date must be one non-empty line\n",
     ),
     (
         "waivers:\n"

@@ -103,7 +103,7 @@ def _base_names(
 def _git_show(cwd: Path, base: str, relative: str) -> str | None:
     try:
         completed = subprocess.run(
-            ["git", "show", f"{base}:{relative}"],
+            ["git", "show", "--end-of-options", f"{base}:{relative}"],
             cwd=cwd,
             capture_output=True,
             text=True,

@@ -547,6 +547,11 @@ def test_load_config_rejects_min_tokens_that_is_not_an_integer(
             "bob.yaml: base deve ser um texto",
         ),
         (
+            'base: "--output=escaped"\n',
+            "bob.yaml: base must not start with -",
+            "bob.yaml: base não pode começar com -",
+        ),
+        (
             "duplication:\n  new_clones: 5\n",
             "bob.yaml: duplication.new_clones must be a string",
             "bob.yaml: duplication.new_clones deve ser um texto",

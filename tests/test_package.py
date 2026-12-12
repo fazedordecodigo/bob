@@ -11,20 +11,10 @@ import time
 import zipfile
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _skip_under_mutmut() -> None:
-    if os.environ.get("MUTANT_UNDER_TEST") or os.environ.get("BOB_SKIP_MUTMUT_DOGFOOD"):
-        pytest.skip("o build do wheel não participa da execução do mutmut")
-    if os.environ.get("BOB_COVERAGE_RC"):
-        pytest.skip("o build do wheel leva minutos sob o coverage do gate CRAP")
-
-
-def test_sdist_and_wheel_pass_twine_check(tmp_path: Path) -> None:
-    _skip_under_mutmut()
+def test_sdist_and_wheel_pass_twine_check(tmp_path: Path, wheel_build_enabled: None) -> None:
     dist = tmp_path / "dist"
     build = subprocess.run(
         [sys.executable, "-m", "build", "--outdir", str(dist)],
@@ -50,8 +40,7 @@ def test_sdist_and_wheel_pass_twine_check(tmp_path: Path) -> None:
     assert check.returncode == 0, check.stdout + check.stderr
 
 
-def test_wheel_builds_have_the_same_sha256(tmp_path: Path) -> None:
-    _skip_under_mutmut()
+def test_wheel_builds_have_the_same_sha256(tmp_path: Path, wheel_build_enabled: None) -> None:
     sha = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True,
     ).strip()
@@ -84,20 +73,12 @@ def test_wheel_builds_have_the_same_sha256(tmp_path: Path) -> None:
     assert digests[0] == digests[1]
 
 
-def test_wheel_ships_npm_manifest_and_install_can_find_it(tmp_path: Path) -> None:
+def test_wheel_ships_npm_manifest_and_install_can_find_it(
+    tmp_path: Path, bob_wheel: Path
+) -> None:
     """Uma instalação pip comum carrega o package.json das ferramentas npm."""
-    _skip_under_mutmut()
-    dist = tmp_path / "dist"
-    build = subprocess.run(
-        [sys.executable, "-m", "build", "--wheel", "--outdir", str(dist)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
-    wheel = next(dist.glob("*.whl"))
     root_manifest = json.loads((ROOT / "package.json").read_text())
-    with zipfile.ZipFile(wheel) as archive:
+    with zipfile.ZipFile(bob_wheel) as archive:
         packaged = json.loads(archive.read("bob_quality/package.json"))
     assert packaged["dependencies"] == root_manifest["dependencies"]
 
@@ -106,7 +87,7 @@ def test_wheel_ships_npm_manifest_and_install_can_find_it(tmp_path: Path) -> Non
     pip = venv / "bin" / "pip"
     python = venv / "bin" / "python"
     install = subprocess.run(
-        [str(pip), "install", "--no-deps", str(wheel)],
+        [str(pip), "install", "--no-deps", str(bob_wheel)],
         capture_output=True,
         text=True,
     )
@@ -129,17 +110,7 @@ def test_wheel_ships_npm_manifest_and_install_can_find_it(tmp_path: Path) -> Non
     assert json.loads(installed.read_text())["dependencies"] == root_manifest["dependencies"]
 
 
-def test_wheel_ships_the_plugin_skills_manifest_and_license(tmp_path: Path) -> None:
-    _skip_under_mutmut()
-    dist = tmp_path / "dist"
-    build = subprocess.run(
-        [sys.executable, "-m", "build", "--wheel", "--outdir", str(dist)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
-    wheel = next(dist.glob("*.whl"))
+def test_wheel_ships_the_plugin_skills_manifest_and_license(bob_wheel: Path) -> None:
     manifest_path = ROOT / ".claude-plugin" / "plugin.json"
     entries = json.loads(manifest_path.read_text())["skills"]
     listed = subprocess.run(
@@ -160,7 +131,7 @@ def test_wheel_ships_the_plugin_skills_manifest_and_license(tmp_path: Path) -> N
         )
         if matched:
             expected.add(line.removeprefix("skills/"))
-    with zipfile.ZipFile(wheel) as archive:
+    with zipfile.ZipFile(bob_wheel) as archive:
         packaged_manifest = "bob_quality/plugin/.claude-plugin/plugin.json"
         assert archive.read(packaged_manifest) == manifest_path.read_bytes()
         license_path = "bob_quality/plugin/LICENSE"
@@ -178,23 +149,15 @@ def test_wheel_ships_the_plugin_skills_manifest_and_license(tmp_path: Path) -> N
             assert archive.read(packaged) == (ROOT / relative / "SKILL.md").read_bytes()
 
 
-def test_installed_wheel_installs_agents_skills_without_a_clone(tmp_path: Path) -> None:
-    _skip_under_mutmut()
-    dist = tmp_path / "dist"
-    build = subprocess.run(
-        [sys.executable, "-m", "build", "--wheel", "--outdir", str(dist)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
-    wheel = next(dist.glob("*.whl"))
+def test_installed_wheel_installs_agents_skills_without_a_clone(
+    tmp_path: Path, bob_wheel: Path
+) -> None:
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
     pip = venv / "bin" / "pip"
     python = venv / "bin" / "python"
     install = subprocess.run(
-        [str(pip), "install", "--no-deps", str(wheel)],
+        [str(pip), "install", "--no-deps", str(bob_wheel)],
         capture_output=True,
         text=True,
     )

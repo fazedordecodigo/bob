@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from bob_quality.diff import GitError, changed_lines, worktree_lines
+from bob_quality.diff import GitError, changed_lines, verify_base, worktree_lines
+from bob_quality.messages import reason, render
 from helpers import commit_on_branch, commit_on_main, init_python_repo
 
 FILE = "src/app/flow.py"
@@ -299,3 +300,76 @@ def test_code_appended_to_a_file_still_without_final_newline_stays_out(tmp_path:
     )
 
     assert _projected(repo) == {2}
+
+
+@pytest.mark.parametrize(
+    ("base", "english"),
+    [
+        ("--output=../escaped", "base must not start with -: --output=../escaped"),
+        ("-p", "base must not start with -: -p"),
+        ("no-such-branch", "base is not a commit: no-such-branch"),
+        ("main:src", "base is not a commit: main:src"),
+        ("main^{tree}", "base is not a commit: main^{tree}"),
+        (":/no such message", "base is not a commit: :/no such message"),
+    ],
+)
+def test_changed_lines_rejects_a_base_that_is_not_a_commit(
+    tmp_path: Path, base: str, english: str
+) -> None:
+    repo = _branch(tmp_path, FLOW, FLOW.replace("x > 0", "x > 1"), FLOW.replace("x > 0", "x > 1"))
+
+    with pytest.raises(GitError) as caught:
+        changed_lines(repo, base)
+
+    assert render(reason(caught.value), "en") == english
+    assert list(tmp_path.glob("escaped*")) == []
+
+
+def test_verify_base_accepts_a_commit(tmp_path: Path) -> None:
+    repo = _branch(tmp_path, FLOW, FLOW.replace("x > 0", "x > 1"), FLOW.replace("x > 0", "x > 1"))
+
+    main = subprocess.run(
+        ["git", "rev-parse", "main"], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    subprocess.run(["git", "tag", "-a", "-m", "v1", "v1", "main"], cwd=repo, check=True)
+
+    assert verify_base(repo, "main") == main
+    assert verify_base(repo, "HEAD~1") == main
+    assert verify_base(repo, "v1") == main
+
+
+def test_changed_lines_accepts_a_commit_message_search(tmp_path: Path) -> None:
+    repo = _branch(tmp_path, FLOW, FLOW.replace("x > 0", "x > 1"), FLOW.replace("x > 0", "x > 1"))
+    subprocess.run(["git", "commit", "--allow-empty", "-m", "prepare release"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "--allow-empty", "-m", "later"], cwd=repo, check=True)
+
+    assert verify_base(repo, ":/prepare release") == verify_base(repo, "HEAD~1")
+    assert changed_lines(repo, ":/prepare release") == {}
+    assert changed_lines(repo, ":/^main") == {FILE: {5}}
+
+
+def test_changed_lines_puts_the_base_after_end_of_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import bob_quality.diff as diff
+
+    calls: list[tuple[str, ...]] = []
+
+    def spy_git(cwd: Path, *args: str) -> str:
+        calls.append(args)
+        return "c0ffee\n"
+
+    def spy_git_raw(cwd: Path, *args: str) -> bytes:
+        calls.append(args)
+        return b""
+
+    monkeypatch.setattr(diff, "_git", spy_git)
+    monkeypatch.setattr(diff, "_git_raw", spy_git_raw)
+
+    assert changed_lines(tmp_path, "main") == {}
+    assert calls[:2] == [
+        ("rev-parse", "--verify", "--quiet", "--end-of-options", "main"),
+        ("rev-parse", "--verify", "--quiet", "--end-of-options", "c0ffee^{commit}"),
+    ]
+    assert calls[2][-2:] == ("--end-of-options", "c0ffee...HEAD")
+    assert len(calls) == 3
