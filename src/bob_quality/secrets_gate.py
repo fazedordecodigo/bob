@@ -86,17 +86,22 @@ def secret_waiver_id(cwd: Path, out_dir: Path, target: str) -> str:
     """Append the digest of the current lines to a target from the last report.
 
     The report shows only `secret:<rule>:<file>:<line>`, so a reader without the
-    file cannot check a guessed credential against it.
+    file cannot check a guessed credential against it. A file written after the
+    report may hold other text than the reviewed row, so it is refused.
     """
     wanted = target.strip()
-    row = _saved_secret(out_dir / "report.json", wanted)
+    report = out_dir / "report.json"
+    row = _saved_secret(report, wanted)
     if row is None:
         return target
     file, start, end = row
     try:
         digest = _line_digest(cwd / file, start, end)
-    except GitleaksParseError:
+        stale = (cwd / file).stat().st_mtime_ns > report.stat().st_mtime_ns
+    except (GitleaksParseError, OSError):
         raise WaiverError(msg("waiver.secret_unreadable", target=wanted)) from None
+    if stale:
+        raise WaiverError(msg("waiver.secret_stale", target=wanted))
     return f"{wanted}:{digest}"
 
 

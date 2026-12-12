@@ -669,6 +669,26 @@ def test_secret_waiver_id_refuses_a_reported_row_it_cannot_read(tmp_path: Path) 
     )
 
 
+def test_secret_waiver_id_refuses_a_file_written_after_the_report(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    source = tmp_path / "src" / "app.py"
+    source.write_text("a = 1\ntoken = 'x'\n")
+    target = "secret:aws-access-token:src/app.py:2"
+    out = _saved(tmp_path, {"secrets": [{"file": "src/app.py", "line": 2, "waiver_id": target}]})
+    written = (out / "report.json").stat().st_mtime_ns
+    source.write_text("a = 1\ntoken = 'y'\n")
+    os.utime(source, ns=(written + 1, written + 1))
+
+    with pytest.raises(WaiverError) as raised:
+        secret_waiver_id(tmp_path, out, target)
+
+    assert render(reason(raised.value), "en") == (
+        f"the file of {target} changed after the last report: run bob check again"
+    )
+    os.utime(source, ns=(written, written))
+    assert secret_waiver_id(tmp_path, out, target).startswith(f"{target}:")
+
+
 @pytest.mark.parametrize(
     "payload",
     [
