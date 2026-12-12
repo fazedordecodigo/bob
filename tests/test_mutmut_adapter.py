@@ -270,6 +270,40 @@ def test_show_reads_a_removed_line_starting_with_dashes_as_part_of_the_hunk() ->
     assert mutant.operator == "-- valor > limite ; +++ valor -> +++ valor ; -- valor >= limite"
 
 
+def test_show_ends_each_hunk_at_its_line_counts() -> None:
+    show = "\n".join(
+        [
+            "--- src/app/a.py",
+            "+++ src/app/a.py",
+            "@@ -1 +1 @@",
+            "-a",
+            "+b",
+            "--- src/app/b.py",
+            "+++ src/app/b.py",
+            "@@ -1,3 +1,1 @@",
+            " ctx",
+            "-x",
+            "-y",
+            "@@ -9,1 +9,3 @@",
+            " ctx",
+            "+p",
+            "+q",
+            "@@ -20 +20 @@",
+            "-z",
+            "+w",
+        ]
+    )
+
+    mutant = mutants_from_raw(
+        "    app.a.x_touch__mutmut_1: survived\n",
+        {"app.a.x_touch__mutmut_1": show},
+    )[0]
+
+    assert mutant.file == "src/app/b.py"
+    assert mutant.line == 1
+    assert mutant.operator == "a ; x ; y ; z -> b ; p ; q ; w"
+
+
 def test_show_without_an_edit_has_an_empty_operator() -> None:
     show = "\n".join(
         [
