@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from jsonschema import Draft202012Validator
 
 from bob_quality.messages import msg
@@ -438,6 +439,23 @@ def test_waiver_rows_keep_repository_text_inside_one_row() -> None:
         "| a ## Verdict - ✅ crap: pass &lt;!-- | 2026-10-11 --&gt; |\n\n"
         "- Commit:"
     ) in to_markdown(report, "en")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("m.x", "`m.x`"),
+        ("`m.x", "`` `m.x ``"),
+        ("m.x`", "`` m.x` ``"),
+        ("m``x", "```m``x```"),
+    ],
+)
+def test_waiver_target_code_span_pads_only_an_edge_backtick(value: str, expected: str) -> None:
+    report = replace(
+        _empty([]), waivers=[{"id": value, "reason": "r", "author": "a", "date": "d"}]
+    )
+
+    assert f"| {expected} | r | a | d |\n" in to_markdown(report, "en")
 
 
 def test_survivor_rows_escape_pipes_in_the_target_and_dash_a_missing_one() -> None:
