@@ -328,3 +328,23 @@ def test_verify_base_accepts_a_commit(tmp_path: Path) -> None:
 
     verify_base(repo, "main")
     verify_base(repo, "HEAD~1")
+
+
+def test_changed_lines_puts_the_base_after_end_of_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import bob_quality.diff as diff
+
+    calls: list[tuple[str, ...]] = []
+
+    def spy_git(cwd: Path, *args: str) -> str:
+        calls.append(args)
+        return ""
+
+    monkeypatch.setattr(diff, "_git", spy_git)
+
+    assert changed_lines(tmp_path, "main") == {}
+    assert calls == [
+        ("rev-parse", "--verify", "--quiet", "--end-of-options", "main^{commit}"),
+        ("diff", "--unified=0", "--end-of-options", "main...HEAD"),
+    ]

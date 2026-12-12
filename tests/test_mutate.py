@@ -682,3 +682,22 @@ def test_harden_skill_kills_mutants_without_weakening_production_code() -> None:
     assert "dentro do razoável" in text
     assert "nunca enfraquecer o código de produção" in text
     assert "bob waive" in text
+
+
+def test_mutation_lines_puts_the_base_after_end_of_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bob_quality import mutation_scope
+    from bob_quality.diff import GitError
+
+    calls: list[tuple[str, ...]] = []
+
+    def spy_git(cwd: Path, *args: str) -> str:
+        calls.append(args)
+        raise GitError("stop")
+
+    monkeypatch.setattr(mutation_scope, "_git", spy_git)
+    lines = {"src/app/flow.py": {2}}
+
+    assert mutation_scope.mutation_lines(tmp_path, "main", lines, ()) == lines
+    assert calls == [("merge-base", "--end-of-options", "main", "HEAD")]
