@@ -69,7 +69,7 @@ Without Node, or without jscpd, the status is `not_run` and the exit stays `0`, 
 
 The waiver id is `cognitive:<file>:<name>`. complexipy names a Python method `Class::method`. TypeScript uses the same `::`. A function with no name is `anonymous@<line>`. The waiver `save` does not cover `Foo::save`.
 
-Python measures with complexipy 8.0.1. TypeScript measures with ESLint 9.39.5 and eslint-plugin-sonarjs 2.0.4, rule `sonarjs/cognitive-complexity`. The number passed to the rule is `limit - 1`, because the rule reports only above its threshold. bob keeps the function when the score it reads is still `>= limit`. If every configured language fails, the status is `not_run` and the exit is `0`.
+Python measures with complexipy 8.0.1. TypeScript measures with ESLint 9.39.5 and eslint-plugin-sonarjs 2.0.4, rule `sonarjs/cognitive-complexity`. The number passed to the rule is `limit - 1`, because the rule reports only above its threshold. bob keeps the function when the score it reads is still `>= limit`. If every configured language fails, the status is `not_run` and the exit is `0`. If one language fails and another measures, the reason gains `language skipped: <reason>`, a `passed` becomes `warn`, and the exit stays `0`.
 
 ## Mutation
 

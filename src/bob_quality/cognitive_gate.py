@@ -59,7 +59,18 @@ def run_cognitive_gate(
     result, found, code = cognitive_verdict(
         functions, config.max_cognitive, waived, diff_lines
     )
-    return result, found, code, versions
+    return _with_skipped_languages(result, misses), found, code, versions
+
+
+def _with_skipped_languages(verdict: GateResult, misses: list[_LanguageMiss]) -> GateResult:
+    if not misses:
+        return verdict
+    note = msg("cognitive.language_skipped", reason=_miss_reason(misses))
+    if verdict.status == "passed":
+        return GateResult("cognitive", "warn", note)
+    return GateResult(
+        "cognitive", verdict.status, msg("probe.joined", first=verdict.reason, second=note)
+    )
 
 
 def _miss_reason(misses: list[_LanguageMiss]) -> Text:
