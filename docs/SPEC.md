@@ -94,7 +94,7 @@ dependencies: { python: .importlinter, typescript: .dependency-cruiser.cjs }
 2. Veredito por gate: ✅ passou / ⚠️ aviso / ❌ falhou / ⏭️ não executado (com motivo).
 3. **Onde focar o review**: arquivos alterados ordenados por risco (maior CRAP + sobreviventes + clones).
 4. Top 5 funções de maior CRAP no diff (função, arquivo:linha, CC, cobertura, CRAP, delta).
-5. Mutantes sobreviventes (sem waiver = falha) e mutantes sem teste (`no_coverage`) nas funções do diff, os dois com exit 3, agrupados por função e arquivo, e tabela de waivers com justificativa. Um waiver não cobre `no_coverage`.
+5. Mutantes sobreviventes (sem waiver = falha) e mutantes sem teste (`no_coverage`) nas funções do diff, os dois com exit 3, agrupados por função e arquivo, e tabela de waivers com justificativa. Um waiver não cobre `no_coverage`. Se o `mutmut show` falha para um mutante, o motivo do gate diz quantos shows falharam e cita o primeiro, e o arquivo, a linha e o operador desse mutante ficam indisponíveis.
 6. Clones novos (pares, similaridade, linhas).
 7. Violações e ciclos de dependência.
 8. Cobertura do diff, só quando o gate `coverage` rodou: percentual de cada linguagem medida e linhas descobertas. No JSON o campo é `diff_coverage`, omitido quando nenhuma linguagem mediu. `schema_version` continua 1.

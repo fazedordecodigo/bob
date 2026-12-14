@@ -178,6 +178,12 @@ _EN: dict[str, str] = {
     "mutate.uncovered_many": "{count} mutants without a test",
     "mutate.projection_failed": "worktree projection skipped, measuring the committed lines: {reason}",
     "mutmut.baseline_timeout": "baseline pytest timed out after {seconds}s",
+    "mutate.show_failed_one": (
+        "mutmut show failed for {count} mutant (first: {first}); file, line and operator unavailable"
+    ),
+    "mutate.show_failed_many": (
+        "mutmut show failed for {count} mutants (first: {first}); file, line and operator unavailable"
+    ),
     "mutmut.unreadable_version": "unreadable mutmut version: {raw}",
     "mutmut.timeout": "{command} timed out after {seconds}s",
     "mutmut.unknown_status": "unknown mutmut status: {label!r}",
@@ -664,6 +670,12 @@ _PT_BR: dict[str, str] = {
     "mutate.uncovered_many": "{count} mutantes sem teste",
     "mutate.projection_failed": "projeção na worktree ignorada, medindo as linhas do commit: {reason}",
     "mutmut.baseline_timeout": "pytest da baseline excedeu o tempo limite de {seconds}s",
+    "mutate.show_failed_one": (
+        "mutmut show falhou para {count} mutante (primeiro: {first}); arquivo, linha e operador indisponíveis"
+    ),
+    "mutate.show_failed_many": (
+        "mutmut show falhou para {count} mutantes (primeiro: {first}); arquivo, linha e operador indisponíveis"
+    ),
     "mutmut.unreadable_version": "versão do mutmut ilegível: {raw}",
     "mutmut.timeout": "{command} excedeu o tempo limite de {seconds}s",
     "mutmut.unknown_status": "status desconhecido do mutmut: {label!r}",
