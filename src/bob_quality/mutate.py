@@ -115,7 +115,7 @@ def _measure(
     versions, waivers, waiver_rows, cache, plan = prepared
     if not plan.remutate:
         _write_cache(cache, _publish_body(plan, {}))
-        return _finish(
+        return finish_outcome(
             plan.reused_mutants,
             diff_lines,
             plan.remutated_labels,
@@ -133,7 +133,7 @@ def _measure(
         return fresh
     mutants, unshown = fresh
     _write_cache(cache, _publish_body(plan, _cache_body(cwd, plan.remutate, mutants, plan.source)))
-    return _finish(
+    return finish_outcome(
         mutants + plan.reused_mutants,
         diff_lines,
         plan.remutated_labels,
@@ -250,7 +250,7 @@ def _mutmut_versions() -> tuple[dict[str, str], MutationOutcome | None]:
     try:
         versions["mutmut"] = mutmut_version()
     except ToolError as exc:
-        return versions, _outcome(
+        return versions, mutation_outcome(
             GateResult("mutate", "not_run", msg("tool.missing", tool=reason(exc))),
             CONFIG_OR_TOOL,
             versions,
@@ -264,7 +264,7 @@ def _loaded_waivers(
     try:
         return load_waivers(cwd), None
     except WaiverError as exc:
-        return [], _outcome(GateResult("mutate", "not_run", reason(exc)), CONFIG_OR_TOOL, versions)
+        return [], mutation_outcome(GateResult("mutate", "not_run", reason(exc)), CONFIG_OR_TOOL, versions)
 
 
 def _safe_measured(
@@ -346,7 +346,7 @@ def _baseline_outcome(
         return _tool_outcome(reason(exc), versions, waiver_rows)
     if pytest_passed(code):
         return None
-    return _outcome(
+    return mutation_outcome(
         GateResult("mutate", "not_run", msg("probe.baseline_failed")),
         BASELINE_BROKEN,
         versions,
@@ -452,7 +452,7 @@ def _one_show(cwd: Path, mutant_id: str) -> str | None:
 def _tool_outcome(
     why: Text, versions: dict[str, str], waiver_rows: list[WaiverRow]
 ) -> MutationOutcome:
-    return _outcome(
+    return mutation_outcome(
         GateResult("mutate", "not_run", why), CONFIG_OR_TOOL, versions, waivers=waiver_rows
     )
 
@@ -646,7 +646,7 @@ def _blocking_mutants(judged: list[tuple[Mutant, bool]]) -> list[Mutant]:
     return [item for item, blocking in judged if blocking]
 
 
-def _finish(
+def finish_outcome(
     mutants: list[Mutant],
     diff_lines: dict[str, set[int]],
     remutated: list[str],
@@ -666,7 +666,7 @@ def _finish(
     if not blockers:
         result = _passing_result(int(uncovered["total"]))
         code = UNWAIVED_SURVIVOR if result.status == "failed" else PASSED
-        return _outcome(
+        return mutation_outcome(
             with_notes(result, notes),
             code,
             versions,
@@ -676,7 +676,7 @@ def _finish(
             notes=notes,
         )
     listed = ", ".join(f"{item.function}@{item.file}:{item.line}" for item in blockers)
-    return _outcome(
+    return mutation_outcome(
         with_notes(GateResult("mutate", "failed", msg("mutate.unwaived", mutants=listed)), notes),
         UNWAIVED_SURVIVOR,
         versions,
@@ -1088,7 +1088,7 @@ def _has_mutmut_config(cwd: Path) -> bool:
     return setup.is_file() and "[mutmut]" in setup.read_text()
 
 
-def _outcome(
+def mutation_outcome(
     result: GateResult,
     exit_code: int,
     versions: dict[str, str],

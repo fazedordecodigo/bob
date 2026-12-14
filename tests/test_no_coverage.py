@@ -14,7 +14,7 @@ from bob_quality.models import CyclomaticFunction, GateResult, Mutant, Report
 from bob_quality.mutate import (
     _belongs,
     _cache_body,
-    _finish,
+    finish_outcome,
     _label_from_key,
     _start_line,
     _with_file_lines,
@@ -191,8 +191,8 @@ def test_summary_keeps_a_function_name_after_the_first_separator() -> None:
 
 def test_finish_fails_for_one_uncovered_mutant_and_passes_when_there_are_none() -> None:
     uncovered = Mutant("app.orphan.x_orphan__mutmut_1", "orphan", "", 0, "", "no_coverage")
-    blocked = _finish([uncovered], {}, [ORPHAN], [], {}, [])
-    passed = _finish(
+    blocked = finish_outcome([uncovered], {}, [ORPHAN], [], {}, [])
+    passed = finish_outcome(
         [Mutant("app.a.x_add__mutmut_1", "add", "src/app/a.py", 1, "AOR", "killed")],
         {},
         ["src/app/a.py::add"],
@@ -220,7 +220,7 @@ def test_finish_stays_failed_when_an_unwaived_survivor_remains() -> None:
     second = Mutant("app.b.x_b__mutmut_1", "b", "src/app/b.py", 4, "AOR", "survived")
     uncovered = Mutant("app.a.x_a__mutmut_2", "a", "", 0, "", "no_coverage")
     waivers = [{"id": "other", "reason": "outro", "author": "ada", "date": "2026-10-11"}]
-    outcome = _finish(
+    outcome = finish_outcome(
         [first, second, uncovered],
         {"src/app/a.py": {2}, "src/app/b.py": {4}},
         ["src/app/a.py::a", "src/app/b.py::b"],
@@ -284,7 +284,7 @@ def test_finish_keeps_a_waived_survivor_while_warning_about_uncovered_mutants() 
     )
     uncovered = Mutant("app.orphan.x_orphan__mutmut_2", "orphan", "", 0, "", "no_coverage")
     waivers = [{"id": "w1", "reason": "equivalente", "author": "ada", "date": "2026-10-11"}]
-    outcome = _finish(
+    outcome = finish_outcome(
         [survivor, uncovered],
         {"src/app/orphan.py": {2}},
         [ORPHAN],
@@ -325,7 +325,7 @@ def test_a_waiver_does_not_excuse_a_mutant_without_a_test() -> None:
     )
     waivers = [{"id": "orphan", "reason": "because", "author": "ada", "date": "2026-10-11"}]
 
-    outcome = _finish([uncovered], {}, ["src/app/orphan.py::orphan"], [], {}, waivers)
+    outcome = finish_outcome([uncovered], {}, ["src/app/orphan.py::orphan"], [], {}, waivers)
 
     assert outcome.exit_code == 3
     assert _verdict(outcome.result, "en") == ("mutate", "failed", "1 mutant without a test")
@@ -340,7 +340,7 @@ def test_finish_fails_with_the_uncovered_total() -> None:
         Mutant("app.orphan.x_orphan__mutmut_1", "orphan", "", 0, "", "no_coverage"),
         Mutant("app.orphan.x_orphan__mutmut_2", "orphan", "", 0, "", "no_coverage"),
     ]
-    outcome = _finish(mutants, {}, [ORPHAN], [], {}, [])
+    outcome = finish_outcome(mutants, {}, [ORPHAN], [], {}, [])
 
     assert outcome.exit_code == 3
     assert _verdict(outcome.result, "pt-BR") == ("mutate", "failed", "2 mutantes sem teste")
@@ -352,7 +352,7 @@ def test_finish_blocks_only_the_survivor_on_a_changed_line() -> None:
     unchanged = Mutant("app.a.x_a__mutmut_2", "a", "src/app/a.py", 3, "AOR", "survived")
     reused = Mutant("app.b.x_b__mutmut_1", "b", "src/app/b.py", 2, "AOR", "survived")
 
-    outcome = _finish(
+    outcome = finish_outcome(
         [changed, unchanged, reused],
         {"src/app/a.py": {2}},
         ["src/app/a.py::a"],
@@ -374,8 +374,8 @@ def test_finish_passes_when_every_survivor_is_off_the_diff() -> None:
     off = Mutant("app.a.x_a__mutmut_1", "a", "src/app/a.py", 3, "AOR", "survived")
     uncovered = Mutant("app.a.x_a__mutmut_2", "a", "", 0, "", "no_coverage")
 
-    passed = _finish([off], {"src/app/a.py": {2}}, ["src/app/a.py::a"], [], {}, [])
-    failed = _finish([off, uncovered], {"src/app/a.py": {2}}, ["src/app/a.py::a"], [], {}, [])
+    passed = finish_outcome([off], {"src/app/a.py": {2}}, ["src/app/a.py::a"], [], {}, [])
+    failed = finish_outcome([off, uncovered], {"src/app/a.py": {2}}, ["src/app/a.py::a"], [], {}, [])
 
     assert passed.exit_code == 0
     assert passed.result == GateResult("mutate", "passed", None)
@@ -393,7 +393,7 @@ def test_finish_passes_when_every_survivor_is_off_the_diff() -> None:
 def test_finish_blocks_a_survivor_without_a_file_line(file: str, line: int) -> None:
     lost = Mutant("app.a.x_a__mutmut_1", "a", file, line, "", "survived")
 
-    outcome = _finish([lost], {"src/app/a.py": {2}}, ["src/app/a.py::a"], [], {}, [])
+    outcome = finish_outcome([lost], {"src/app/a.py": {2}}, ["src/app/a.py::a"], [], {}, [])
 
     assert outcome.exit_code == 3
     assert outcome.survivors[0]["blocking"] is True
@@ -403,7 +403,7 @@ def test_finish_never_blocks_a_timeout_or_an_uncovered_mutant() -> None:
     timeout = Mutant("app.a.x_a__mutmut_1", "a", "src/app/a.py", 2, "AOR", "timeout")
     uncovered = Mutant("app.a.x_a__mutmut_2", "a", "", 0, "", "no_coverage")
 
-    outcome = _finish([timeout, uncovered], {"src/app/a.py": {2}}, ["src/app/a.py::a"], [], {}, [])
+    outcome = finish_outcome([timeout, uncovered], {"src/app/a.py": {2}}, ["src/app/a.py::a"], [], {}, [])
 
     assert outcome.exit_code == 3
     assert outcome.survivors == []
@@ -413,7 +413,7 @@ def test_finish_never_blocks_a_timeout_or_an_uncovered_mutant() -> None:
 def test_finish_does_not_block_line_1_outside_the_diff() -> None:
     edge = Mutant("app.a.x_a__mutmut_1", "a", "src/app/a.py", 1, "AOR", "survived")
 
-    outcome = _finish([edge], {"src/app/a.py": {2}}, ["src/app/a.py::a"], [], {}, [])
+    outcome = finish_outcome([edge], {"src/app/a.py": {2}}, ["src/app/a.py::a"], [], {}, [])
 
     assert outcome.exit_code == 0
     assert outcome.survivors[0]["blocking"] is False

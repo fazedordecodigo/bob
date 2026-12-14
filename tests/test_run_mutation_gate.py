@@ -448,6 +448,49 @@ def test_a_mutmut_failure_keeps_versions_and_waivers(
     assert [row["id"] for row in outcome.waivers] == [WAIVER["id"]]
 
 
+def test_a_missing_mutmut_exits_4_without_versions(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> str:
+        raise ToolError("mutmut not found")
+
+    monkeypatch.setattr(mutate, "mutmut_version", broken)
+
+    outcome = _gate(repo)
+
+    assert outcome.exit_code == 4
+    assert outcome.result.name == "mutate"
+    assert outcome.result.status == "not_run"
+    assert in_both(outcome.result.reason) == (
+        "missing tool: mutmut not found",
+        "ferramenta ausente: mutmut not found",
+    )
+    assert outcome.versions == {}
+    assert outcome.waivers == []
+    assert outcome.survivors == []
+    assert outcome.summary == {"remutated": [], "reused": []}
+
+
+def test_invalid_waivers_exit_4_and_keep_the_mutmut_version(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / ".bob" / "waivers.yaml").write_text("waivers: 1\n")
+
+    outcome = _gate(repo)
+
+    assert outcome.exit_code == 4
+    assert outcome.result.name == "mutate"
+    assert outcome.result.status == "not_run"
+    assert in_both(outcome.result.reason) == (
+        ".bob/waivers.yaml: waivers must be a list",
+        ".bob/waivers.yaml: waivers deve ser uma lista",
+    )
+    assert outcome.versions == VERSIONS
+    assert outcome.waivers == []
+    assert outcome.survivors == []
+    assert outcome.summary == {"remutated": [], "reused": []}
+
+
 def test_a_waived_function_that_no_longer_exists_leaves_the_cache(
     repo: Path, runs: list[tuple[Path, list[str], int | None]]
 ) -> None:
