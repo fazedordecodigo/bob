@@ -203,6 +203,7 @@ def test_measure_python_reads_every_changed_utf8_file(tmp_path: Path) -> None:
             SmellRow("test_b.py", 1, "empty-test"),
             SmellRow("test_c.py", 1, "missing-assert"),
         ),
+        skipped=(smells.SkippedTest("test_a.py", "unreadable"),),
     )
 
 
