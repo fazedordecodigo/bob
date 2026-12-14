@@ -15,7 +15,8 @@ import urllib.error
 from collections.abc import Mapping
 from pathlib import Path
 
-from bob_quality import gitleaks, project_version, setup_cmd, user_dirs
+from bob_quality import project_version, setup_cmd, user_dirs
+from bob_quality.http_fetch import failure_status, fetch
 from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.messages import Language, msg, render, t
 
@@ -25,6 +26,9 @@ _PKG = "bob-quality"
 _ENV_URL = "BOB_RELEASES_URL"
 _PIN_ENV = "BOB_VERSION"
 _ACCEPT = {"Accept": "application/vnd.github+json"}
+_ALLOWED_URL = re.compile(
+    r"https://.*|http://(?:127\.0\.0\.1|localhost)(?:$|:.*|/.*)"
+)
 _TAG_RE = re.compile(r"v\d+\.\d+\.\d+")
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _TAG_KEY = "tag_name"
@@ -57,15 +61,15 @@ def _urls(env: Mapping[str, str]) -> tuple[str, str]:
     if value == "":
         return (DEFAULT_API, DEFAULT_DOWNLOAD)
     base = value[:-1] if value.endswith(_SLASH) else value
-    if not gitleaks.url_allowed(base):
+    if _ALLOWED_URL.fullmatch(base) is None:
         raise UpdateError(msg("update.url_not_allowed", url=base))
     return (base + _API_SUFFIX, base + _DOWNLOAD_SUFFIX)
 
 
 def _latest_tag(api: str) -> str:
-    fetched = gitleaks.fetch(api, _ACCEPT)
+    fetched = fetch(api, _ACCEPT)
     if isinstance(fetched, BaseException):
-        raise UpdateError(msg("update.api_failed", status=gitleaks.status(fetched)))
+        raise UpdateError(msg("update.api_failed", status=failure_status(fetched)))
     try:
         data = json.loads(fetched)
     except ValueError:
@@ -87,12 +91,12 @@ def _numbers(text: str) -> tuple[int, ...] | None:
 
 def _download(base: str, tag: str, asset: str) -> bytes:
     url = f"{base}/{tag}/{asset}"
-    fetched = gitleaks.fetch(url, {})
+    fetched = fetch(url)
     if isinstance(fetched, urllib.error.HTTPError) and fetched.code == _NOT_FOUND:
         raise UpdateError(msg("update.download_missing", tag=tag, asset=asset))
     if isinstance(fetched, BaseException):
         raise UpdateError(
-            msg("update.download_failed", url=url, status=gitleaks.status(fetched))
+            msg("update.download_failed", url=url, status=failure_status(fetched))
         )
     return fetched
 
