@@ -566,7 +566,6 @@ def test_waive_records_a_reported_target_and_refuses_an_unknown_one(tmp_path: Pa
         "sast:bandit:B101",
         "sast:bandit:B101:src/app.py:12",
         "typing:src/app.py:12:type: ignore",
-        "secret:example-rule:src/app.py:12",
         "dead:src/app.py:12:unused",
     ],
 )
@@ -593,6 +592,16 @@ def test_waive_binds_a_reported_secret_target_to_the_current_lines(tmp_path: Pat
     (waiver,) = load_waivers(tmp_path)
     digest = hashlib.sha256(b"token = 'x'").hexdigest()[:12]
     assert waiver.id == f"{target}:{digest}"
+
+
+def test_waive_refuses_a_secret_target_missing_from_the_json_report(tmp_path: Path) -> None:
+    target = "secret:example-rule:src/app.py:12"
+
+    result = _invoke(tmp_path, "waive", target, "--reason", "because")
+
+    assert result.returncode == 4
+    assert f"{target} is not in .bob/report.json" in result.stderr
+    assert not (tmp_path / ".bob" / "waivers.yaml").exists()
 
 
 def test_waive_refuses_a_reported_secret_whose_file_is_gone(tmp_path: Path) -> None:

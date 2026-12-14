@@ -1196,6 +1196,7 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
         {**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:12:0123456789ab")]},
         {**_MINIMAL, "secrets": [_secret(end_line="12")]},
         {**_MINIMAL, "secrets": [_secret(end_line=11)]},
+        {**_MINIMAL, "secrets": [_secret(end_line=0)]},
         {**_MINIMAL, "secrets": [], "secrets_waived": [{**_secret(end_line=11), "in_diff": True, "reason": "x"}]},
         {**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:13")]},
         {**_MINIMAL, "secrets": [_secret(waiver_id=1)]},
