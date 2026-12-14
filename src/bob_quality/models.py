@@ -374,7 +374,6 @@ class Report:
 
 SupplyLanguage = Literal["python", "typescript"]
 SupplyIndex = Literal["pypi", "npm"]
-FailSeverity = Literal["HIGH", "CRITICAL"]
 AdvisorySeverity = Literal["CRITICAL", "HIGH", "MODERATE", "LOW"]
 UndecidedCause = Literal["timeout", "dns", "undecided"]
 AdvisoryGap = Literal["timeout", "dns", "undecided", "no_severity"]
