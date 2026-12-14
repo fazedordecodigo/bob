@@ -285,7 +285,7 @@ def test_vulture_exit_zero_with_stdout_is_not_a_measurement(
         {
             "name": "dead_code",
             "status": "not_run",
-            "reason": "vulture: output could not be parsed",
+            "reason": "vulture: exit 0",
         }
     ]
     assert payload["exit_code"] == 0
@@ -400,7 +400,7 @@ def test_knip_exit_2_with_json_is_not_a_measurement(
         {
             "name": "dead_code",
             "status": "not_run",
-            "reason": "knip: output could not be parsed",
+            "reason": "knip: exit 2: config",
         }
     ]
 
