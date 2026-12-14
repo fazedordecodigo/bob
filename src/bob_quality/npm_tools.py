@@ -12,7 +12,7 @@ from pathlib import Path
 
 from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.messages import Language, Message, Text, msg, render, t
-from bob_quality.tools import ToolError
+from bob_quality.tools import ToolError, clean_env
 
 _NPM_PACKAGE = "bob-quality-tools"
 _FILESYSTEM_DENIED = re.compile(r"\bcode (EACCES|EPERM|EROFS)\b")
@@ -429,8 +429,7 @@ def _c8_argv(
 
 
 def _vitest_env(prefix: Path, user_config: Path | None) -> dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
-    env["BOB_VITEST_SETUP"] = str(prefix / "js" / "flush-coverage.mjs")
+    env = clean_env(extra={"BOB_VITEST_SETUP": str(prefix / "js" / "flush-coverage.mjs")})
     if user_config is None:
         return env
     env["BOB_USER_VITEST_CONFIG"] = str(user_config)

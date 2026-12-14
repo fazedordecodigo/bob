@@ -23,6 +23,7 @@ from bob_quality.deps_gate import (
     _probe_runs,
     _python_env,
     _python_measurement,
+    _node_env,
     _short,
     run_deps_gate,
 )
@@ -937,3 +938,15 @@ def test_python_deps_run_in_a_single_process_that_builds_one_graph(
         ("app.api", "app.domain", True),
         ("app.b", "app.a", False),
     ]
+
+
+def test_node_env_puts_the_pinned_bin_first_and_drops_pytest_vars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-x")
+
+    env = _node_env(tmp_path)
+
+    assert env["PATH"] == str(tmp_path / "node_modules" / ".bin") + os.pathsep + "/usr/bin"
+    assert "PYTEST_ADDOPTS" not in env
