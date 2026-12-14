@@ -161,6 +161,7 @@ The advisory id comes from `POST https://api.osv.dev/v1/querybatch`. The severit
 - An undeclared import blocks, including when the network is down.
 - An advisory whose severity is in `supply.osv_fail_severities` blocks. The default is `HIGH` and `CRITICAL`. `MODERATE` and `LOW` warn.
 - Timeout, DNS failure, or a response that does not decide warns and stays unverified. That warning is not exit `4`.
+- A manifest whose base copy `git show` cannot read is left out and warns. The reason names the manifest, the `git show` command, and the git error, cut to 200 characters. The exit does not change.
 
 Waiver ids are `supply:missing:<index>:<name>`, `supply:undeclared:<file>:<module>`, and `supply:osv:<advisory>`. The index is `pypi` or `npm`. The id has to be equal. An unverified finding has no waiver.
 

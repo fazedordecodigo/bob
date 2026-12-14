@@ -32,6 +32,7 @@ from bob_quality.adapters.runner import ProcessExit, ProcessFault
 from bob_quality.diff import changed_lines, normalize_include_root
 from bob_quality.messages import msg, render
 from bob_quality.npm_tools import npm_prefix
+from bob_quality.tools import ToolError
 
 RAW = Path(__file__).parent / "fixtures" / "raw"
 VULNS = RAW / "osv"
@@ -434,7 +435,8 @@ def test_git_show_reads_an_option_like_base_as_a_revision(tmp_path: Path) -> Non
     (repo / "pyproject.toml").write_text(_PYPROJECT_BASE)
     _commit(repo, "base")
 
-    assert _git_show(repo, "--output=../escaped", "pyproject.toml") is None
+    with pytest.raises(ToolError):
+        _git_show(repo, "--output=../escaped", "pyproject.toml")
     assert list(tmp_path.glob("escaped*")) == []
 
 
