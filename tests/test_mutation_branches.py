@@ -492,17 +492,19 @@ def test_absorb_records_every_gate_argument_and_result(
     monkeypatch.setattr(check_mod, "run_test_smells_gate", test_smells_gate)
 
     state = check_mod._measure(
-        tmp_path,
-        config,
-        "main",
-        diff,
-        10.0,
-        coverage,
+        check_mod._CheckContext(
+            tmp_path,
+            config,
+            "main",
+            diff,
+            10.0,
+            coverage,
+            out,
+            4,
+            True,
+            0,
+        ),
         ["crap", "dry", "deps", "mutate", "test_smells", "nope"],
-        out,
-        4,
-        True,
-        0,
     )
 
     memo = seen["crap"].pop("memo")
@@ -587,17 +589,19 @@ def test_absorb_records_every_gate_argument_and_result(
 
     monkeypatch.setattr(check_mod, "run_coverage_gate", coverage_gate)
     covered = check_mod._measure(
-        tmp_path,
-        config,
-        "origin/main",
-        diff,
-        10.0,
-        coverage,
+        check_mod._CheckContext(
+            tmp_path,
+            config,
+            "origin/main",
+            diff,
+            10.0,
+            coverage,
+            out,
+            4,
+            False,
+            None,
+        ),
         ["coverage"],
-        out,
-        4,
-        False,
-        None,
     )
     coverage_memo = seen["coverage"].pop("memo")
 
@@ -653,31 +657,19 @@ def test_run_check_forwards_defaults_and_measured_arguments(
         seen["open"] = (cwd, base, config_path, threshold, command, gates)
         return opened
 
-    def fake_measure(
-        cwd: Path,
-        got_config: Config,
-        base: str,
-        diff_lines: dict[str, set[int]],
-        max_crap: float,
-        coverage_file: Path | None,
-        gates: list[str],
-        out_dir: Path,
-        max_workers: int | None,
-        dry_fail: bool,
-        max_new_clones: int | None,
-    ) -> _Measured:
+    def fake_measure(context: check_mod._CheckContext, gates: list[str]) -> _Measured:
         seen["measure"] = (
-            cwd,
-            got_config,
-            base,
-            diff_lines,
-            max_crap,
-            coverage_file,
+            context.cwd,
+            context.config,
+            context.base,
+            context.diff_lines,
+            context.max_crap,
+            context.coverage_file,
             gates,
-            out_dir,
-            max_workers,
-            dry_fail,
-            max_new_clones,
+            context.out_dir,
+            context.max_workers,
+            context.dry_fail,
+            context.max_new_clones,
         )
         return measured
 

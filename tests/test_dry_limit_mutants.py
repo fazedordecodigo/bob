@@ -12,6 +12,7 @@ import pytest
 from bob_quality.churn import ChurnUnavailable
 from bob_quality.check import (
     DEFAULT_GATES,
+    _CheckContext,
     _Measured,
     run_check,
 )
@@ -315,8 +316,20 @@ def _drive(
         seen["open"] = args
         return config, "trunk", 8.0, "abc", diff
 
-    def measured(*args: object) -> _Measured:
-        seen["measure"] = args
+    def measured(context: _CheckContext, gates: list[str]) -> _Measured:
+        seen["measure"] = (
+            context.cwd,
+            context.config,
+            context.base,
+            context.diff_lines,
+            context.max_crap,
+            context.coverage_file,
+            gates,
+            context.out_dir,
+            context.max_workers,
+            context.dry_fail,
+            context.max_new_clones,
+        )
         return state
 
     def waivers(*args: object) -> list[dict[str, object]] | Report:
