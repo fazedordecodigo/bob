@@ -22,31 +22,51 @@ def select_artifact(
     current_run_id: str,
     base_branch: str,
     head_branch: str,
-) -> dict[str, object] | None:
+) -> tuple[dict[str, object] | None, str]:
     allowed = {branch for branch in (base_branch, head_branch) if branch}
     candidates: list[tuple[datetime, dict[str, object]]] = []
+    rejected: dict[str, int] = {}
     for artifact in artifacts:
-        if artifact.get("expired") is True:
-            continue
-        if str(artifact.get("name") or "") != ARTIFACT_NAME:
-            continue
-        run = artifact.get("workflow_run")
-        if not isinstance(run, dict):
-            continue
-        if str(run.get("id") or "") == str(current_run_id):
-            continue
-        if not _same_repository(run):
-            continue
-        if str(run.get("head_branch") or "") not in allowed:
+        reason = _rejection(artifact, current_run_id, allowed)
+        if reason is not None:
+            rejected[reason] = rejected.get(reason, 0) + 1
             continue
         created = _created_at(artifact)
         if created is None:
+            rejected["data inválida"] = rejected.get("data inválida", 0) + 1
             continue
         candidates.append((created, artifact))
     if not candidates:
-        return None
+        return None, _no_candidate_reason(len(artifacts), rejected)
     candidates.sort(key=lambda item: item[0])
-    return candidates[-1][1]
+    return candidates[-1][1], ""
+
+
+def _rejection(
+    artifact: dict[str, object], current_run_id: str, allowed: set[str]
+) -> str | None:
+    if artifact.get("expired") is True:
+        return "expirado"
+    if str(artifact.get("name") or "") != ARTIFACT_NAME:
+        return "nome"
+    run = artifact.get("workflow_run")
+    if not isinstance(run, dict):
+        return "sem run"
+    if str(run.get("id") or "") == str(current_run_id):
+        return "run atual"
+    if not _same_repository(run):
+        return "fork"
+    if str(run.get("head_branch") or "") not in allowed:
+        return "branch"
+    return None
+
+
+def _no_candidate_reason(total: int, rejected: dict[str, int]) -> str:
+    reason = f"nenhum artefato elegível entre {total}"
+    if not rejected:
+        return reason
+    counts = ", ".join(f"{label}: {count}" for label, count in rejected.items())
+    return f"{reason}; {counts}"
 
 
 def extract_cache(payload: bytes, dest: Path) -> bool:
@@ -90,13 +110,16 @@ def restore_cache(
     dest: Path,
     base_branch: str,
     head_branch: str,
-) -> bool:
+) -> str | None:
     artifacts = _list_artifacts(api_base, repo, token)
-    chosen = select_artifact(artifacts, run_id, base_branch, head_branch)
+    chosen, reason = select_artifact(artifacts, run_id, base_branch, head_branch)
     if chosen is None:
-        return False
-    payload = _download_zip(api_base, repo, token, int(chosen["id"]))
-    return extract_cache(payload, dest)
+        return reason
+    artifact_id = int(chosen["id"])
+    payload = _download_zip(api_base, repo, token, artifact_id)
+    if extract_cache(payload, dest):
+        return None
+    return f"artefato {artifact_id} sem {CACHE_NAME}/{INCREMENTAL_NAME}"
 
 
 def _created_at(artifact: dict[str, object]) -> datetime | None:
@@ -160,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
         print("repo e token são obrigatórios", file=sys.stderr)
         return 4
     try:
-        restore_cache(
+        miss = restore_cache(
             repo=args.repo,
             api_base=args.api_base.rstrip("/"),
             token=args.token,
@@ -180,6 +203,8 @@ def main(argv: list[str] | None = None) -> int:
     ) as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    if miss is not None:
+        print(f"cache de mutação: miss ({miss})")
     return 0
 
 
