@@ -11,8 +11,8 @@ from pathlib import Path, PurePosixPath
 from typing import Literal, Mapping, Sequence
 
 from bob_quality.adapters.eslint_tests import EslintHit, EslintParseError, parse_eslint_json
-from bob_quality.adapters.paths import resolved_repo_relative
 from bob_quality.config import Config, SourceLanguage
+from bob_quality.diff import repo_relative
 from bob_quality.messages import Text, msg
 from bob_quality.models import GateResult, TestSmell
 from bob_quality.waivers import Waiver, load_waivers
@@ -436,7 +436,7 @@ def _smell_on_diff(
     diff_lines: Mapping[str, set[int]],
     hit: EslintHit,
 ) -> TestSmell | None:
-    relative = resolved_repo_relative(cwd, hit.file)
+    relative = repo_relative(cwd, hit.file)
     if relative is None:
         return None
     changed = frozenset(diff_lines.get(relative, ()))

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bob_quality.core import coverage_for, to_metric
-from bob_quality.diff import function_is_changed
+from bob_quality.diff import function_is_changed, repo_relative
 from bob_quality.messages import Text
 from bob_quality.models import (
     CyclomaticFunction,
@@ -42,11 +42,10 @@ class ProbeResult:
 
 
 def relative_path(cwd: Path, path: str) -> str:
-    resolved = Path(path)
-    try:
-        return resolved.resolve().relative_to(cwd.resolve()).as_posix()
-    except ValueError:
+    relative = repo_relative(cwd, path)
+    if relative is None:
         return Path(path).as_posix()
+    return relative
 
 
 def build_metrics(

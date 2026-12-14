@@ -382,7 +382,7 @@ def test_a_miss_turns_a_pass_of_the_other_language_into_a_warning(
 ) -> None:
     calm = _function("save", score=3)
 
-    def hit(cwd: Path, config: Config) -> _LanguageFunctions:
+    def hit(cwd: Path, config: Config, diff_lines: object) -> _LanguageFunctions:
         return _LanguageFunctions([calm], {"complexipy": "8.0.1"})
 
     monkeypatch.setitem(_MEASURE, "python", hit)

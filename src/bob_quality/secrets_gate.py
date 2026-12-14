@@ -9,9 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bob_quality import user_dirs
-from bob_quality.adapters.paths import resolved_repo_relative
 from bob_quality.config import Config
-from bob_quality.diff import function_is_changed
+from bob_quality.diff import function_is_changed, repo_relative
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import Text, msg, reason
 from bob_quality.models import SECRET_PREFIX, GateResult, SecretLedger, SecretRow
@@ -333,13 +332,10 @@ def _start_line(item: dict[str, object]) -> int | None:
 
 
 def _repo_file(name: str, cwd: Path) -> str:
-    try:
-        shown = resolved_repo_relative(cwd, name.replace("\\", "/"))
-    except (OSError, RuntimeError):
-        raise GitleaksParseError(msg("secrets.unreadable")) from None
-    if shown is None:
+    relative = repo_relative(cwd, name.replace("\\", "/"))
+    if relative is None:
         raise GitleaksParseError(msg("secrets.unreadable"))
-    return shown
+    return relative
 
 
 def _child_env() -> dict[str, str]:

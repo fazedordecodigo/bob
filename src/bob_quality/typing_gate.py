@@ -24,8 +24,8 @@ try:
 except ImportError:
     assert_never = _unreachable
 
-from bob_quality.adapters.paths import resolved_repo_relative
 from bob_quality.config import Config, SourceLanguage
+from bob_quality.diff import repo_relative
 from bob_quality.messages import Message, msg
 from bob_quality.models import GateResult
 from bob_quality.waivers import load_waivers
@@ -737,7 +737,7 @@ def _parse_line(
 
 def _diagnostic(spec: _CheckerSpec, match: re.Match[str], cwd: Path) -> Diagnostic:
     raw = match.group("file").strip().replace("\\", "/")
-    relative = resolved_repo_relative(cwd, raw)
+    relative = repo_relative(cwd, raw)
     return Diagnostic(
         file=relative if relative is not None else raw,
         line=int(match.group("line")),
