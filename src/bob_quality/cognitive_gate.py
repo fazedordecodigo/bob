@@ -14,7 +14,7 @@ from bob_quality.adapters.runner import is_int
 from bob_quality.config import Config, SourceLanguage
 from bob_quality.core import cognitive_verdict
 from bob_quality.diff import repo_relative
-from bob_quality.messages import Text, msg
+from bob_quality.messages import Text, joined, msg
 from bob_quality.models import CognitiveFunction, GateResult
 from bob_quality.npm_tools import installed_npm_version, node_missing_message, npm_prefix
 from bob_quality.tools import ToolError
@@ -78,10 +78,7 @@ def _with_skipped_languages(verdict: GateResult, misses: list[_LanguageMiss]) ->
 
 
 def _miss_reason(misses: list[_LanguageMiss]) -> Text:
-    reason = misses[0].reason
-    for miss in misses[1:]:
-        reason = msg("probe.joined", first=reason, second=miss.reason)
-    return reason
+    return joined([miss.reason for miss in misses])
 
 
 def _measure_python(
