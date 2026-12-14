@@ -19,6 +19,9 @@ _TRACEBACK = "Traceback (most recent call last):\n"
 _EXCEPTION_LINE = re.compile(r"^\S.*", re.MULTILINE)
 
 
+_BASELINE_TIMEOUT_SECONDS = 900
+
+
 def pytest_exit_code(cwd: Path) -> int:
     """Roda a suíte uma vez. Devolve o exit code do pytest, sem transformar falha em erro de ferramenta."""
     env = _clean_env()
@@ -30,11 +33,11 @@ def pytest_exit_code(cwd: Path) -> int:
             text=True,
             stdin=subprocess.DEVNULL,
             env=env,
-            timeout=900,
+            timeout=_BASELINE_TIMEOUT_SECONDS,
             check=False,
         )
     except subprocess.TimeoutExpired as exc:
-        raise ToolError(msg("mutmut.baseline_timeout")) from exc
+        raise ToolError(msg("mutmut.baseline_timeout", seconds=_BASELINE_TIMEOUT_SECONDS)) from exc
     return completed.returncode
 
 
@@ -93,7 +96,8 @@ def _invoke(args: list[str], cwd: Path | None, timeout: int = 180) -> str:
     except FileNotFoundError as exc:
         raise ToolError(msg("tool.missing", tool=args[0])) from exc
     except subprocess.TimeoutExpired as exc:
-        raise ToolError(msg("mutmut.timeout")) from exc
+        command = " ".join(args[2:4])
+        raise ToolError(msg("mutmut.timeout", command=command, seconds=timeout)) from exc
     if completed.returncode != 0:
         output = f"{completed.stdout}\n{completed.stderr}"
         detail = _final_exception(output) or failure_text(completed.stdout, completed.stderr)

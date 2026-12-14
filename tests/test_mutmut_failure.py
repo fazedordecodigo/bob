@@ -149,7 +149,27 @@ def test_mutmut_subprocess_timeout_is_a_tool_error(
     with pytest.raises(ToolError) as caught:
         mutmut_tool.run_mutmut(tmp_path, ["app.weak.x_classify__mutmut*"], 1)
 
-    assert in_both(caught.value) == ("mutmut timed out", "mutmut excedeu o tempo limite")
+    assert in_both(caught.value) == (
+        "mutmut run timed out after 1800s",
+        "mutmut run excedeu o tempo limite de 1800s",
+    )
+
+
+def test_mutmut_results_timeout_names_the_subcommand_and_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def expired(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(cmd="mutmut", timeout=180)
+
+    monkeypatch.setattr(mutmut_tool.subprocess, "run", expired)
+
+    with pytest.raises(ToolError) as caught:
+        mutmut_tool.mutmut_results(tmp_path)
+
+    assert in_both(caught.value) == (
+        "mutmut results timed out after 180s",
+        "mutmut results excedeu o tempo limite de 180s",
+    )
 
 
 def test_nonzero_mutmut_keeps_the_error_after_the_spinner(
