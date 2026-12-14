@@ -279,7 +279,12 @@ def test_top_level_imports_have_an_exact_pin() -> None:
     pinned = {
         module: pins.get(owners[module]) for module in _top_level_third_party_imports()
     }
-    assert pinned == {"grimp": "3.17", "importlinter": "2.15", "yaml": "6.0.3"}
+    assert pinned == {
+        "grimp": "3.17",
+        "importlinter": "2.15",
+        "lizard": "1.24.1",
+        "yaml": "6.0.3",
+    }
 
 
 def test_distribution_for_import_does_not_need_top_level_txt() -> None:
