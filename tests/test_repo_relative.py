@@ -92,7 +92,7 @@ def test_secrets_normalizes_backslashes_and_rejects_the_outside(tmp_path: Path) 
     for outside in ("../other.py", "."):
         with pytest.raises(GitleaksParseError) as raised:
             _repo_file(outside, tmp_path)
-        assert raised.value.args == (msg("secrets.unreadable"),)
+        assert raised.value.args == (msg("secrets.parse_outside"),)
 
 
 def test_stryker_and_probe_keep_their_outside_fallbacks(tmp_path: Path) -> None:
