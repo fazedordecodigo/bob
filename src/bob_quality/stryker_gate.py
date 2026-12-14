@@ -14,6 +14,7 @@ from bob_quality.exit_codes import BASELINE_BROKEN, CONFIG_OR_TOOL
 from bob_quality.messages import Text, msg, reason
 from bob_quality.models import CyclomaticFunction, GateResult, WaiverRow
 from bob_quality.mutate import MutationOutcome, _finish, _outcome, write_stryker_mutants
+from bob_quality.mutmut_tool import failure_text
 from bob_quality.npm_tools import (
     _user_vitest_config,
     installed_npm_version,
@@ -34,6 +35,7 @@ _PLUGIN = Path(__file__).resolve().parent / "js" / "stryker-vitest5-plugin.mjs"
 _DRY_RUN_FAILED = "There were failed tests in the initial test run."
 _CORE = "@stryker-mutator/core"
 _RUNNER = "@stryker-mutator/vitest-runner"
+_RUN_TIMEOUT_SECONDS = 1800
 
 
 def run_typescript_mutation(
@@ -213,17 +215,29 @@ def _report_or_retry(
     waiver_rows: list[WaiverRow],
     waivers: list[Waiver],
 ) -> MutationOutcome:
-    found = _read_report(cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers)
-    if found is not None:
-        return found
-    if incremental_path.is_file():
-        incremental_path.unlink()
-        found = _read_report(
+    try:
+        found, completed = _read_report(
             cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers
         )
         if found is not None:
             return found
-    return _not_run(msg("stryker.no_report"), versions, waiver_rows)
+        if incremental_path.is_file():
+            incremental_path.unlink()
+            found, completed = _read_report(
+                cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers
+            )
+            if found is not None:
+                return found
+    except subprocess.TimeoutExpired:
+        return _not_run(
+            msg("stryker.timeout", seconds=_RUN_TIMEOUT_SECONDS), versions, waiver_rows
+        )
+    return _not_run(_no_report(completed), versions, waiver_rows)
+
+
+def _no_report(completed: subprocess.CompletedProcess[str]) -> Text:
+    detail = failure_text(completed.stdout, completed.stderr) or f"exit {completed.returncode}"
+    return msg("tool.detail", tool=msg("stryker.no_report"), detail=detail)
 
 
 def _read_report(
@@ -235,13 +249,14 @@ def _read_report(
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
     waivers: list[Waiver],
-) -> MutationOutcome | None:
+) -> tuple[MutationOutcome | None, subprocess.CompletedProcess[str]]:
     completed = _invoke(cwd, report_path, argv)
     if report_path.is_file():
-        return _from_report(report_path, spans, diff_lines, versions, waiver_rows, waivers)
+        found = _from_report(report_path, spans, diff_lines, versions, waiver_rows, waivers)
+        return found, completed
     if _dry_run_failed(completed):
-        return _baseline(versions, waiver_rows)
-    return None
+        return _baseline(versions, waiver_rows), completed
+    return None, completed
 
 
 def _write_config(
@@ -311,6 +326,7 @@ def _invoke(
         text=True,
         stdin=subprocess.DEVNULL,
         env=env,
+        timeout=_RUN_TIMEOUT_SECONDS,
     )
 
 

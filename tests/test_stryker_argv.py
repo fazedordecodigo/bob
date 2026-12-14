@@ -258,8 +258,75 @@ def test_a_second_missing_report_exits_4(tmp_path: Path, monkeypatch: pytest.Mon
     assert outcome.result.status == "not_run"
     _assert_carried(outcome)
     assert in_both(outcome.result.reason) == (
-        "Stryker did not write the report",
-        "o Stryker não gravou o relatório",
+        "Stryker did not write the report: exit 1",
+        "o Stryker não gravou o relatório: exit 1",
+    )
+
+
+def test_a_missing_report_cites_the_last_stryker_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    incremental = repo / ".bob" / "stryker-incremental.json"
+    incremental.parent.mkdir(parents=True, exist_ok=True)
+    incremental.write_text("{}\n")
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(list(args))
+        stderr = "first attempt" if len(calls) == 1 else "\nERROR Cannot load plugin\n"
+        return subprocess.CompletedProcess(args, 2, stdout="", stderr=stderr)
+
+    _only_stryker(monkeypatch, fake_run)
+    from bob_quality.mutate_gate import run_mutate_gate
+
+    outcome = run_mutate_gate(
+        repo,
+        load_config(None, repo),
+        changed_lines(repo, "main"),
+        repo / ".bob",
+    )
+
+    assert len(calls) == 2
+    assert outcome.exit_code == 4
+    assert outcome.result.status == "not_run"
+    assert in_both(outcome.result.reason) == (
+        "Stryker did not write the report: ERROR Cannot load plugin",
+        "o Stryker não gravou o relatório: ERROR Cannot load plugin",
+    )
+
+
+def test_a_stryker_timeout_exits_4_and_does_not_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    incremental = repo / ".bob" / "stryker-incremental.json"
+    incremental.parent.mkdir(parents=True, exist_ok=True)
+    incremental.write_text("{}\n")
+    timeouts: list[object] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        timeouts.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired(args, 1800)
+
+    _only_stryker(monkeypatch, fake_run)
+    from bob_quality.mutate_gate import run_mutate_gate
+
+    outcome = run_mutate_gate(
+        repo,
+        load_config(None, repo),
+        changed_lines(repo, "main"),
+        repo / ".bob",
+    )
+
+    assert timeouts == [1800]
+    assert incremental.is_file()
+    assert outcome.exit_code == 4
+    assert outcome.result.status == "not_run"
+    _assert_carried(outcome)
+    assert in_both(outcome.result.reason) == (
+        "Stryker timed out after 1800s",
+        "o Stryker excedeu o tempo limite de 1800s",
     )
 
 
