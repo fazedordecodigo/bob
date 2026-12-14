@@ -14,6 +14,9 @@ import pytest
 from helpers import commit_on_branch, commit_on_main, init_python_repo, init_ts_repo
 from jsonschema import Draft202012Validator
 
+from bob_quality import typing_gate
+from bob_quality.config import Config
+from bob_quality.messages import msg
 from bob_quality.models import GateResult, Report
 from bob_quality.report import to_markdown
 from bob_quality.typing_gate import (
@@ -34,7 +37,11 @@ from bob_quality.typing_gate import (
     OffDiff,
     Unmeasured,
     Waived,
+    _checker_rows,
     _heading,
+    _miss_text,
+    _os_error_detail,
+    _spawn,
     _subject_key,
     typing_verdict,
     waiver_id,
@@ -213,6 +220,148 @@ def test_unmeasured_keeps_a_code_only_for_an_exit_outside_measurement() -> None:
         Unmeasured("mypy", "exit_outside_measurement")
     with pytest.raises(ValueError, match="crashed"):
         Unmeasured("mypy", "crashed", 2)
+
+
+def test_unmeasured_keeps_a_detail_only_for_a_crash() -> None:
+    kept = Unmeasured("mypy", "crashed", detail="Permission denied")
+
+    assert kept.detail == "Permission denied"
+    with pytest.raises(ValueError, match="missing_executable"):
+        Unmeasured("mypy", "missing_executable", detail="Permission denied")
+
+
+def test_os_error_detail_prefers_strerror_and_falls_back_to_the_type() -> None:
+    assert _os_error_detail(PermissionError(13, "Permission denied")) == "Permission denied"
+    assert _os_error_detail(ChildProcessError()) == "ChildProcessError"
+    assert _os_error_detail(OSError(8, "")) == "OSError"
+
+
+def test_miss_text_names_each_reason() -> None:
+    assert _miss_text(Unmeasured("mypy", "missing_executable")) == msg(
+        "typing.missing_executable", tool="mypy"
+    )
+    assert _miss_text(Unmeasured("tsc", "unparseable_output")) == msg(
+        "typing.unparseable", tool="tsc"
+    )
+    assert _miss_text(Unmeasured("pyright", "exit_outside_measurement", 3)) == msg(
+        "typing.exited", tool="pyright", code=3
+    )
+    assert _miss_text(Unmeasured("mypy", "crashed")) == msg("typing.crashed", tool="mypy")
+    assert _miss_text(Unmeasured("tsc", "crashed", detail="Permission denied")) == msg(
+        "typing.crashed_detail", tool="tsc", detail="Permission denied"
+    )
+
+
+def test_checker_rows_carry_the_detail_only_when_present() -> None:
+    slot = Configured(
+        "python",
+        Measured("mypy", ()),
+        (
+            Unmeasured("pyright", "crashed", detail="Exec format error"),
+            Unmeasured("pyright", "crashed"),
+            Unmeasured("mypy", "exit_outside_measurement", 2),
+        ),
+    )
+
+    assert _checker_rows(slot) == [
+        {"language": "python", "tool": "mypy", "outcome": "measured"},
+        {
+            "language": "python",
+            "tool": "pyright",
+            "outcome": "unmeasured",
+            "reason": "crashed",
+            "detail": "Exec format error",
+        },
+        {"language": "python", "tool": "pyright", "outcome": "unmeasured", "reason": "crashed"},
+        {
+            "language": "python",
+            "tool": "mypy",
+            "outcome": "unmeasured",
+            "reason": "exit_outside_measurement",
+        },
+    ]
+
+
+def _mypy_spec() -> _CheckerSpec:
+    return next(spec for spec in typing_gate._CHECKERS if spec.tool == "mypy")
+
+
+def test_spawn_without_the_executable_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    assert _spawn(tmp_path, Config(), _mypy_spec()) == (
+        Unmeasured("mypy", "missing_executable"),
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "run"),
+    [
+        (FileNotFoundError(2, "No such file or directory"), Unmeasured("mypy", "missing_executable")),
+        (PermissionError(13, "Permission denied"), Unmeasured("mypy", "crashed", detail="Permission denied")),
+        (OSError(), Unmeasured("mypy", "crashed", detail="OSError")),
+    ],
+)
+def test_spawn_maps_an_os_error_from_the_checker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: OSError, run: Unmeasured
+) -> None:
+    path = _install(tmp_path, "mypy")
+    monkeypatch.setenv("PATH", path)
+
+    def boom(*_args: object) -> subprocess.CompletedProcess[str]:
+        raise error
+
+    monkeypatch.setattr(typing_gate, "_invoke", boom)
+
+    assert _spawn(tmp_path, Config(), _mypy_spec()) == (run, None)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shebang checker")
+def test_spawn_measures_in_scope_diagnostics_and_reads_the_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _install(tmp_path, "mypy")
+    monkeypatch.setenv("PATH", path)
+    _checker_output(
+        tmp_path,
+        "mypy",
+        "src/app/bad.py:1: error: bad [assignment]\nlib/x.py:2: error: off [misc]",
+        1,
+        "src/app/other.py:3: error: worse [arg-type]\nsrc/skip/y.py:4: error: no [misc]\n",
+    )
+    config = Config(include=("src", "lib"), exclude=("skip",))
+
+    run, version = _spawn(tmp_path, config, _mypy_spec())
+
+    assert run == Measured(
+        "mypy",
+        (
+            _diagnostic("src/app/bad.py", 1, "assignment"),
+            _diagnostic("lib/x.py", 2, "misc"),
+            _diagnostic("src/app/other.py", 3, "arg-type"),
+        ),
+    )
+    assert version == "mypy 1.8.0"
+    argv = (tmp_path / "mypy-argv.txt").read_text().splitlines()
+    assert argv[0] == str(tmp_path / "fake-bin" / "mypy")
+    assert argv[-2:] == ["src", "lib"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX exec format error")
+def test_spawn_keeps_the_strerror_of_a_checker_that_cannot_exec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _install(tmp_path, "mypy")
+    (tmp_path / "fake-bin" / "mypy").write_bytes(b"\x00\x01not an executable\n")
+    monkeypatch.setenv("PATH", path)
+
+    assert _spawn(tmp_path, Config(), _mypy_spec()) == (
+        Unmeasured("mypy", "crashed", detail="Exec format error"),
+        None,
+    )
 
 
 def test_checker_spec_rejects_an_exit_in_both_sets() -> None:
@@ -826,6 +975,43 @@ def test_mypy_exit_2_is_outside_measurement(tmp_path: Path) -> None:
         "findings": [],
     }
     assert payload["tool_versions"] == {"mypy": "mypy 1.8.0"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX exec format error")
+@pytest.mark.parametrize(
+    ("lang", "line"),
+    [("en", "- mypy crashed: Exec format error\n"), ("pt-BR", "- mypy quebrou: Exec format error\n")],
+)
+def test_mypy_os_error_keeps_the_strerror(tmp_path: Path, lang: str, line: str) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    (repo / "mypy.ini").write_text("[mypy]\n")
+    path = _install(repo, "mypy")
+    (repo / "fake-bin" / "mypy").write_bytes(b"\x00\x01not an executable\n")
+
+    result = _bob(
+        repo, "check", "--lang", lang, "--gates", "typing", "--base", "main", path=path, lang=lang
+    )
+
+    assert result.returncode == 4
+    payload = _json(repo)
+    Draft202012Validator(SCHEMA).validate(payload)
+    assert payload["gates"] == [
+        {"name": "typing", "status": "not_run", "reason": "mypy crashed: Exec format error"}
+    ]
+    assert payload["typing"] == {
+        "absent": [],
+        "checkers": [
+            {
+                "language": "python",
+                "tool": "mypy",
+                "outcome": "unmeasured",
+                "reason": "crashed",
+                "detail": "Exec format error",
+            }
+        ],
+        "findings": [],
+    }
+    assert line in (repo / ".bob" / "report.md").read_text()
 
 
 def test_clean_mypy_exit_with_an_error_line_is_unparseable(tmp_path: Path) -> None:
