@@ -11,7 +11,7 @@ from vulture.config import DEFAULTS
 
 from bob_quality.check import DEFAULT_GATES, run_check
 from bob_quality.npm_tools import npm_prefix
-from helpers import run_bob
+from helpers import git, run_bob
 
 ROOT = Path(__file__).resolve().parents[1]
 ORPHAN = "def orphan():\n    return 1\n"
@@ -53,7 +53,7 @@ def test_a_new_unused_function_warns_and_vulture_exit_3_stays_off_bob(
     tmp_path: Path,
 ) -> None:
     repo = _init(tmp_path / "repo")
-    _git(repo, "checkout", "-b", "work")
+    git(repo, "checkout", "-b", "work")
     _commit(repo, "src/app/orphan.py", ORPHAN, "add orphan")
 
     result = run_bob(repo, "check", "--gates", "dead_code", "--base", "main")
@@ -110,7 +110,7 @@ def test_a_body_edit_of_an_unused_function_passes(tmp_path: Path) -> None:
 
 def test_a_dead_waiver_clears_the_warning(tmp_path: Path) -> None:
     repo = _init(tmp_path / "repo")
-    _git(repo, "checkout", "-b", "work")
+    git(repo, "checkout", "-b", "work")
     _commit(repo, "src/app/orphan.py", ORPHAN, "add orphan")
     waiver = repo / ".bob" / "waivers.yaml"
     waiver.parent.mkdir()
@@ -144,9 +144,9 @@ def test_a_dead_waiver_clears_the_warning(tmp_path: Path) -> None:
 def test_repo_min_confidence_hides_a_finding_until_bob_passes_zero(tmp_path: Path) -> None:
     repo = _init(tmp_path / "repo")
     (repo / "pyproject.toml").write_text("[tool.vulture]\nmin_confidence = 100\n")
-    _git(repo, "add", "pyproject.toml")
-    _git(repo, "commit", "-m", "pin vulture confidence")
-    _git(repo, "checkout", "-b", "work")
+    git(repo, "add", "pyproject.toml")
+    git(repo, "commit", "-m", "pin vulture confidence")
+    git(repo, "checkout", "-b", "work")
     _commit(repo, "src/app/orphan.py", ORPHAN, "add orphan")
 
     hidden = run_bob(repo, "check", "--gates", "dead_code", "--base", "main")
@@ -241,7 +241,7 @@ def test_a_python_finding_warns_when_node_is_missing(
 ) -> None:
     repo = _init(tmp_path / "repo")
     (repo / "bob.yaml").write_text("languages: [python, typescript]\n")
-    _git(repo, "checkout", "-b", "work")
+    git(repo, "checkout", "-b", "work")
     _commit(repo, "src/app/orphan.py", ORPHAN, "add orphan")
     _hide_node(monkeypatch)
 
@@ -295,7 +295,7 @@ def test_vulture_exit_3_with_a_parsed_line_does_not_become_bob_exit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _init(tmp_path / "repo")
-    _git(repo, "checkout", "-b", "work")
+    git(repo, "checkout", "-b", "work")
     _commit(repo, "src/app/orphan.py", ORPHAN, "add orphan")
 
     real_run = subprocess.run
@@ -325,7 +325,7 @@ def test_knip_exit_1_with_json_is_a_measurement(
 ) -> None:
     repo = _init(tmp_path / "repo")
     (repo / "bob.yaml").write_text("languages: [typescript]\n")
-    _git(repo, "checkout", "-b", "work")
+    git(repo, "checkout", "-b", "work")
     _commit(repo, "src/app/orphan.ts", "export const orphan = 1\n", "add orphan")
     raw = (
         '{"issues":[{"file":"src/app/orphan.ts","exports":'
@@ -422,9 +422,9 @@ def _payload(repo: Path) -> dict[str, object]:
 
 def _init(path: Path) -> Path:
     path.mkdir()
-    _git(path, "init", "-b", "main")
-    _git(path, "config", "user.email", "bob-test@example.com")
-    _git(path, "config", "user.name", "bob-test")
+    git(path, "init", "-b", "main")
+    git(path, "config", "user.email", "bob-test@example.com")
+    git(path, "config", "user.name", "bob-test")
     _commit(path, "src/app/keep.py", KEEP, "base")
     return path
 
@@ -433,9 +433,5 @@ def _commit(repo: Path, relative: str, content: str, message: str) -> None:
     path = repo / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
-    _git(repo, "add", relative)
-    _git(repo, "commit", "-m", message)
-
-
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
+    git(repo, "add", relative)
+    git(repo, "commit", "-m", message)

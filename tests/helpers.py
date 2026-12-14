@@ -110,10 +110,13 @@ def run_bob_subprocess(
     )
 
 
-def _git(repo: Path, *args: str) -> None:
+def git(repo: Path, *args: str, env_extra: dict[str, str] | None = None) -> str:
+    """Roda o git isolado do repo externo e devolve o stdout sem espaços nas pontas."""
     env = os.environ.copy()
     for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"):
         env.pop(key, None)
+    if env_extra is not None:
+        env.update(env_extra)
     completed = subprocess.run(
         ["git", "-c", "commit.gpgsign=false", *args],
         cwd=repo,
@@ -124,6 +127,7 @@ def _git(repo: Path, *args: str) -> None:
     if completed.returncode != 0:
         detail = completed.stderr.strip() or completed.stdout.strip()
         raise RuntimeError(f"git {' '.join(args)} exited {completed.returncode}: {detail}")
+    return completed.stdout.strip()
 
 
 def init_python_repo(dest: Path) -> Path:
@@ -149,13 +153,13 @@ def _init_repo(source: Path, dest: Path) -> Path:
         dest,
         ignore=shutil.ignore_patterns("node_modules", ".bob", "__pycache__"),
     )
-    _git(dest, "init", "-b", "main")
-    _git(dest, "config", "user.email", "bob-test@example.com")
-    _git(dest, "config", "user.name", "bob-test")
+    git(dest, "init", "-b", "main")
+    git(dest, "config", "user.email", "bob-test@example.com")
+    git(dest, "config", "user.name", "bob-test")
     # The image signs every commit. The signer fails under load and the baseline exits 2.
-    _git(dest, "config", "commit.gpgsign", "false")
-    _git(dest, "add", ".")
-    _git(dest, "commit", "-m", "fixture base")
+    git(dest, "config", "commit.gpgsign", "false")
+    git(dest, "add", ".")
+    git(dest, "commit", "-m", "fixture base")
     return dest
 
 
@@ -163,14 +167,14 @@ def commit_on_main(repo: Path, relative: str, content: str, message: str) -> Non
     path = repo / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
-    _git(repo, "add", relative)
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", relative)
+    git(repo, "commit", "-m", message)
 
 
 def commit_on_branch(repo: Path, branch: str, relative: str, content: str, message: str) -> None:
-    _git(repo, "checkout", "-B", branch)
+    git(repo, "checkout", "-B", branch)
     path = repo / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
-    _git(repo, "add", relative)
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", relative)
+    git(repo, "commit", "-m", message)

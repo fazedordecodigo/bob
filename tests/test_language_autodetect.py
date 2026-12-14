@@ -12,7 +12,7 @@ import pytest
 
 from bob_quality.config import ConfigError, load_config
 from bob_quality.messages import reason, render
-from helpers import commit_on_branch, run_bob
+from helpers import commit_on_branch, git, run_bob
 
 _NODE = "Node missing: install Node.js to measure TypeScript (c8 and vitest via npx)"
 _SKIP = f"TypeScript skipped: {_NODE}"
@@ -311,17 +311,11 @@ def _yaml(root: Path, text: str) -> None:
 
 def _repo(dest: Path) -> Path:
     dest.mkdir()
-    _git(dest, "init", "-b", "main")
-    _git(dest, "config", "user.email", "bob-test@example.com")
-    _git(dest, "config", "user.name", "bob-test")
-    _git(dest, "commit", "--allow-empty", "-m", "base")
+    git(dest, "init", "-b", "main")
+    git(dest, "config", "user.email", "bob-test@example.com")
+    git(dest, "config", "user.name", "bob-test")
+    git(dest, "commit", "--allow-empty", "-m", "base")
     return dest
-
-
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
-    )
 
 
 def _check_without_node(
@@ -329,9 +323,9 @@ def _check_without_node(
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, object]]:
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    git = shutil.which("git")
-    assert git is not None
-    os.symlink(git, bindir / "git")
+    git_binary = shutil.which("git")
+    assert git_binary is not None
+    os.symlink(git_binary, bindir / "git")
     env = {key: value for key, value in os.environ.items() if key != "BOB_LANG"}
     env["PATH"] = str(bindir)
     result = subprocess.run(
