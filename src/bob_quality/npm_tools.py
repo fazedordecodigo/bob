@@ -10,6 +10,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.messages import Language, Message, Text, msg, render, t
 from bob_quality.tools import ToolError
 
@@ -209,7 +210,7 @@ def install_npm_dependencies(lang: Language) -> int:
     """Roda `npm ci --prefix` no pacote; se o sistema de arquivos negar, no cache do usuário."""
     source = _install_source(lang)
     if source is None:
-        return 4
+        return CONFIG_OR_TOOL
     completed = _run_npm_ci(source)
     denied = _FILESYSTEM_DENIED.search(completed.stderr)
     if denied:
@@ -225,7 +226,7 @@ def _install_in_cache(source: Path, code: str, lang: Language) -> int:
         _materialize_cache(source, cache)
     except OSError as exc:
         print(t(lang, "npm.cache_unavailable", cache=cache, detail=exc.strerror))
-        return 4
+        return CONFIG_OR_TOOL
     return _npm_verdict(cache, _run_npm_ci(cache))
 
 
@@ -247,9 +248,9 @@ def _run_npm_ci(target: Path) -> subprocess.CompletedProcess[str]:
 
 def _npm_verdict(target: Path, completed: subprocess.CompletedProcess[str]) -> int:
     if completed.returncode == 0:
-        return 0
+        return PASSED
     _print_npm_failure(npm_ci_command(target), completed)
-    return 4
+    return CONFIG_OR_TOOL
 
 
 def _print_npm_failure(command: str, completed: subprocess.CompletedProcess[str]) -> None:
