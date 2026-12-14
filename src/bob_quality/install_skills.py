@@ -1,7 +1,8 @@
 """Copia as skills do plugin bob para a pasta de skills de cada agente no projeto.
 
 Roda como `python -m bob_quality.install_skills` ou direto de um clone
-(`python3 src/bob_quality/install_skills.py`), por isso usa só a stdlib.
+(`python3 src/bob_quality/install_skills.py`), por isso usa só a stdlib e o
+catálogo `messages.py`, que fica na mesma pasta.
 """
 
 from __future__ import annotations
@@ -14,6 +15,11 @@ import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+try:
+    from bob_quality.messages import LANGUAGES, Language, Text, msg, reason, render
+except ImportError:  # script direto do clone: sys.path[0] é esta pasta
+    from messages import LANGUAGES, Language, Text, msg, reason, render  # type: ignore[no-redef]
 
 # Pasta de skills, relativa ao projeto, que cada alvo lê. `.agents/skills` é lida
 # por Cursor, Copilot, Devin e Codex.
@@ -85,7 +91,10 @@ CONFIG_ERROR = 4
 
 
 class SourceError(Exception):
-    """A raiz do plugin não tem um manifesto com pastas de skills válidas."""
+    """A raiz do plugin não tem um manifesto com pastas de skills válidas.
+
+    Carrega uma Message do catálogo; o texto sai com `render(reason(exc), lang)`.
+    """
 
 
 def default_source() -> Path:
@@ -104,30 +113,32 @@ def manifest_skill_names(source: Path | None = None) -> tuple[str, ...]:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    lang: Language = args.lang
     source = args.source if args.source is not None else default_source()
     try:
         skills = _skills(source)
     except SourceError as exc:
-        print(str(exc), file=sys.stderr)
+        _warn(lang, reason(exc))
         return CONFIG_ERROR
     for skill, attribution in skills.items():
         if attribution:
             continue
-        print(
-            f"aviso: a skill {skill.name} não tem LICENSE entre a pasta dela e a raiz do plugin "
-            f"{source}; instalada sem licença.",
-            file=sys.stderr,
-        )
+        _warn(lang, msg("skills.no_license", name=skill.name, source=source))
     for dest in dict.fromkeys(TARGETS[name] for name in args.targets):
-        _install(skills, args.project / dest)
-        print(f"{len(skills)} skills em {dest}")
+        _install(skills, args.project / dest, lang)
+        print(render(msg("skills.installed", count=len(skills), dest=dest), lang))
     return 0
+
+
+def _warn(lang: Language, text: Text) -> None:
+    print(render(text, lang), file=sys.stderr)
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", type=Path, default=Path("."))
     parser.add_argument("--source", type=Path)
+    parser.add_argument("--lang", choices=LANGUAGES, default="pt-BR")
     parser.add_argument("targets", nargs="+", choices=sorted(TARGETS))
     return parser
 
@@ -141,7 +152,7 @@ def _skills(source: Path) -> dict[Path, list[Path]]:
     skills = [source / entry for entry in _skill_entries(manifest)]
     for skill in skills:
         if not (skill / "SKILL.md").is_file():
-            raise SourceError(f"pasta de skill sem SKILL.md: {skill} (listada em {manifest})")
+            raise SourceError(msg("skills.no_skill_md", path=skill, manifest=manifest))
     return {skill: _attribution(skill, source) for skill in skills}
 
 
@@ -157,63 +168,61 @@ def _attribution(skill: Path, source: Path) -> list[Path]:
 def _skill_entries(manifest: Path) -> list[str]:
     data = _read_manifest(manifest)
     if not isinstance(data, dict):
-        raise SourceError(f"manifesto não é objeto JSON: {manifest}")
+        raise SourceError(msg("skills.manifest_not_object", path=manifest))
     entries = data.get("skills")
     if isinstance(entries, list) and all(isinstance(entry, str) for entry in entries):
         return entries
-    raise SourceError(f"manifesto inválido (skills deve ser uma lista de pastas): {manifest}")
+    raise SourceError(msg("skills.manifest_invalid", path=manifest))
 
 
 def _read_manifest(manifest: Path) -> object:
     try:
         raw = manifest.read_bytes()
     except OSError:
-        raise SourceError(
-            f"manifesto não encontrado: {manifest}. Passe --source com a raiz do plugin bob."
-        ) from None
+        raise SourceError(msg("skills.manifest_missing", path=manifest)) from None
     try:
         return json.loads(raw)
     except ValueError as exc:
-        raise SourceError(f"JSON inválido em {manifest}: {exc}") from None
+        raise SourceError(msg("skills.invalid_json", path=manifest, detail=str(exc))) from None
 
 
-def _skip_reason(child: Path) -> str | None:
+def _skip_reason(child: Path) -> Text | None:
     if child.is_symlink() or not child.is_dir():
-        return "é um arquivo ou um link simbólico"
+        return msg("skills.kept_not_folder")
     notice = child / "NOTICE"
     try:
         if not (notice.is_file() and not notice.is_symlink()):
-            return "o NOTICE não é o da instalação antiga"
+            return msg("skills.kept_other_notice")
         payload = notice.read_bytes()
     except OSError as exc:
         return str(exc)
     if payload == RETIRED_NOTICE:
         return None
-    return "o NOTICE não é o da instalação antiga"
+    return msg("skills.kept_other_notice")
 
 
-def _remove_retired(dest: Path) -> None:
+def _remove_retired(dest: Path, lang: Language) -> None:
     if not dest.is_dir():
         return
     for child in list(dest.iterdir()):
         if child.name not in RETIRED_SKILL_NAMES:
             continue
-        reason = _skip_reason(child)
-        if reason is None:
+        why = _skip_reason(child)
+        if why is None:
             shutil.rmtree(child)
             continue
-        print(f"aviso: {child} ficou, porque {reason}.", file=sys.stderr)
+        _warn(lang, msg("skills.kept", path=child, reason=why))
 
 
-def _install(skills: dict[Path, list[Path]], dest: Path) -> None:
-    _remove_retired(dest)
+def _install(skills: dict[Path, list[Path]], dest: Path, lang: Language) -> None:
+    _remove_retired(dest, lang)
     for skill, attribution in skills.items():
         target = dest / skill.name
         if target.is_symlink():
-            print(f"aviso: {target} ficou, porque é um link simbólico.", file=sys.stderr)
+            _warn(lang, msg("skills.kept", path=target, reason=msg("skills.kept_symlink")))
             continue
         if target.is_file():
-            print(f"aviso: {target} ficou, porque é um arquivo.", file=sys.stderr)
+            _warn(lang, msg("skills.kept", path=target, reason=msg("skills.kept_file")))
             continue
         if target.exists():
             shutil.rmtree(target)
