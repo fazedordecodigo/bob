@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bob_quality import user_dirs
+from bob_quality.adapters.paths import resolved_repo_relative
 from bob_quality.config import Config
 from bob_quality.diff import function_is_changed
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
@@ -332,19 +333,11 @@ def _start_line(item: dict[str, object]) -> int | None:
 
 
 def _repo_file(name: str, cwd: Path) -> str:
-    text = name.replace("\\", "/")
-    if text.startswith("./"):
-        text = text[2:]
-    root = cwd.resolve()
-    path = Path(text)
-    if not path.is_absolute():
-        path = root / path
     try:
-        relative = path.resolve().relative_to(root)
-    except (ValueError, OSError, RuntimeError):
+        shown = resolved_repo_relative(cwd, name.replace("\\", "/"))
+    except (OSError, RuntimeError):
         raise GitleaksParseError(msg("secrets.unreadable")) from None
-    shown = relative.as_posix()
-    if shown == ".":
+    if shown is None:
         raise GitleaksParseError(msg("secrets.unreadable"))
     return shown
 
