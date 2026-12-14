@@ -190,7 +190,7 @@ There is no type-coverage threshold. The `typing` key has no children and does n
 
 A checker diagnostic or an escape on a new diff line, with no waiver, is `failed` and exit `1`. The id is `typing:<file>:<line>:<code>`, compared as the whole string. The Python ignore code stored on the finding is `type: ignore`, including for `# type: ignore[arg-type]` and `# type:ignore`, so that id is quoted in YAML. A finding off the diff is `off_diff` and does not change the exit.
 
-The escapes are `Any` and `type: ignore` in `.py` and `.pyi`, and `as any`, `@ts-ignore`, and `@ts-expect-error` in `.ts` and `.tsx`. `.js` is not scanned for escapes. `@ts-ignore` inside a string does not count.
+The escapes are `Any` and `type: ignore` in `.py` and `.pyi`, and `as any`, `@ts-ignore`, and `@ts-expect-error` in `.ts` and `.tsx`. `.js` is not scanned for escapes. `@ts-ignore` inside a string does not count. A changed file that cannot be read as UTF-8 (`unreadable`), or whose Python tokenization stops early (`tokenize_error`), goes to `typing.unscanned` in the JSON. If nothing blocks, the gate is `warn` with exit `0` and the reason lists those files.
 
 Without a checker config, the language is `not_run`, contributes `0`, and the reason is `no checker config`.
 
