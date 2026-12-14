@@ -11,7 +11,14 @@ from typing import cast
 
 import pytest
 
-from helpers import commit_on_branch, commit_on_main, init_python_repo, init_ts_repo, run_bob
+from helpers import (
+    commit_on_branch,
+    commit_on_main,
+    init_python_repo,
+    init_ts_repo,
+    run_bob,
+    run_bob_subprocess,
+)
 from jsonschema import Draft202012Validator
 
 from bob_quality import typing_gate
@@ -570,6 +577,7 @@ def _checker_output(repo: Path, name: str, stdout: str, exit_code: int, stderr: 
 
 def _bob(repo: Path, *args: str, path: str, lang: str | None = None) -> subprocess.CompletedProcess[str]:
     return run_bob(repo, *args, bob_lang=lang, env={**os.environ, "PATH": path})
+    return run_bob_subprocess(repo, *args, bob_lang=lang, env={**os.environ, "PATH": path})
 
 
 def _json(repo: Path) -> dict[str, object]:
