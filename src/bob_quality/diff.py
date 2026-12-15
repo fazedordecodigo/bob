@@ -207,15 +207,19 @@ def git_literal(cwd: Path, *args: str) -> str:
     return os.fsdecode(_git_raw(cwd, *args))
 
 
+def literal_git_env() -> dict[str, str]:
+    """O ambiente sem as variáveis que mudam o modo das pathspecs."""
+    return {key: value for key, value in os.environ.items() if key not in _PATHSPEC_MODES}
+
+
 def _git_raw(cwd: Path, *args: str) -> bytes:
-    env = {key: value for key, value in os.environ.items() if key not in _PATHSPEC_MODES}
     try:
         return subprocess.run(
             ["git", "--literal-pathspecs", *args],
             cwd=cwd,
             check=True,
             capture_output=True,
-            env=env,
+            env=literal_git_env(),
         ).stdout
     except subprocess.CalledProcessError as exc:
         raise _command_failed(args, exc) from exc
