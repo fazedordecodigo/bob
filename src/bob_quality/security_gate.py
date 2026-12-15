@@ -38,7 +38,7 @@ from bob_quality.security_scanners import (
     distribution_version,
     scanners_for,
 )
-from bob_quality.waivers import Waiver, WaiverError, load_waivers
+from bob_quality.waivers import Waiver, load_waivers
 
 _SCAN_TIMEOUT = 180
 _SCAN_DETAIL_LIMIT = 400
@@ -81,15 +81,7 @@ def run_security_gate(
     base: str,
     diff_lines: dict[str, set[int]],
 ) -> tuple[GateResult, int, dict[str, str], SecurityReport]:
-    try:
-        waivers = tuple(load_waivers(cwd))
-    except WaiverError as exc:
-        return (
-            GateResult("security", "not_run", reason(exc)),
-            CONFIG_OR_TOOL,
-            {},
-            SecurityReport((), ()),
-        )
+    waivers = tuple(load_waivers(cwd))
     policy = FailSeverities(frozenset(Severity(label) for label in config.fail_severities))
     rows = scanners_for(config.languages)
     baseline, baseline_error = _baseline(cwd, base, rows)

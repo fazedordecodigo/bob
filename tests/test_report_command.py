@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -716,7 +717,7 @@ def test_report_accepts_saved_typing_without_unscanned(tmp_path: Path) -> None:
     payload["typing"] = {"absent": [], "checkers": [], "findings": []}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 0
     assert result.stderr == ""
@@ -1464,7 +1465,7 @@ def test_invalid_json_cites_the_line_and_column(tmp_path: Path) -> None:
     saved = directory / "report.json"
     saved.write_text('{\n  "commit":\n}\n')
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 4
     assert result.stderr == f"invalid report: {saved}: line 3, column 1 (Expecting value)\n"
@@ -1479,7 +1480,7 @@ def test_unreadable_report_cites_the_os_error(tmp_path: Path) -> None:
     if os.access(saved, os.R_OK):
         pytest.skip("the user reads files without permission")
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 4
     assert result.stderr == f"invalid report: {saved} (Permission denied)\n"

@@ -213,9 +213,7 @@ def _prepare_mutation(
     versions, missing = _mutmut_versions()
     if missing is not None:
         return missing
-    waivers, invalid = _loaded_waivers(cwd, versions)
-    if invalid is not None:
-        return invalid
+    waivers = load_waivers(cwd)
     waiver_rows = [item.as_dict() for item in waivers]
     cache, cached = _readable_cache(out_dir, cwd, versions, waiver_rows)
     wanted = _wanted_files(diff_lines, cached)
@@ -256,15 +254,6 @@ def _mutmut_versions() -> tuple[dict[str, str], MutationOutcome | None]:
             versions,
         )
     return versions, None
-
-
-def _loaded_waivers(
-    cwd: Path, versions: dict[str, str]
-) -> tuple[list[Waiver], MutationOutcome | None]:
-    try:
-        return load_waivers(cwd), None
-    except WaiverError as exc:
-        return [], mutation_outcome(GateResult("mutate", "not_run", reason(exc)), CONFIG_OR_TOOL, versions)
 
 
 def _safe_measured(

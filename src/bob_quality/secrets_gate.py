@@ -15,7 +15,7 @@ from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import Text, msg, reason
 from bob_quality.models import SECRET_PREFIX, GateResult, SecretLedger, SecretRow
 from bob_quality.tools import clean_env
-from bob_quality.waivers import WaiverError, load_waivers
+from bob_quality.waivers import load_waivers
 
 _VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
 _DROPPED_ENV = frozenset({"GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML"})
@@ -129,10 +129,7 @@ def run_secrets_gate(
     if version is None:
         return _unmeasured(msg("secrets.version"))
     versions = {"gitleaks": version}
-    try:
-        waiver_ids = frozenset(item.id for item in load_waivers(cwd))
-    except WaiverError as exc:
-        return _unmeasured(reason(exc), versions)
+    waiver_ids = frozenset(item.id for item in load_waivers(cwd))
     with tempfile.TemporaryDirectory(prefix="bob-gitleaks-") as tmp:
         found = _scan_roots(Path(tmp), binary, roots, cwd, config)
     if not isinstance(found, tuple):

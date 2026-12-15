@@ -471,25 +471,6 @@ def test_a_missing_mutmut_exits_4_without_versions(
     assert outcome.summary == {"remutated": [], "reused": []}
 
 
-def test_invalid_waivers_exit_4_and_keep_the_mutmut_version(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (repo / ".bob" / "waivers.yaml").write_text("waivers: 1\n")
-
-    outcome = _gate(repo)
-
-    assert outcome.exit_code == 4
-    assert outcome.result.name == "mutate"
-    assert outcome.result.status == "not_run"
-    assert in_both(outcome.result.reason) == (
-        ".bob/waivers.yaml: waivers must be a list",
-        ".bob/waivers.yaml: waivers deve ser uma lista",
-    )
-    assert outcome.versions == VERSIONS
-    assert outcome.waivers == []
-    assert outcome.survivors == []
-    assert outcome.summary == {"remutated": [], "reused": []}
-
 
 def test_a_waived_function_that_no_longer_exists_leaves_the_cache(
     repo: Path, runs: list[tuple[Path, list[str], int | None]]
@@ -602,7 +583,7 @@ def test_a_failed_show_on_a_passing_run_keeps_the_note() -> None:
 
     killed = Mutant("app.weak.x_classify__mutmut_2", "classify", "src/app/weak.py", 2, "", "killed")
 
-    outcome = mutate._finish([killed], {}, [], [], VERSIONS, [], ["app.weak.x_classify__mutmut_1"])
+    outcome = mutate.finish_outcome([killed], {}, [], [], VERSIONS, [], ["app.weak.x_classify__mutmut_1"])
 
     note = msg("mutate.show_failed_one", count=1, first="app.weak.x_classify__mutmut_1")
     assert outcome.exit_code == 0
