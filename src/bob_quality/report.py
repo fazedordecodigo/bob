@@ -8,7 +8,7 @@ import re
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
-from typing import cast, get_args
+from typing import Any, get_args
 
 from bob_quality.churn import (
     ChurnMeasured,
@@ -1199,25 +1199,23 @@ def _judged(row: dict[str, object], path: Path) -> Judged:
 def _typing(payload: dict[str, object], path: Path) -> SavedTyping | None:
     if "typing" not in payload:
         return None
-    value = payload["typing"]
+    value: Any = payload["typing"]
     if not isinstance(value, dict) or "findings" not in value:
         raise _invalid_saved(path, "typing", msg("report.must_have_keys", keys="findings"))
     for row in _dicts(value.get("unscanned", []), path, "unscanned"):
         _text(row.get("file"), path, "file")
         _text(row.get("reason"), path, "reason")
     for row in _dicts(value["findings"], path, "findings"):
-        _typing_finding(row, path)
-    return cast(SavedTyping, value)
+        _check_typing_finding(row, path)
+    return value
 
 
-def _typing_finding(row: dict[str, object], path: Path) -> TypingFindingRow:
-    return {
-        "file": _text(row.get("file"), path, "file"),
-        "line": _integer(row.get("line"), path, "line"),
-        "code": _text(row.get("code"), path, "code"),
-        "disposition": _text(row.get("disposition"), path, "disposition"),
-        "waiver_id": _text(row.get("waiver_id"), path, "waiver_id"),
-    }
+def _check_typing_finding(row: dict[str, object], path: Path) -> None:
+    _text(row.get("file"), path, "file")
+    _integer(row.get("line"), path, "line")
+    _text(row.get("code"), path, "code")
+    _text(row.get("disposition"), path, "disposition")
+    _text(row.get("waiver_id"), path, "waiver_id")
 
 
 def _string_list(value: object, path: Path, field: str) -> list[str]:
