@@ -391,7 +391,7 @@ def test_missing_diff_cover_exits_4_and_crap_still_measures(
     probed = measure_python(repo, config, {}, None, memo)
     assert probed.exit_code is None
     assert probed.gate is None
-    assert probed.baseline == 0
+    assert probed.baseline is not None and probed.baseline.code == 0
     assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
     assert any(metric.name == "add" and metric.lang == "python" for metric in probed.metrics)
     assert log.read_text().splitlines().count("repo") == 1
@@ -533,7 +533,7 @@ def test_measure_python_reports_a_broken_baseline(tmp_path: Path) -> None:
     assert memo.hold_args == (tmp_path, ("src",), None)
     assert memo.json_args is None
     assert probed.exit_code == BASELINE_BROKEN
-    assert probed.baseline == 4
+    assert probed.baseline is not None and probed.baseline.code == 4
     assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
     assert probed.gate is not None
     assert probed.gate.name == "crap"
@@ -621,7 +621,7 @@ def test_measure_python_builds_metrics_from_the_hold(tmp_path: Path, monkeypatch
     assert memo.json_args == (tmp_path, ("src",), coverage)
     assert probed.exit_code is None
     assert probed.gate is None
-    assert probed.baseline == 5
+    assert probed.baseline is not None and probed.baseline.code == 5
     assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
     assert len(probed.metrics) == 1
     metric = probed.metrics[0]

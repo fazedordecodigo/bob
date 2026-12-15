@@ -11,7 +11,7 @@ from bob_quality.exit_codes import BASELINE_BROKEN, CONFIG_OR_TOOL
 from bob_quality.messages import msg, reason
 from bob_quality.probe import ProbeResult, build_metrics
 from bob_quality.suite_memo import HoldBroken, HoldUnavailable, SuiteMemo
-from bob_quality.tools import ToolError, run_lizard_csv, tool_version
+from bob_quality.tools import PythonStarted, SuiteRun, ToolError, run_lizard_csv, tool_version
 
 
 def measure_python(
@@ -31,7 +31,7 @@ def measure_python(
     hold = memo.python_hold(cwd, config.include, coverage_file)
     if isinstance(hold, HoldBroken):
         return ProbeResult.not_run(
-            versions, hold.reason(), BASELINE_BROKEN, baseline=hold.tool_exit
+            versions, hold.reason(), BASELINE_BROKEN, baseline=SuiteRun(hold.tool_exit, hold.tail)
         )
     if isinstance(hold, HoldUnavailable):
         detail = msg("tool.detail", tool="coverage.py", detail=hold.reason)
@@ -52,5 +52,11 @@ def measure_python(
     return ProbeResult(
         metrics=build_metrics(cwd, lizard_fns, coverage_files, diff_lines, "python"),
         versions=versions,
-        baseline=hold.started.pytest_code,
+        baseline=_baseline(hold.started),
     )
+
+
+def _baseline(started: PythonStarted) -> SuiteRun | None:
+    if started.pytest_code is None:
+        return None
+    return SuiteRun(started.pytest_code, started.tail)

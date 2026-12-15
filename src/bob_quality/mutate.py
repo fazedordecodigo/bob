@@ -93,9 +93,9 @@ def run_mutation_gate(
     diff_lines: dict[str, set[int]],
     out_dir: Path,
     max_workers: int | None = None,
-    baseline: int | None = None,
+    baseline: SuiteRun | None = None,
 ) -> MutationOutcome:
-    """`baseline` é o exit do pytest que o gate crap já rodou. Sem ele, o gate roda o pytest."""
+    """`baseline` é o exit e o resumo do pytest que o gate crap já rodou. Sem ele, o gate roda o pytest."""
     diff_lines, projection = _local_diff(cwd, diff_lines)
     outcome = _measure(cwd, config, diff_lines, out_dir, max_workers, baseline)
     return outcome if projection is None else _with_projection_note(outcome, projection)
@@ -107,7 +107,7 @@ def _measure(
     diff_lines: dict[str, set[int]],
     out_dir: Path,
     max_workers: int | None,
-    baseline: int | None,
+    baseline: SuiteRun | None,
 ) -> MutationOutcome:
     prepared = _prepare_mutation(cwd, config, diff_lines, out_dir)
     if isinstance(prepared, MutationOutcome):
@@ -325,12 +325,12 @@ def _carried_rows(
 
 def _baseline_outcome(
     cwd: Path,
-    baseline: int | None,
+    baseline: SuiteRun | None,
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
 ) -> MutationOutcome | None:
     try:
-        run = pytest_exit_code(cwd) if baseline is None else SuiteRun(baseline)
+        run = pytest_exit_code(cwd) if baseline is None else baseline
     except ToolError as exc:
         return _tool_outcome(reason(exc), versions, waiver_rows)
     if pytest_passed(run.code):

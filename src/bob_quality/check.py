@@ -44,6 +44,7 @@ from bob_quality.security_gate import run_security_gate
 from bob_quality.suite_memo import SuiteMemo
 from bob_quality.supply import run_supply_gate
 from bob_quality.test_smells import run_test_smells_gate
+from bob_quality.tools import SuiteRun
 from bob_quality.waivers import WaiverError, load_waivers, reject_waiver_syntax
 
 DEFAULT_GATES = ("crap", "dry", "deps")
@@ -148,7 +149,7 @@ class _Measured:
     mutation: MutationOutcome | None = None
     secrets: SecretLedger | None = None
     loaded_waivers: list[WaiverRow] = field(default_factory=list)
-    baseline: int | None = None
+    baseline: SuiteRun | None = None
     diff_coverage: DiffCoverage | None = None
     test_smells: tuple[TestSmell, ...] | None = None
     cognitive: list[CognitiveFunction] = field(default_factory=list)
