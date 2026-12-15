@@ -149,7 +149,7 @@ def test_composite_action_comments_uploads_cache_and_keeps_bob_status() -> None:
     restore_env = restore["env"]
     assert isinstance(restore_env, dict)
     assert restore_env["GITHUB_BASE_REF"] == "${{ github.base_ref }}"
-    assert restore_env["GITHUB_HEAD_REF"] == "${{ github.head_ref }}"
+    assert "GITHUB_HEAD_REF" not in restore_env
     assert text.index("restore_cache.py") < text.index("run_check.sh")
     assert text.index("run_check.sh") < text.index("upload-artifact")
     assert text.index("upload-artifact") < text.index("upsert_comment.py")
