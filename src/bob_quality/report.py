@@ -8,7 +8,7 @@ import re
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
-from typing import get_args
+from typing import cast, get_args
 
 from bob_quality.churn import (
     ChurnMeasured,
@@ -1205,8 +1205,9 @@ def _typing(payload: dict[str, object], path: Path) -> SavedTyping | None:
     for row in _dicts(value.get("unscanned", []), path, "unscanned"):
         _text(row.get("file"), path, "file")
         _text(row.get("reason"), path, "reason")
-    findings = _dicts(value["findings"], path, "findings")
-    return {"findings": [_typing_finding(row, path) for row in findings]}
+    for row in _dicts(value["findings"], path, "findings"):
+        _typing_finding(row, path)
+    return cast(SavedTyping, value)
 
 
 def _typing_finding(row: dict[str, object], path: Path) -> TypingFindingRow:

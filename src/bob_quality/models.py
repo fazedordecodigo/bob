@@ -469,7 +469,7 @@ class TypingFindingRow(TypedDict):
 
 
 class SavedTyping(TypedDict):
-    """Seção `typing` lida de um report.json. Só as colunas que o Markdown usa."""
+    """Seção `typing` lida de um report.json, inteira; o tipo nomeia só as colunas que o Markdown usa."""
 
     findings: list[TypingFindingRow]
 

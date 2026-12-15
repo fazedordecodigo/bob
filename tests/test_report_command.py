@@ -802,6 +802,29 @@ def test_report_accepts_saved_typing_without_unscanned(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
+def test_a_saved_typing_section_round_trips_whole(tmp_path: Path) -> None:
+    payload = dict(_MINIMAL)
+    payload["typing"] = {
+        "absent": ["typescript"],
+        "checkers": [{"language": "python", "tool": "mypy", "outcome": "measured"}],
+        "findings": [
+            {
+                "kind": "diagnostic",
+                "disposition": "blocking",
+                "file": "src/app.py",
+                "line": 4,
+                "code": "assignment",
+                "tool": "mypy",
+                "waiver_id": "typing:src/app.py:4:assignment",
+            }
+        ],
+        "unscanned": [{"file": "src/old.py", "reason": "unreadable"}],
+    }
+    saved = _save(tmp_path, payload)
+
+    assert to_json(load_saved_report(saved.parent))["typing"] == payload["typing"]
+
+
 def test_report_renders_an_empty_security_report(tmp_path: Path) -> None:
     payload = dict(_MINIMAL)
     payload["security"] = {"findings": [], "unmeasured": []}
