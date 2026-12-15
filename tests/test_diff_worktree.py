@@ -193,14 +193,23 @@ def test_outside_a_repository_the_projection_fails_with_the_git_stderr(tmp_path:
     assert text.endswith(" (exit 129)")
 
 
-def test_a_missing_base_fails_with_the_git_stderr_and_exit(tmp_path: Path) -> None:
+def test_a_missing_base_fails_before_the_diff_runs(tmp_path: Path) -> None:
     repo = init_python_repo(tmp_path / "repo")
 
     with pytest.raises(GitError) as caught:
         changed_lines(repo, "origin/missing")
 
-    assert render(reason(caught.value), "pt-BR").startswith("git diff falhou: fatal: ")
-    assert "origin/missing...HEAD" in render(reason(caught.value), "en")
+    assert render(reason(caught.value), "en") == "base is not a commit: origin/missing"
+
+
+def test_a_failed_git_command_keeps_the_git_stderr_and_exit(tmp_path: Path) -> None:
+    outside = tmp_path / "not-a-repo"
+    outside.mkdir()
+
+    with pytest.raises(GitError) as caught:
+        current_commit(outside)
+
+    assert render(reason(caught.value), "pt-BR").startswith("git rev-parse falhou: fatal: ")
     assert render(reason(caught.value), "en").endswith(" (exit 128)")
 
 

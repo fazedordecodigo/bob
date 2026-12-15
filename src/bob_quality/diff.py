@@ -31,16 +31,6 @@ _LOCAL_DIFF = (
 )
 _DIFF_HEADER_RE = re.compile(r"^diff --git .*$", re.MULTILINE)
 _PATCH_PATH_RE = re.compile(r'(?:---|\+\+\+) "?[ab]/')
-_C_ESCAPE_RE = re.compile(rb"\\([0-7]{3}|.)", re.DOTALL)
-_C_ESCAPES = {
-    b"a": b"\a",
-    b"b": b"\b",
-    b"t": b"\t",
-    b"n": b"\n",
-    b"v": b"\v",
-    b"f": b"\f",
-    b"r": b"\r",
-}
 
 
 class DiffHunk(NamedTuple):
@@ -199,13 +189,8 @@ def _patch_path(raw: str) -> str:
     """O caminho sem o prefixo, sem as aspas do git e sem o tab que ele põe quando há espaço."""
     raw = raw.removesuffix("\t")
     if raw.startswith('"'):
-        raw = os.fsdecode(_C_ESCAPE_RE.sub(_unescape, os.fsencode(raw[1:-1])))
+        raw = unquote_c_path(raw)
     return raw[2:]
-
-
-def _unescape(match: re.Match[bytes]) -> bytes:
-    code = match.group(1)
-    return bytes([int(code, 8)]) if len(code) == 3 else _C_ESCAPES.get(code, code)
 
 
 def _gained_newline(index: int, hunk: _Hunk) -> bool:
