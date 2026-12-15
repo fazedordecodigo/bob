@@ -7,7 +7,7 @@ from bob_quality.config import Config
 from bob_quality.exit_codes import PASSED, UNWAIVED_SURVIVOR
 from bob_quality.messages import Text, msg
 from bob_quality.models import GateResult
-from bob_quality.mutate import MutationOutcome, _passing_result, run_mutation_gate
+from bob_quality.mutate import MutationOutcome, _passing_result, run_mutation_gate, with_notes
 from bob_quality.stryker_gate import run_typescript_mutation
 
 
@@ -64,13 +64,15 @@ def _merge(
     code = _coverage_exit(code, summary)
     versions = dict(python.versions)
     versions.update(typescript.versions)
+    notes = (*python.notes, *typescript.notes)
     merged = MutationOutcome(
-        result=_merged_result(python, typescript, code, survivors, summary),
+        result=with_notes(_merged_result(python, typescript, code, survivors, summary), notes),
         exit_code=code,
         versions=versions,
         waivers=python.waivers,
         survivors=survivors,
         summary=summary,
+        notes=notes,
     )
     return _with_skip(merged, skip)
 
@@ -89,7 +91,7 @@ def _note_skip(result: GateResult, skip: Text | None) -> GateResult:
         return result
     note = msg("probe.typescript_skipped", reason=skip)
     if result.status == "passed":
-        return GateResult("mutate", "warn", note)
+        return with_notes(GateResult("mutate", "warn", result.reason), (note,))
     return GateResult("mutate", result.status, msg("probe.joined", first=result.reason, second=note))
 
 

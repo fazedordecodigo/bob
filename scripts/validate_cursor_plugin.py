@@ -49,23 +49,22 @@ class ResolvedSkill:
     directory: Path
 
 
+@dataclass(frozen=True)
+class ToolSchema:
+    document: dict[str, object]
+    name_pattern: str
+    semver_pattern: str
+
+
 def _schema_error(message: str) -> str:
     return f"{message}: {SCHEMA_PATH}"
 
 
-def _schema_mapping(value: object, detail: str) -> dict[str, object]:
-    if isinstance(value, dict):
-        return value
-    raise RuntimeError(_schema_error(detail))
+def _schema_node(value: object, key: str) -> object:
+    return value.get(key) if isinstance(value, dict) else None
 
 
-def _schema_text(value: object, detail: str) -> str:
-    if isinstance(value, str):
-        return value
-    raise RuntimeError(_schema_error(detail))
-
-
-def _load_tool_schema() -> dict[str, object] | str:
+def _load_tool_schema() -> ToolSchema | str:
     if not SCHEMA_PATH.is_file():
         return _schema_error("schema file not found")
     try:
@@ -74,15 +73,13 @@ def _load_tool_schema() -> dict[str, object] | str:
         return _schema_error("schema file is not valid JSON")
     if not isinstance(loaded, dict):
         return _schema_error("schema file is not valid JSON")
-    pattern = loaded.get("properties")
-    name_pattern = pattern.get("name", {}).get("pattern") if isinstance(pattern, dict) else None
+    name_pattern = _schema_node(_schema_node(loaded.get("properties"), "name"), "pattern")
     if not isinstance(name_pattern, str):
         return _schema_error("schema file has no name pattern")
-    defs = loaded.get("$defs")
-    semver = defs.get("semver", {}).get("pattern") if isinstance(defs, dict) else None
+    semver = _schema_node(_schema_node(loaded.get("$defs"), "semver"), "pattern")
     if not isinstance(semver, str) or not semver.startswith("^") or not semver.endswith("$"):
         return _schema_error("schema semver pattern is not anchored")
-    return loaded
+    return ToolSchema(loaded, name_pattern, semver)
 
 
 def _load_manifest(root: Path) -> dict[str, object] | Failure:
@@ -152,7 +149,7 @@ def _version_failures(
     root: Path,
     manifest: dict[str, object],
     tag: str | None,
-    schema: dict[str, object],
+    semver_pattern: str,
 ) -> tuple[Failure, ...]:
     raw_version = manifest.get("version")
     manifest_version = _version_token(raw_version)
@@ -167,10 +164,10 @@ def _version_failures(
                 f"manifest {manifest_version}, pyproject {project_version}",
             ),
         )
-    pattern = _semver_pattern(schema)
-    if re.fullmatch("v" + pattern[1:-1], tag) and manifest_version == project_version == tag[1:]:
+    tag_pattern = "v" + semver_pattern[1:-1]
+    if re.fullmatch(tag_pattern, tag) and manifest_version == project_version == tag[1:]:
         return ()
-    if re.fullmatch("v" + pattern[1:-1], tag):
+    if re.fullmatch(tag_pattern, tag):
         message = f"manifest {manifest_version}, pyproject {project_version}, tag {tag}"
     else:
         message = (
@@ -178,23 +175,6 @@ def _version_failures(
             f"tag {tag} is not v plus a semantic version"
         )
     return (Failure("version", "version", message),)
-
-
-def _semver_pattern(schema: dict[str, object]) -> str:
-    detail = "schema semver pattern is not anchored"
-    defs = _schema_mapping(schema.get("$defs"), detail)
-    semver = _schema_mapping(defs.get("semver"), detail)
-    pattern = _schema_text(semver.get("pattern"), detail)
-    if pattern.startswith("^") and pattern.endswith("$"):
-        return pattern
-    raise RuntimeError(_schema_error(detail))
-
-
-def _name_pattern(schema: dict[str, object]) -> str:
-    detail = "schema file has no name pattern"
-    properties = _schema_mapping(schema.get("properties"), detail)
-    name_schema = _schema_mapping(properties.get("name"), detail)
-    return _schema_text(name_schema.get("pattern"), detail)
 
 
 def _http_uri(value: str) -> bool:
@@ -231,12 +211,7 @@ def _uri_failures(manifest: dict[str, object]) -> tuple[Failure, ...]:
 
 
 def _relative_path(raw: str) -> bool:
-    if "\\" in raw or not raw.startswith("./"):
-        return False
-    path = Path(raw)
-    if path.is_absolute() or raw.startswith("/") or ".." in path.parts:
-        return False
-    return True
+    return "\\" not in raw and raw.startswith("./") and ".." not in Path(raw).parts
 
 
 def _path_item(
@@ -382,22 +357,19 @@ def _readme_failures(root: Path) -> tuple[Failure, ...]:
     return ()
 
 
-def validate(root: Path, tag: str | None) -> tuple[Failure, ...]:
+def validate(root: Path, tag: str | None, schema: ToolSchema) -> tuple[Failure, ...]:
     loaded = _load_manifest(root)
     if isinstance(loaded, Failure):
         return (loaded,)
-    schema = _load_tool_schema()
-    if isinstance(schema, str):
-        raise RuntimeError(schema)
     path_failures, skills = _paths(root, loaded)
     return (
-        _schema_failures(loaded, schema)
+        _schema_failures(loaded, schema.document)
         + _name_failures(loaded)
         + _description_failures(loaded)
         + _uri_failures(loaded)
-        + _version_failures(root, loaded, tag, schema)
+        + _version_failures(root, loaded, tag, schema.semver_pattern)
         + path_failures
-        + _frontmatter_failures(skills, re.compile(_name_pattern(schema)))
+        + _frontmatter_failures(skills, re.compile(schema.name_pattern))
         + _logo_failures(root, loaded)
         + _readme_failures(root)
     )
@@ -406,7 +378,6 @@ def validate(root: Path, tag: str | None) -> tuple[Failure, ...]:
 def _parse(argv: list[str]) -> tuple[str, str | None] | None:
     root: str | None = None
     tag: str | None = None
-    seen_tag = False
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -418,13 +389,12 @@ def _parse(argv: list[str]) -> tuple[str, str | None] | None:
                 root = value
             else:
                 tag = value
-                seen_tag = True
             index += 2
             continue
         return None
     if root is None:
         return None
-    return root, tag if seen_tag else None
+    return root, tag
 
 
 def _dump(failures: tuple[Failure, ...]) -> str:
@@ -448,7 +418,7 @@ def main(argv: list[str]) -> int:
     if isinstance(schema, str):
         sys.stderr.write(schema + "\n")
         return 2
-    failures = validate(root, tag)
+    failures = validate(root, tag, schema)
     sys.stdout.write(_dump(failures))
     if failures:
         return 1

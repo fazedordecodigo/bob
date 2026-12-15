@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import threading
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+
+from helpers import git
 
 from bob_quality.adapters.mutmut import mutmut_stats_key
 from bob_quality.mutate import (
@@ -541,7 +542,7 @@ def _write(root: Path, files: dict[str, str]) -> None:
 def _git_repo(tmp_path: Path, files: dict[str, str]) -> Path:
     repo = tmp_path / "suite"
     repo.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    git(repo, "init", "-q")
     _write(repo, {"src/app/safe.py": ADD_AND_SCALE, **files})
     return repo
 
@@ -605,7 +606,7 @@ def test_other_files_leave_the_fingerprint_alone(tmp_path: Path, name: str) -> N
 
 def test_renaming_or_deleting_a_staged_test_changes_the_fingerprint(tmp_path: Path) -> None:
     repo = _git_repo(tmp_path, {"tests/test_a.py": "A = 1\n"})
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    git(repo, "add", ".")
     staged = suite_fingerprint(repo)
 
     (repo / "tests" / "test_a.py").rename(repo / "tests" / "test_b.py")

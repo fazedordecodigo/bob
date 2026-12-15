@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from helpers import in_both, run_bob
+from helpers import git, in_both, run_bob
 from jsonschema import Draft202012Validator
 
 from bob_quality.adapters.bandit import parse_bandit
@@ -82,23 +82,19 @@ rules:
 """
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
-
-
 def _init(tmp_path: Path, languages: str) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
-    _git(repo, "config", "commit.gpgsign", "false")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
+    git(repo, "config", "commit.gpgsign", "false")
     (repo / "bob.yaml").write_text(
         f"languages: [{languages}]\npaths:\n  include: [src]\n  exclude: [tests]\n"
     )
     (repo / "src").mkdir()
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "base")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "base")
     return repo
 
 
@@ -106,12 +102,12 @@ def _commit(repo: Path, relative: str, content: str, message: str) -> None:
     path = repo / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content)
-    _git(repo, "add", relative)
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", relative)
+    git(repo, "commit", "-m", message)
 
 
 def _on_branch(repo: Path, relative: str, content: str) -> None:
-    _git(repo, "checkout", "-B", "feature")
+    git(repo, "checkout", "-B", "feature")
     _commit(repo, relative, content, "change")
 
 
@@ -416,8 +412,8 @@ def test_error_is_not_an_alias_of_high(tmp_path: Path) -> None:
         "paths:\n  include: [src]\n  exclude: [tests]\n"
         "security:\n  fail_severities: [HIGH, CRITICAL]\n"
     )
-    _git(repo, "add", "bob.yaml")
-    _git(repo, "commit", "-m", "policy")
+    git(repo, "add", "bob.yaml")
+    git(repo, "commit", "-m", "policy")
     _commit(repo, ".semgrep/rules.yml", RULE, "rules")
     _on_branch(repo, "src/app.ts", TS_EVAL)
 
@@ -687,7 +683,9 @@ def test_invalid_semgrep_rules_are_unmeasured(tmp_path: Path) -> None:
     assert result.returncode == 4
     payload, _markdown = _report(repo)
     assert _gate(payload)["status"] == "not_run"
-    assert _gate(payload)["reason"] == "semgrep: exit 7"
+    assert _gate(payload)["reason"].startswith(
+        "semgrep: exit 7: Invalid YAML file .semgrep/rules.yml: while parsing a flow sequence "
+    )
     assert payload["security"] == {"findings": [], "unmeasured": ["semgrep"]}
 
 
@@ -709,7 +707,8 @@ def test_bandit_stdout_outside_the_contract_is_unmeasured(
 
 def test_bandit_exit_outside_measurement_is_unmeasured(tmp_path: Path, monkeypatch) -> None:
     repo = _ready_python(tmp_path)
-    _stub_bandit(monkeypatch, subprocess.CompletedProcess([], 2, stdout="", stderr="usage"))
+    stderr = "usage: bandit\n\nbandit: error: bad -x\n"
+    _stub_bandit(monkeypatch, subprocess.CompletedProcess([], 2, stdout="", stderr=stderr))
 
     result, code, _versions, report = run_security_gate(
         repo, load_config(None, repo), "main", {}
@@ -717,7 +716,10 @@ def test_bandit_exit_outside_measurement_is_unmeasured(tmp_path: Path, monkeypat
 
     assert code == 4
     assert result.status == "not_run"
-    assert in_both(result.reason) == ("bandit: exit 2", "bandit: exit 2")
+    assert in_both(result.reason) == (
+        "bandit: exit 2: bandit: error: bad -x",
+        "bandit: exit 2: bandit: error: bad -x",
+    )
     assert report.unmeasured == ("bandit",)
 
 

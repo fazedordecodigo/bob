@@ -330,8 +330,15 @@ def _invoke(step_id: str, step: Step, ctx: SetupContext) -> StepResult:
     except Exception as exc:
         return StepResult(
             _FAILED,
-            error=msg(_INTERNAL, step=step_id, kind=type(exc).__name__),
+            error=msg(_INTERNAL, step=step_id, kind=_exception_kind(exc)),
         )
+
+
+def _exception_kind(exc: Exception) -> str:
+    detail = str(exc)
+    if not detail:
+        return type(exc).__name__
+    return f"{type(exc).__name__}: {detail}"
 
 
 def _announce(lang: Language, step_id: str, warnings: Sequence[Text]) -> None:

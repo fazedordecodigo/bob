@@ -106,18 +106,6 @@ _PREREQ_CASES = (
     "npm_missing",
     "curl_missing",
 )
-_PROGRESS = (
-    "install: projeto: ok",
-    "install: plataforma: ok",
-    "install: python: ok",
-    "install: node: ok",
-    "install: ferramentas: ok",
-    "install: versão: v9.9.9",
-    "install: download: ok",
-    "install: integridade: ok",
-    "install: pacote: ok",
-    "install: launcher: ok",
-)
 
 
 def _lines(text: str) -> list[str]:

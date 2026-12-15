@@ -207,54 +207,14 @@ def _own_requirements() -> list[str]:
 
 
 def _lines(rows: list[_PinRow]) -> list[Text]:
-    lines: list[Text] = []
-    for row in rows:
-        lines.append(row.line)
-    lines.extend(_install_lines(rows))
-    return lines
+    installs = [row.install for row in rows if row.install]
+    if any(row.npm_missing for row in rows):
+        installs.append(_npm_ci_hint())
+    return [row.line for row in rows] + installs
 
 
 def _verdict(rows: list[_PinRow]) -> int:
-    if _all_ok(rows):
-        return PASSED
-    return CONFIG_OR_TOOL
-
-
-def _all_ok(rows: list[_PinRow]) -> bool:
-    for row in rows:
-        if not row.ok:
-            return False
-    return True
-
-
-def _install_lines(rows: list[_PinRow]) -> list[Text]:
-    installs = _explicit_installs(rows)
-    _append_npm_hint(installs, rows)
-    return installs
-
-
-def _explicit_installs(rows: list[_PinRow]) -> list[Text]:
-    installs: list[Text] = []
-    for row in rows:
-        _append_install(installs, row)
-    return installs
-
-
-def _append_install(installs: list[Text], row: _PinRow) -> None:
-    if row.install:
-        installs.append(row.install)
-
-
-def _append_npm_hint(installs: list[Text], rows: list[_PinRow]) -> None:
-    if _any_npm_missing(rows):
-        installs.append(_npm_ci_hint())
-
-
-def _any_npm_missing(rows: list[_PinRow]) -> bool:
-    for row in rows:
-        if row.npm_missing:
-            return True
-    return False
+    return PASSED if all(row.ok for row in rows) else CONFIG_OR_TOOL
 
 
 def _assess(pin: Pin, expected: _Expected) -> _PinRow:

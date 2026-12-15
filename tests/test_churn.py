@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
 
-from helpers import init_python_repo, run_bob
+from helpers import git, init_python_repo, run_bob
 
 from bob_quality.check import run_check
 from bob_quality.churn import (
@@ -469,7 +468,7 @@ def test_gates_churn_stays_a_missing_gate(tmp_path: Path) -> None:
 def test_relative_is_changed_lines_over_file_size(tmp_path: Path) -> None:
     repo = tmp_path / "ratio"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
+    git(repo, "init", "-b", "main")
     _commit(
         repo,
         "src/quarter.py",
@@ -488,9 +487,9 @@ def test_relative_is_changed_lines_over_file_size(tmp_path: Path) -> None:
     _commit(repo, "src/accent.py", "café\nline\n", "accent", _stamp("2020-01-15", "12:30:00"))
     binary = repo / "src/binary.bin"
     binary.write_bytes(b"\xff\xfe")
-    _git(repo, "add", "src/binary.bin")
-    _git(repo, "commit", "-m", "binary", when=_stamp("2020-01-15", "13:00:00"))
-    tip = _git(repo, "rev-parse", "HEAD")
+    git(repo, "add", "src/binary.bin")
+    git(repo, "commit", "-m", "binary", env_extra=_author(_stamp("2020-01-15", "13:00:00")))
+    tip = git(repo, "rev-parse", "HEAD")
     changed = _metric("src/quarter.py", "kept", 1, 5, True)
 
     section = measure_churn(
@@ -557,12 +556,7 @@ def test_a_shallow_clone_or_a_git_log_error_keeps_the_exit(
     ]
 
     shallow = tmp_path / "shallow"
-    subprocess.run(
-        ["git", "clone", "--depth", "1", "--branch", "work", str(repo), str(shallow)],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    git(tmp_path, "clone", "--depth", "1", "--branch", "work", str(repo), str(shallow))
     full_tip = run_check(repo, base=tip, gates=["nope"], reproduce="bob check")
     shallow_exit = run_check(shallow, base="HEAD", gates=["nope"], reproduce="bob check")
     shallow_payload = json.loads((shallow / ".bob" / "report.json").read_text())
@@ -636,52 +630,43 @@ def _stamp(day: str, clock: str) -> str:
     return f"{int(parsed.timestamp())} -0300"
 
 
-def _git(repo: Path, *args: str, when: str | None = None) -> str:
-    env = os.environ.copy()
-    env["GIT_AUTHOR_NAME"] = "bob-test"
-    env["GIT_AUTHOR_EMAIL"] = "bob-test@example.com"
-    env["GIT_COMMITTER_NAME"] = "bob-test"
-    env["GIT_COMMITTER_EMAIL"] = "bob-test@example.com"
-    if when is not None:
-        env["GIT_AUTHOR_DATE"] = when
-        env["GIT_COMMITTER_DATE"] = when
-    completed = subprocess.run(
-        ["git", *args],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    return completed.stdout.strip()
+def _author(when: str) -> dict[str, str]:
+    return {
+        "GIT_AUTHOR_NAME": "bob-test",
+        "GIT_AUTHOR_EMAIL": "bob-test@example.com",
+        "GIT_COMMITTER_NAME": "bob-test",
+        "GIT_COMMITTER_EMAIL": "bob-test@example.com",
+        "GIT_AUTHOR_DATE": when,
+        "GIT_COMMITTER_DATE": when,
+    }
 
 
 def _commit(repo: Path, path: str, text: str, message: str, when: str) -> None:
     file = repo / path
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(text)
-    _git(repo, "add", path)
-    _git(repo, "commit", "-m", message, when=when)
+    git(repo, "add", path)
+    git(repo, "commit", "-m", message, env_extra=_author(when))
 
 
 def _boundary(tmp_path: Path) -> tuple[Path, str]:
     repo = tmp_path / "boundary"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
+    git(repo, "init", "-b", "main")
     _commit(repo, "README", "base\n", "base", _stamp("2026-07-01", "00:00:00"))
-    _git(repo, "checkout", "-b", "work")
+    git(repo, "checkout", "-b", "work")
     _commit(repo, "src/a.py", "before\n", "before", _stamp("2026-07-14", "23:59:59"))
     _commit(repo, "src/a.py", "start\n", "start", _stamp("2026-07-15", "00:00:00"))
     _commit(repo, "src/a.py", "endsec\n", "endsec", _stamp("2026-10-12", "23:59:59"))
     _commit(repo, "src/a.py", "next\n", "next", _stamp("2026-10-13", "00:00:00"))
     _commit(repo, "src/a.py", "head\n", "head", _stamp("2026-10-12", "12:00:00"))
-    return repo, _git(repo, "rev-parse", "HEAD")
+    return repo, git(repo, "rev-parse", "HEAD")
 
 
 def _tree(tmp_path: Path) -> tuple[Path, str]:
     repo = tmp_path / "tree"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
+    git(repo, "init", "-b", "main")
     for path, text in (
         ("a.py", "root\n"),
         ("src/a.py", "a\n"),
@@ -692,7 +677,7 @@ def _tree(tmp_path: Path) -> tuple[Path, str]:
         file = repo / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
-        _git(repo, "add", path)
-    _git(repo, "commit", "-m", "files", when=_stamp("2020-01-15", "10:00:00"))
+        git(repo, "add", path)
+    git(repo, "commit", "-m", "files", env_extra=_author(_stamp("2020-01-15", "10:00:00")))
     _commit(repo, "src/b.py", "b again\n", "b again", _stamp("2020-01-15", "18:00:00"))
-    return repo, _git(repo, "rev-parse", "HEAD")
+    return repo, git(repo, "rev-parse", "HEAD")

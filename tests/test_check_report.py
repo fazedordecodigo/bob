@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from datetime import date
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
+
+from helpers import git
 
 from bob_quality.check import _Measured, _assemble, run_check
 from bob_quality.churn import ChurnMeasured, ChurnWindow, FileChurn, Hotspot
@@ -137,7 +138,7 @@ def test_a_missing_coverage_file_stays_a_tool_failure(tmp_path: Path) -> None:
         {
             "name": "crap",
             "status": "not_run",
-            "reason": "coverage.py: No data to report.\n",
+            "reason": "coverage.py: coverage json exited 1: No data to report.",
         }
     ]
 
@@ -145,13 +146,13 @@ def test_a_missing_coverage_file_stays_a_tool_failure(tmp_path: Path) -> None:
 def test_a_repo_without_code_skips_crap_and_coverage_and_exits_0(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
     _write(repo, "README.md", "# leia\n")
     _write(repo, "bob.yaml", 'paths:\n  include: ["."]\n')
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "base")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "base")
 
     assert run_check(repo, base="HEAD", gates=["crap", "coverage"]) == 0
 
@@ -188,7 +189,7 @@ def test_a_missing_coverage_file_keeps_the_coverage_gate_a_tool_failure(
     gate = _payload(repo)["gates"][0]
     assert gate["name"] == "coverage"
     assert gate["status"] == "not_run"
-    assert gate["reason"].strip() == "No data to report."
+    assert gate["reason"] == "coverage xml exited 1: No data to report."
 
 
 def test_missing_config_keeps_the_requested_base_and_command(tmp_path: Path) -> None:
@@ -571,32 +572,21 @@ def _payload(repo: Path) -> dict[str, object]:
 def _function_repo(tmp_path: Path) -> tuple[Path, str, str]:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
     _write(repo, "src/old.py", "def old():\n    return 1\n")
     _write(repo, "src/new.py", "def fresh():\n    return 1\n")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "base")
-    base = _git(repo, "rev-parse", "HEAD")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "base")
+    base = git(repo, "rev-parse", "HEAD")
     _write(repo, "src/new.py", "def fresh():\n    return 2\n")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "change")
-    return repo, base, _git(repo, "rev-parse", "HEAD")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "change")
+    return repo, base, git(repo, "rev-parse", "HEAD")
 
 
 def _write(repo: Path, path: str, text: str) -> None:
     file = repo / path
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(text)
-
-
-def _git(repo: Path, *args: str) -> str:
-    completed = subprocess.run(
-        ["git", *args],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return completed.stdout.strip()

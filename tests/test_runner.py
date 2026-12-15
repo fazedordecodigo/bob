@@ -6,7 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from bob_quality.adapters.runner import ProcessExit, ProcessFault, default_runner
+from bob_quality.adapters.runner import (
+    ProcessExit,
+    ProcessFault,
+    default_runner,
+    is_int,
+    optional_int,
+    tool_version,
+)
 from bob_quality.messages import msg
 
 
@@ -62,3 +69,25 @@ def test_default_runner_does_not_read_the_caller_stdin(tmp_path: Path) -> None:
         os.close(saved)
 
     assert result == ProcessExit(0, "", "")
+
+
+def test_is_int_rejects_a_bool_and_a_float() -> None:
+    assert is_int(1) is True
+    assert is_int(True) is False
+    assert is_int(1.0) is False
+    assert optional_int(3) == 3
+    assert optional_int(False) is None
+    assert optional_int("3") is None
+
+
+def test_tool_version_reads_the_banner_or_falls_back_to_unknown(tmp_path: Path) -> None:
+    calls: list[tuple[list[str], Path, int]] = []
+
+    def banner(args: list[str], cwd: Path, timeout: int) -> ProcessExit:
+        calls.append((args, cwd, timeout))
+        return ProcessExit(0, "", "tool 1.2.3\n")
+
+    assert tool_version(["tool", "--version"], tmp_path, 7, banner) == "1.2.3"
+    assert calls == [(["tool", "--version"], tmp_path, 7)]
+    missing = ProcessFault(msg("tool.missing", tool="tool"))
+    assert tool_version(["tool"], tmp_path, 7, lambda *_: missing) == "unknown"

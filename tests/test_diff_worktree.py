@@ -7,7 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from bob_quality.diff import GitError, changed_lines, verify_base, worktree_lines
+from bob_quality import diff
+from bob_quality.diff import (
+    GitError,
+    _pathspec_batches,
+    changed_lines,
+    current_commit,
+    verify_base,
+    worktree_lines,
+)
 from bob_quality.messages import reason, render
 from helpers import commit_on_branch, commit_on_main, init_python_repo
 
@@ -175,9 +183,74 @@ def test_a_branch_file_deleted_locally_leaves_the_scope(tmp_path: Path) -> None:
     assert _projected(repo) == set()
 
 
-def test_outside_a_repository_the_projection_fails_with_the_git_command(tmp_path: Path) -> None:
-    with pytest.raises(GitError, match="'diff'"):
+def test_outside_a_repository_the_projection_fails_with_the_git_stderr(tmp_path: Path) -> None:
+    with pytest.raises(GitError) as caught:
         worktree_lines(tmp_path, {FILE: {1}})
+
+    text = render(reason(caught.value), "en")
+    assert text.startswith("git diff failed: ")
+    assert "not a git repository" in text.lower()
+    assert text.endswith(" (exit 129)")
+
+
+def test_a_missing_base_fails_before_the_diff_runs(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+
+    with pytest.raises(GitError) as caught:
+        changed_lines(repo, "origin/missing")
+
+    assert render(reason(caught.value), "en") == "base is not a commit: origin/missing"
+
+
+def test_a_failed_git_command_keeps_the_git_stderr_and_exit(tmp_path: Path) -> None:
+    outside = tmp_path / "not-a-repo"
+    outside.mkdir()
+
+    with pytest.raises(GitError) as caught:
+        current_commit(outside)
+
+    assert render(reason(caught.value), "pt-BR").startswith("git rev-parse falhou: fatal: ")
+    assert render(reason(caught.value), "en").endswith(" (exit 128)")
+
+
+def test_without_git_the_diff_fails_as_a_missing_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    with pytest.raises(GitError) as caught:
+        current_commit(tmp_path)
+
+    assert render(reason(caught.value), "en") == "missing tool: git"
+
+
+def test_without_git_the_projection_fails_as_a_missing_tool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    with pytest.raises(GitError) as caught:
+        worktree_lines(tmp_path, {FILE: {1}})
+
+    assert render(reason(caught.value), "en") == "missing tool: git"
+
+
+@pytest.mark.parametrize(
+    ("stderr", "stdout", "detail"),
+    [
+        (b"fatal: bad \xff\n", None, "fatal: bad \ufffd"),
+        ("", "fatal: on stdout\n", "fatal: on stdout"),
+        (None, None, "Command '['git', 'show']' returned non-zero exit status 2."),
+    ],
+)
+def test_a_git_failure_keeps_its_output_and_exit(
+    stderr: str | bytes | None, stdout: str | None, detail: str
+) -> None:
+    failure = subprocess.CalledProcessError(2, ["git", "show"], output=stdout, stderr=stderr)
+
+    error = diff._command_failed(("show", "HEAD"), failure)
+
+    assert render(reason(error), "en") == f"git show failed: {detail} (exit 2)"
 
 
 def test_a_last_line_that_only_gains_its_newline_keeps_its_own_line(tmp_path: Path) -> None:
@@ -373,3 +446,74 @@ def test_changed_lines_puts_the_base_after_end_of_options(
     ]
     assert calls[2][-2:] == ("--end-of-options", "c0ffee...HEAD")
     assert len(calls) == 3
+
+
+def _edit_several(tmp_path: Path, files: list[str]) -> Path:
+    repo = init_python_repo(tmp_path / "repo")
+    for index, file in enumerate(files):
+        commit_on_branch(repo, "work", file, f"-- {index}\na = {index}\n", file)
+        (repo / file).write_text(f"# note\n# more\na = {index}\n")
+    return repo
+
+
+def test_every_locally_edited_file_comes_from_one_git_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = ["src/app/a b.py", "src/app/caf\u00e9.py", 'src/app/q"t.py', "src/app/t\tb.py", FILE]
+    repo = _edit_several(tmp_path, files)
+    lines = {file: {1, 2} for file in files}
+    calls: list[list[str]] = []
+    run = subprocess.run
+
+    def counting(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(argv)
+        return run(argv, **kwargs)  # type: ignore[call-overload,no-any-return]
+
+    monkeypatch.setattr(subprocess, "run", counting)
+
+    assert worktree_lines(repo, lines) == {file: {1, 2, 3} for file in files}
+    assert len(calls) == 2
+    assert calls[1][-len(files) - 1 :] == ["--", *sorted(files)]
+
+
+def test_the_pathspecs_split_into_batches_that_fit_the_command_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = [f"src/app/m{index}.py" for index in range(5)]
+    repo = _edit_several(tmp_path, files)
+    lines = changed_lines(repo, "main")
+    monkeypatch.setattr("bob_quality.diff._PATHSPEC_BUDGET", 40)
+
+    assert worktree_lines(repo, lines) == {file: {1, 2, 3} for file in files}
+
+
+def test_a_batch_takes_paths_until_their_length_reaches_the_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("bob_quality.diff._PATHSPEC_BUDGET", 10)
+
+    assert _pathspec_batches(["aaaa", "bbbb", "c", "dddddddd"]) == [
+        ["aaaa", "bbbb"],
+        ["c"],
+        ["dddddddd"],
+    ]
+    assert _pathspec_batches([]) == []
+
+
+def test_a_binary_file_edited_locally_keeps_its_lines(tmp_path: Path) -> None:
+    repo = _branch(tmp_path, None, "a = 1\n", "# note\na = 1\n")
+    binary = "src/app/blob.bin"
+    commit_on_branch(repo, "work", binary, "x", "blob")
+    (repo / binary).write_bytes(b"\0\1\2")
+
+    assert worktree_lines(repo, {binary: {1}, FILE: {1}}) == {binary: {1}, FILE: {2}}
+
+
+def test_a_file_added_locally_is_read_from_its_new_side(tmp_path: Path) -> None:
+    repo = _branch(tmp_path, None, "a = 1\n", "a = 1\n")
+    subprocess.run(["git", "rm", "-q", FILE], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "drop"], cwd=repo, check=True)
+    (repo / FILE).write_text("a = 1\nb = 2\n")
+    subprocess.run(["git", "add", FILE], cwd=repo, check=True)
+
+    assert worktree_lines(repo, {FILE: {1}}) == {FILE: {3}}

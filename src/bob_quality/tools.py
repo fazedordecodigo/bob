@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import re
 import signal
@@ -12,8 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from bob_quality.exit_codes import pytest_passed
-from bob_quality.messages import msg
+from bob_quality.messages import Text, msg
 
 
 class ToolError(Exception):
@@ -147,28 +147,34 @@ def run_lizard_csv(
     return _run(args, cwd)
 
 
+_LIZARD_FILES = (
+    "import json, sys, lizard\n"
+    "paths, exclude, languages = json.loads(sys.argv[1])\n"
+    "print(json.dumps(list(lizard.get_all_source_files(paths, exclude, languages))))\n"
+)
+
+
+def lizard_source_files(
+    cwd: Path,
+    include: Sequence[str],
+    exclude: Sequence[str],
+    language: str = "python",
+) -> list[str]:
+    """Os arquivos que `run_lizard_csv` mediria, na mesma ordem, sem tokenizar nenhum."""
+    patterns = [f"{pattern}/*" for pattern in exclude]
+    selection = json.dumps([list(include) or ["."], patterns, [language]])
+    raw = _run([sys.executable, "-c", _LIZARD_FILES, selection], cwd)
+    try:
+        listed = json.loads(raw)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
+    return [str(item) for item in listed]
+
+
 @dataclass(frozen=True)
 class PythonStarted:
     pytest_code: int | None
     rc: Path
-
-
-def run_coverage(
-    cwd: Path,
-    include: list[str],
-    json_path: Path,
-    coverage_file: Path | None,
-) -> int | None:
-    """Roda pytest sob coverage e grava JSON. Devolve o exit code do pytest.
-
-    Se `coverage_file` já existe, só exporta JSON a partir dele e devolve None,
-    porque nenhum pytest rodou.
-    """
-    started = start_python_coverage(cwd, include, json_path.parent, coverage_file)
-    if started.pytest_code is not None and not pytest_passed(started.pytest_code):
-        return started.pytest_code
-    export_coverage_json(cwd, started, json_path)
-    return started.pytest_code
 
 
 def start_python_coverage(
@@ -256,5 +262,36 @@ def _run(
     except FileNotFoundError as exc:
         raise ToolError(msg("tool.missing", tool=args[0])) from exc
     except subprocess.CalledProcessError as exc:
-        raise ToolError(exc.stderr or exc.stdout or str(exc)) from exc
+        failed = msg(
+            "tool.failed",
+            tool=_command_label(args),
+            code=exc.returncode,
+            detail=_failure_detail(exc.stderr or exc.stdout or ""),
+        )
+        raise ToolError(failed) from exc
     return completed.stdout + completed.stderr
+
+
+_DETAIL_LIMIT = 400
+
+
+def _command_label(args: Sequence[str]) -> str:
+    """`python -m coverage json ...` vira `coverage json`; o resto cita o executável."""
+    if len(args) >= 3 and args[1] == "-m":
+        head = [args[2]]
+        rest = args[3:]
+    else:
+        head = [Path(args[0]).name]
+        rest = args[1:]
+    if rest and not rest[0].startswith("-"):
+        head.append(rest[0])
+    return " ".join(head)
+
+
+def _failure_detail(output: str) -> Text:
+    compact = " ".join(output.split())
+    if not compact:
+        return msg("tool.no_output")
+    if len(compact) > _DETAIL_LIMIT:
+        return "…" + compact[-_DETAIL_LIMIT:]
+    return compact

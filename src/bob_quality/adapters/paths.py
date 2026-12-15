@@ -17,6 +17,20 @@ def repo_relative(filename: str, root: Path) -> str | None:
     return _plain(relative.as_posix())
 
 
+def resolved_repo_relative(cwd: Path, raw: str) -> str | None:
+    root = cwd.resolve()
+    path = Path(raw)
+    if path.is_absolute():
+        candidate = path
+    else:
+        candidate = root / path
+    try:
+        relative = candidate.resolve().relative_to(root)
+    except ValueError:
+        return None
+    return _plain(relative.as_posix())
+
+
 def _plain(text: str) -> str | None:
     if text == ".":
         return None

@@ -17,6 +17,14 @@ _SPINNER_LINE = re.compile(rf"^[{_SPINNER_CHAR}]\s")
 _TRACEBACK = "Traceback (most recent call last):\n"
 _EXCEPTION_LINE = re.compile(r"^\S.*", re.MULTILINE)
 
+_BASELINE_TIMEOUT_SECONDS = 900
+_QUERY_TIMEOUT_SECONDS = 180
+# A coleta de stats neste repo sozinha passa de 180s. O limite continua existindo.
+_RUN_TIMEOUT_SECONDS = 1800
+
+
+_BASELINE_TIMEOUT_SECONDS = 900
+
 
 def pytest_exit_code(cwd: Path) -> int:
     """Roda a suíte uma vez. Devolve o exit code do pytest, sem transformar falha em erro de ferramenta."""
@@ -26,10 +34,10 @@ def pytest_exit_code(cwd: Path) -> int:
             [sys.executable, "-m", "pytest", "-q"],
             cwd,
             env,
-            timeout=900,
+            timeout=_BASELINE_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as exc:
-        raise ToolError(msg("mutmut.baseline_timeout")) from exc
+        raise ToolError(msg("mutmut.baseline_timeout", seconds=_BASELINE_TIMEOUT_SECONDS)) from exc
     return completed.returncode
 
 
@@ -39,10 +47,6 @@ def mutmut_version() -> str:
     if not match:
         raise ToolError(msg("mutmut.unreadable_version", raw=raw.strip()))
     return match.group(1)
-
-
-# A coleta de stats neste repo sozinha passa de 180s. O limite continua existindo.
-_RUN_TIMEOUT_SECONDS = 1800
 
 
 def run_mutmut(cwd: Path, patterns: list[str], max_workers: int | None) -> None:
@@ -68,14 +72,15 @@ def _clean_env() -> dict[str, str]:
     return env
 
 
-def _invoke(args: list[str], cwd: Path | None, timeout: int = 180) -> str:
+def _invoke(args: list[str], cwd: Path | None, timeout: int = _QUERY_TIMEOUT_SECONDS) -> str:
     env = _clean_env()
     try:
         completed = run_suite(args, cwd, env, timeout=timeout)
     except FileNotFoundError as exc:
         raise ToolError(msg("tool.missing", tool=args[0])) from exc
     except subprocess.TimeoutExpired as exc:
-        raise ToolError(msg("mutmut.timeout")) from exc
+        command = " ".join(args[2:4])
+        raise ToolError(msg("mutmut.timeout", command=command, seconds=timeout)) from exc
     if completed.returncode != 0:
         output = f"{completed.stdout}\n{completed.stderr}"
         detail = _final_exception(output) or failure_text(completed.stdout, completed.stderr)

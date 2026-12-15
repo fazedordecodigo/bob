@@ -1379,7 +1379,7 @@ def test_both_mutation_returns_hand_the_diff_to_finish(
         return _outcome(0, status="passed", versions=versions, waivers=rows)
 
     cache = mutate._Cache(tmp_path / "cache.json", {})
-    monkeypatch.setattr(mutate, "_finish", finish)
+    monkeypatch.setattr(mutate, "finish_outcome", finish)
     monkeypatch.setattr(mutate, "_write_cache", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(mutate, "_cache_body", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(mutate, "_baseline_outcome", lambda *_args, **_kwargs: None)
@@ -1403,11 +1403,13 @@ def test_both_mutation_returns_hand_the_diff_to_finish(
     monkeypatch.setattr(
         mutate, "_prepare_mutation", lambda *_args, **_kwargs: (versions, [], rows, cache, busy)
     )
-    monkeypatch.setattr(mutate, "_collect_fresh", lambda *_args, **_kwargs: [fresh])
+    monkeypatch.setattr(mutate, "_collect_fresh", lambda *_args, **_kwargs: ([fresh], ["id9"]))
 
     mutate.run_mutation_gate(tmp_path, Config(), diff, tmp_path)
 
-    assert seen[-1] == ([fresh, reused], diff, fresh_labels, reused_labels, versions, rows)
+    assert seen[-1] == (
+        [fresh, reused], diff, fresh_labels, reused_labels, versions, rows, ["id9"]
+    )
 
 
 def test_an_empty_typescript_diff_still_receives_the_line_map(
@@ -1422,7 +1424,7 @@ def test_an_empty_typescript_diff_still_receives_the_line_map(
         seen.append(args)
         return _passed()
 
-    monkeypatch.setattr(stryker_gate, "_finish", finish)
+    monkeypatch.setattr(stryker_gate, "finish_outcome", finish)
     monkeypatch.setattr(stryker_gate, "_changed_spans", lambda *_args, **_kwargs: [])
 
     stryker_gate._with_spans(
@@ -1511,20 +1513,27 @@ def test_report_retry_passes_the_diff_on_both_reads(
     incremental.write_text("{}\n")
     seen: list[tuple[object, ...]] = []
 
-    def read(*args: object) -> MutationOutcome | None:
+    def read(
+        *args: object,
+    ) -> tuple[MutationOutcome | None, subprocess.CompletedProcess[str]]:
         seen.append(args)
+        completed = subprocess.CompletedProcess(["npx"], 1, "", "")
         if len(seen) == 1:
-            return None
-        return _passed()
+            return None, completed
+        return _passed(), completed
 
     monkeypatch.setattr(stryker_gate, "_read_report", read)
 
+    waivers: list[Waiver] = []
+
     stryker_gate._report_or_retry(
-        tmp_path, report, incremental, ["npx"], [span], diff, _VERSIONS, [_WAIVER], []
+        tmp_path, report, incremental, ["npx"], [span], diff, _VERSIONS, [_WAIVER], waivers
     )
 
     assert seen[0][4] is diff
     assert seen[1][4] is diff
+    assert seen[0][7] is waivers
+    assert seen[1][7] is waivers
 
 
 def test_read_report_passes_the_diff_into_from_report(
@@ -1568,10 +1577,36 @@ def test_from_report_passes_the_diff_into_finish(
         seen.append(args)
         return _passed()
 
-    monkeypatch.setattr(stryker_gate, "_finish", finish)
+    monkeypatch.setattr(stryker_gate, "finish_outcome", finish)
 
     stryker_gate._from_report(report, [span], diff, _VERSIONS, [_WAIVER], [])
 
     assert seen[-1][1] is diff
     assert seen[-1][2] == ["src/safe.ts::add"]
     assert seen[-1][5] == [_WAIVER]
+
+
+def test_show_notes_survive_the_merge_and_the_typescript_skip() -> None:
+    from dataclasses import replace
+
+    from bob_quality.mutate import _show_notes
+    from bob_quality.mutate_gate import _merge
+
+    notes = _show_notes(["m_1", "m_2"])
+    python = replace(
+        _outcome(0, status="passed", summary={"remutated": [], "reused": []}),
+        notes=notes,
+    )
+    python = replace(python, result=GateResult("mutate", "passed", notes[0]))
+    typescript = _outcome(0, status="passed", summary={"remutated": [], "reused": []})
+    skip = msg("npm.deps_missing", hint="npm ci")
+
+    merged = _merge(python, typescript, None)
+    skipped = _merge(python, None, skip)
+
+    shown = "mutmut show failed for 2 mutants (first: m_1); file, line and operator unavailable"
+    assert merged.result.status == "passed"
+    assert in_both(merged.result.reason)[0] == shown
+    assert merged.notes == notes
+    assert skipped.result.status == "warn"
+    assert in_both(skipped.result.reason)[0].startswith(f"{shown}; ")

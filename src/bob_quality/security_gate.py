@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -39,6 +41,7 @@ from bob_quality.security_scanners import (
 from bob_quality.waivers import Waiver, WaiverError, load_waivers
 
 _SCAN_TIMEOUT = 180
+_SCAN_DETAIL_LIMIT = 400
 _PARSE_ERRORS = (BanditParseError, SemgrepParseError)
 
 
@@ -56,6 +59,7 @@ _JUDGED: tuple[_JudgedRow, ...] = (
     _JudgedRow(OffDiff, "passed", 0),
 )
 _RANK = {row.kind: row.rank for row in _JUDGED}
+_STATUS_BY_RANK = {row.rank: row.status for row in _JUDGED}
 
 
 @dataclass(frozen=True)
@@ -119,16 +123,9 @@ def security_verdict(judged: tuple[Judged, ...]) -> tuple[GateResult, int]:
     if not judged:
         return GateResult("security", "passed"), PASSED
     worst = max(_RANK[type(item)] for item in judged)
-    status = _status(worst)
+    status = _STATUS_BY_RANK[worst]
     exit_code = GATE_FAILED if status == "failed" else PASSED
     return GateResult("security", status, _verdict_reason(judged, status)), exit_code
-
-
-def _status(rank: int) -> GateStatus:
-    for row in _JUDGED:
-        if row.rank == rank:
-            return row.status
-    raise KeyError(rank)
 
 
 def _verdict_reason(judged: tuple[Judged, ...], status: GateStatus) -> Text | None:
@@ -261,7 +258,7 @@ def _scan_at(root: Path, config: Config, row: Scanner, baseline: str) -> Measure
     if completed.returncode not in row.measurement_exits:
         return Unmeasured(
             row.tool,
-            msg("tool.detail", tool=row.tool, detail=f"exit {completed.returncode}"),
+            msg("tool.detail", tool=row.tool, detail=_scan_exit_detail(completed, root)),
         )
     try:
         findings = row.parse(completed.stdout, root)
@@ -271,12 +268,9 @@ def _scan_at(root: Path, config: Config, row: Scanner, baseline: str) -> Measure
 
 
 def _rules_ready(directory: Path) -> bool:
-    if not directory.is_dir():
-        return False
-    for path in directory.rglob("*"):
-        if path.is_file() and path.suffix in {".yml", ".yaml"}:
-            return True
-    return False
+    return directory.is_dir() and any(
+        path.is_file() and path.suffix in {".yml", ".yaml"} for path in directory.rglob("*")
+    )
 
 
 def _blocked(root: Path, row: Scanner, targets: tuple[str, ...]) -> Text | None:
@@ -400,8 +394,35 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _last_line(text: str) -> str:
+    lines = text.strip().splitlines()
+    return lines[-1].strip() if lines else ""
+
+
 def _git_detail(completed: subprocess.CompletedProcess[str]) -> str:
-    text = (completed.stderr or completed.stdout).strip()
-    if text:
-        return text.splitlines()[-1]
-    return f"exit {completed.returncode}"
+    return _last_line(completed.stderr or completed.stdout) or f"exit {completed.returncode}"
+
+
+def _scan_exit_detail(completed: subprocess.CompletedProcess[str], root: Path) -> str:
+    detail = f"exit {completed.returncode}"
+    cause = _scanner_error(completed.stdout) or _last_line(completed.stderr or "")
+    cause = cause.replace(f"{root}{os.sep}", "")
+    if not cause:
+        return detail
+    if len(cause) > _SCAN_DETAIL_LIMIT:
+        cause = cause[:_SCAN_DETAIL_LIMIT] + "…"
+    return f"{detail}: {cause}"
+
+
+def _scanner_error(stdout: str | None) -> str:
+    """Primeiro item de `errors` do JSON do scanner; o stderr do semgrep só traz o log do uvx."""
+    try:
+        payload = json.loads(stdout)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return ""
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    first = errors[0] if isinstance(errors, list) and errors else None
+    if not isinstance(first, dict):
+        return ""
+    text = first.get("message") or first.get("reason")
+    return " ".join(text.split()) if isinstance(text, str) else ""

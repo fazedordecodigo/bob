@@ -63,3 +63,15 @@ waivers:
   reason: get com ALSO_COPY; o ConfigParser passa o nome da opção para minúsculas.
   author: Cursor Agent
   date: '2026-10-11'
+- id: 'src/bob_quality/mutate.py::_readable_cache::return suite, _CacheView({}, False) -> return suite, _CacheView({}, None)'
+  reason: com o fingerprint quebrado o gate sai pelo erro; da view só se lê held, nunca may_reuse.
+  author: Devin
+  date: '2026-12-10'
+- id: 'src/bob_quality/mutate.py::_readable_cache::return suite, _CacheView({}, False) -> return suite, _CacheView({}, True)'
+  reason: com o fingerprint quebrado o gate sai pelo erro; da view só se lê held, nunca may_reuse.
+  author: Devin
+  date: '2026-12-10'
+- id: 'src/bob_quality/mutate.py::_wanted_files::return frozenset(diff_lines) | {key.rpartition("::")[0] for key in view.held} -> return frozenset(diff_lines) | {key.partition("::")[0] for key in view.held}'
+  reason: o qualname usa ponto entre classe e método, então a chave tem um só "::" e partition dá o mesmo arquivo.
+  author: Devin
+  date: '2026-12-10'
