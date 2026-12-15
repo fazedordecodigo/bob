@@ -8,11 +8,16 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-from bob_quality.adapters.knip import KnipParseError, typescript_symbols
+from bob_quality.adapters.knip import (
+    KnipParseError,
+    knip_command,
+    knip_version,
+    typescript_symbols,
+)
 from bob_quality.adapters.vulture import VultureParseError, python_symbols
 from bob_quality.config import Config
 from bob_quality.diff import line_is_changed
-from bob_quality.messages import Text, msg, reason
+from bob_quality.messages import Text, joined, msg, reason
 from bob_quality.models import (
     DeadSection,
     DeadSymbol,
@@ -21,11 +26,13 @@ from bob_quality.models import (
     PythonDead,
     TypeScriptDead,
 )
-from bob_quality.npm_tools import installed_npm_version, node_missing_message, npm_prefix
+from bob_quality.npm_tools import node_missing_message, npm_prefix
 from bob_quality.tools import ToolError, spawn_clean
 from bob_quality.waivers import Waiver, load_waivers
 
 DeadStatus = Literal["passed", "warn", "not_run"]
+
+_STDERR_LIMIT = 300
 
 
 @dataclass(frozen=True)
@@ -90,7 +97,7 @@ def settle(
 ) -> WarningOnly:
     dark = _dark_reasons(python, typescript)
     if not _any_measured(python, typescript):
-        why = _joined(dark) if dark else msg("dead.no_language")
+        why = joined(dark) if dark else msg("dead.no_language")
         return WarningOnly("not_run", why, DeadSection(), ())
     rows = _ledger(python, typescript, changed, config, waivers)
     versions = _versions(python, typescript)
@@ -99,11 +106,11 @@ def settle(
         key = "dead.one" if unwaived == 1 else "dead.many"
         return WarningOnly(
             "warn",
-            _joined((msg(key, count=unwaived), *dark)),
+            joined((msg(key, count=unwaived), *dark)),
             DeadSection(rows),
             versions,
         )
-    return WarningOnly("passed", _joined(dark) if dark else None, DeadSection(rows), versions)
+    return WarningOnly("passed", joined(dark) if dark else None, DeadSection(rows), versions)
 
 
 def vulture_command(config: Config, include: Sequence[str]) -> list[str]:
@@ -111,19 +118,6 @@ def vulture_command(config: Config, include: Sequence[str]) -> list[str]:
     if config.dead_code_min_confidence is not None:
         command.extend(["--min-confidence", str(config.dead_code_min_confidence)])
     return command
-
-
-def knip_command(prefix: Path) -> list[str]:
-    return [
-        "npx",
-        "--no-install",
-        "--prefix",
-        str(prefix),
-        "knip",
-        "--reporter",
-        "json",
-        "--no-progress",
-    ]
 
 
 def run_dead_code_gate(
@@ -184,8 +178,16 @@ def _vulture_half(
     if completed.returncode == 0 and completed.stdout.strip() == "":
         return MeasuredPython((), version)
     if completed.returncode != 3:
-        return Dark(msg("dead.unreadable", tool="vulture"))
+        return Dark(_tool_exit("vulture", completed))
     return _parsed_vulture(completed.stdout, cwd, version)
+
+
+def _tool_exit(tool: str, completed: subprocess.CompletedProcess[str]) -> Text:
+    detail = f"exit {completed.returncode}"
+    lines = (completed.stderr or "").strip().splitlines()
+    if lines:
+        detail = f"{detail}: {lines[0].strip()[:_STDERR_LIMIT]}"
+    return msg("tool.detail", tool=tool, detail=detail)
 
 
 def _parsed_vulture(stdout: str, cwd: Path, version: str) -> MeasuredPython | Dark:
@@ -212,12 +214,12 @@ def _knip_half(
     completed: subprocess.CompletedProcess[str], cwd: Path, prefix: Path
 ) -> MeasuredTypeScript | Dark:
     if completed.returncode not in {0, 1} or completed.stdout.strip() == "":
-        return Dark(msg("dead.unreadable", tool="knip"))
+        return Dark(_tool_exit("knip", completed))
     parsed = _parsed_knip(completed.stdout, cwd)
     if isinstance(parsed, Dark):
         return parsed
     try:
-        version = installed_npm_version(prefix, "knip")
+        version = knip_version(prefix)
     except ToolError as exc:
         return Dark(reason(exc))
     return MeasuredTypeScript(parsed, version)
@@ -266,13 +268,6 @@ def _versions(
     if isinstance(typescript, MeasuredTypeScript):
         versions.append(("knip", typescript.version))
     return tuple(versions)
-
-
-def _joined(parts: Sequence[Text]) -> Text:
-    joined = parts[0]
-    for part in parts[1:]:
-        joined = msg("probe.joined", first=joined, second=part)
-    return joined
 
 
 def _ledger(

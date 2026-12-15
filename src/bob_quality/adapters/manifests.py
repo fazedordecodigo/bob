@@ -5,10 +5,13 @@ import os
 import re
 import subprocess
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from bob_quality.diff import path_is_excluded
+from bob_quality.messages import Message, msg
 from bob_quality.models import SupplyIndex
+from bob_quality.tools import ToolError
 
 _NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
 _EXACT = re.compile(r"^={2,3}\s*([^\s,*]+)\s*$")
@@ -24,6 +27,7 @@ _NPM_SECTIONS = (
 _NPM_SKIP = ("file:", "link:", "workspace:", "git+", "git:", "github:", "http:", "https:")
 _NPM_SCAN = (0, False)
 _IDLE_SECTION = ("", False)
+_DETAIL_LIMIT = 200
 
 
 @dataclass(frozen=True)
@@ -42,6 +46,12 @@ class _Decl:
     line: int
 
 
+@dataclass
+class _Locks:
+    npm: dict[Path, dict[str, object] | None] = field(default_factory=dict)
+    toml: dict[Path, dict[str, str | None]] = field(default_factory=dict)
+
+
 def added_packages(
     cwd: Path,
     base: str,
@@ -49,12 +59,18 @@ def added_packages(
     index: SupplyIndex,
     include: tuple[str, ...],
     exclude: tuple[str, ...],
+    unread: list[Message] | None = None,
 ) -> tuple[AddedPackage, ...]:
     found: list[AddedPackage] = []
     seen: set[tuple[str, str]] = set()
+    locks = _Locks()
     for path in _manifests(cwd, index, include, exclude):
         relative = path.relative_to(cwd).as_posix()
-        found.extend(_from_manifest(cwd, base, diff_lines, index, path, relative, seen))
+        try:
+            found.extend(_from_manifest(cwd, base, diff_lines, index, path, relative, seen, locks))
+        except ToolError as exc:
+            if unread is not None:
+                unread.append(msg("supply.manifest_unread", file=relative, detail=exc.args[0]))
     return tuple(found)
 
 
@@ -70,12 +86,11 @@ def _from_manifest(
     path: Path,
     relative: str,
     seen: set[tuple[str, str]],
+    locks: _Locks,
 ) -> list[AddedPackage]:
     text = path.read_text()
     head = _declarations(text, index, path.name)
     base_names = _base_names(cwd, base, relative, index, path.name)
-    if base_names is None:
-        return []
     lines = diff_lines.get(relative, set())
     rows: list[AddedPackage] = []
     for decl in head:
@@ -83,24 +98,23 @@ def _from_manifest(
         if stored in base_names or decl.line not in lines or (relative, stored) in seen:
             continue
         seen.add((relative, stored))
-        version = decl.version or _locked(cwd, path, index, stored)
+        version = decl.version or _locked(cwd, path, index, stored, locks)
         rows.append(AddedPackage(index, stored, version, relative, decl.line))
     return rows
 
 
 def _base_names(
     cwd: Path, base: str, relative: str, index: SupplyIndex, filename: str
-) -> set[str] | None:
+) -> set[str]:
     shown = _git_show(cwd, base, relative)
-    if shown is None:
-        return None
     names = set()
     for decl in _declarations(shown, index, filename):
         names.add(pep503(decl.name) if index == "pypi" else decl.name)
     return names
 
 
-def _git_show(cwd: Path, base: str, relative: str) -> str | None:
+def _git_show(cwd: Path, base: str, relative: str) -> str:
+    command = f"show {base}:{relative}"
     try:
         completed = subprocess.run(
             ["git", "show", "--end-of-options", f"{base}:{relative}"],
@@ -109,26 +123,39 @@ def _git_show(cwd: Path, base: str, relative: str) -> str | None:
             text=True,
             check=False,
         )
-    except OSError:
-        return None
+    except OSError as exc:
+        raise ToolError(_git_failed(command, str(exc))) from exc
     if completed.returncode == 0:
         return completed.stdout
     if _missing_blob(completed.stderr):
         return ""
-    return None
+    raise ToolError(_git_failed(command, completed.stderr))
+
+
+def _git_failed(command: str, detail: str) -> Message:
+    return msg("git.command_failed", command=command, detail=_truncated(detail))
+
+
+def _truncated(detail: str) -> str:
+    flat = " ".join(detail.split())
+    if len(flat) <= _DETAIL_LIMIT:
+        return flat
+    return flat[: _DETAIL_LIMIT - 1] + "…"
 
 
 def _missing_blob(stderr: str) -> bool:
     return "does not exist" in stderr or "exists on disk" in stderr
 
 
-def _locked(cwd: Path, manifest: Path, index: SupplyIndex, name: str) -> str | None:
+def _locked(
+    cwd: Path, manifest: Path, index: SupplyIndex, name: str, locks: _Locks
+) -> str | None:
     if index == "npm":
-        return _npm_locked(manifest, name)
-    return _python_locked(cwd, manifest, name)
+        return _npm_locked(manifest, name, locks)
+    return _python_locked(cwd, manifest, name, locks)
 
 
-def _python_locked(cwd: Path, manifest: Path, name: str) -> str | None:
+def _python_locked(cwd: Path, manifest: Path, name: str, locks: _Locks) -> str | None:
     candidates = (
         manifest.parent / "poetry.lock",
         manifest.parent / "uv.lock",
@@ -136,15 +163,22 @@ def _python_locked(cwd: Path, manifest: Path, name: str) -> str | None:
         cwd / "uv.lock",
     )
     for path in candidates:
-        found = _toml_lock(path, name)
+        found = _toml_lock(path, name, locks)
         if found is not None:
             return found
     return None
 
 
-def _toml_lock(path: Path, name: str) -> str | None:
+def _toml_lock(path: Path, name: str, locks: _Locks) -> str | None:
+    if path not in locks.toml:
+        locks.toml[path] = _toml_versions(path)
+    return locks.toml[path].get(name)
+
+
+def _toml_versions(path: Path) -> dict[str, str | None]:
+    versions: dict[str, str | None] = {}
     if not path.is_file():
-        return None
+        return versions
     current: str | None = None
     for line in path.read_text().splitlines():
         stripped = line.strip()
@@ -155,26 +189,39 @@ def _toml_lock(path: Path, name: str) -> str | None:
         if separator and key.strip() == "name":
             current = _quoted_value(value.strip())
             continue
-        if _is_locked_version(current, name, separator, key):
-            return _quoted_value(value.strip())
-    return None
+        owner = _version_owner(current, separator, key)
+        if owner is not None:
+            versions.setdefault(owner, _quoted_value(value.strip()))
+    return versions
 
 
-def _is_locked_version(current: str | None, wanted: str, separator: str, key: str) -> bool:
-    if current is None or not separator:
-        return False
-    return pep503(current) == wanted and key.strip() == "version"
+def _version_owner(current: str | None, separator: str, key: str) -> str | None:
+    if current is None or not separator or key.strip() != "version":
+        return None
+    return pep503(current)
 
 
-def _npm_locked(manifest: Path, name: str) -> str | None:
+def _npm_locked(manifest: Path, name: str, locks: _Locks) -> str | None:
     for filename in ("package-lock.json", "npm-shrinkwrap.json"):
-        found = _npm_lock_file(manifest.parent / filename, name)
+        found = _npm_lock_file(manifest.parent / filename, name, locks)
         if found is not None:
             return found
     return None
 
 
-def _npm_lock_file(path: Path, name: str) -> str | None:
+def _npm_lock_file(path: Path, name: str, locks: _Locks) -> str | None:
+    if path not in locks.npm:
+        locks.npm[path] = _npm_payload(path)
+    payload = locks.npm[path]
+    if payload is None:
+        return None
+    packaged = _lock_field(payload.get("packages"), f"node_modules/{name}")
+    if packaged is not None:
+        return packaged
+    return _lock_field(payload.get("dependencies"), name)
+
+
+def _npm_payload(path: Path) -> dict[str, object] | None:
     if not path.is_file():
         return None
     try:
@@ -183,10 +230,7 @@ def _npm_lock_file(path: Path, name: str) -> str | None:
         return None
     if not isinstance(payload, dict):
         return None
-    packaged = _lock_field(payload.get("packages"), f"node_modules/{name}")
-    if packaged is not None:
-        return packaged
-    return _lock_field(payload.get("dependencies"), name)
+    return payload
 
 
 def _lock_field(table: object, key: str) -> str | None:
@@ -241,7 +285,7 @@ def _walk(
         dirnames[:] = [
             name
             for name in dirnames
-            if not _excluded((current / name).relative_to(cwd).as_posix(), exclude)
+            if not path_is_excluded((current / name).relative_to(cwd), exclude)
         ]
         for filename in filenames:
             if _manifest_name(filename, index):
@@ -253,7 +297,7 @@ def _keep(
 ) -> None:
     if not path.is_file() or path in seen:
         return
-    if _excluded(path.relative_to(cwd).as_posix(), exclude):
+    if path_is_excluded(path.relative_to(cwd), exclude):
         return
     seen.add(path)
     found.append(path)
@@ -262,18 +306,11 @@ def _keep(
 def _manifest_name(filename: str, index: SupplyIndex) -> bool:
     if index == "npm":
         return filename == "package.json"
-    if filename == "pyproject.toml":
-        return True
+    return filename == "pyproject.toml" or _is_requirements(filename)
+
+
+def _is_requirements(filename: str) -> bool:
     return filename.startswith("requirements") and filename.endswith(".txt")
-
-
-def _excluded(relative: str, exclude: tuple[str, ...]) -> bool:
-    parts = Path(relative).parts
-    for pattern in exclude:
-        token = pattern.strip("/")
-        if token and token in parts:
-            return True
-    return False
 
 
 def _python_declarations(text: str) -> tuple[_Decl, ...]:
@@ -294,9 +331,7 @@ def _python_line(
         return header, False, ()
     if not stripped:
         return section, collecting, ()
-    if _opens_requirement_array(section, stripped):
-        return section, "]" not in stripped, _requirement_rows(_strings(stripped), number)
-    if collecting:
+    if collecting or _opens_requirement_array(section, stripped):
         return section, "]" not in stripped, _requirement_rows(_strings(stripped), number)
     poetry = _poetry_row(section, stripped, number)
     if poetry is None:
@@ -317,7 +352,7 @@ def _requirement_declarations(text: str) -> tuple[_Decl, ...]:
 def _declarations(text: str, index: SupplyIndex, filename: str) -> tuple[_Decl, ...]:
     if index == "npm":
         return _npm_declarations(text)
-    if filename.startswith("requirements") and filename.endswith(".txt"):
+    if _is_requirements(filename):
         return _requirement_declarations(text)
     return _python_declarations(text)
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import http.client
 import importlib.metadata
 import json
 import os
@@ -12,13 +11,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import urllib.error
-import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 
 from bob_quality import project_version, setup_cmd, user_dirs
+from bob_quality.http_fetch import failure_status, fetch
 from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.messages import Language, msg, render, t
 
@@ -28,15 +26,6 @@ _PKG = "bob-quality"
 _ENV_URL = "BOB_RELEASES_URL"
 _PIN_ENV = "BOB_VERSION"
 _ACCEPT = {"Accept": "application/vnd.github+json"}
-_TIMEOUT_S = 30
-_ATTEMPTS = 3
-_PAUSE_S = 1.0
-_RETRYABLE = (
-    urllib.error.URLError,
-    TimeoutError,
-    ConnectionError,
-    http.client.HTTPException,
-)
 _ALLOWED_URL = re.compile(
     r"https://.*|http://(?:127\.0\.0\.1|localhost)(?:$|:.*|/.*)"
 )
@@ -51,7 +40,6 @@ _SUMS = "SHA256SUMS"
 _SUMS_SEP = b"  "
 _NL = b"\n"
 _NOT_FOUND = 404
-_FIRST_SERVER_ERROR = 500
 _TMP_PREFIX = "bob-update."
 _SH = "sh"
 _LANG_FLAG = "--lang"
@@ -78,37 +66,10 @@ def _urls(env: Mapping[str, str]) -> tuple[str, str]:
     return (base + _API_SUFFIX, base + _DOWNLOAD_SUFFIX)
 
 
-def _status(exc: BaseException) -> str:
-    if isinstance(exc, urllib.error.HTTPError):
-        return f"HTTP {exc.code}"
-    if isinstance(exc, urllib.error.URLError):
-        return type(exc.reason).__name__
-    return type(exc).__name__
-
-
-def _read(url: str, headers: Mapping[str, str]) -> bytes:
-    request = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as response:
-        return response.read()
-
-
-def _fetch(url: str, headers: Mapping[str, str]) -> bytes | BaseException:
-    for attempt in range(_ATTEMPTS):
-        try:
-            return _read(url, headers)
-        except _RETRYABLE as exc:
-            failure = exc
-        if isinstance(failure, urllib.error.HTTPError) and failure.code < _FIRST_SERVER_ERROR:
-            return failure
-        if attempt + 1 == _ATTEMPTS:
-            return failure
-        time.sleep(_PAUSE_S)
-
-
 def _latest_tag(api: str) -> str:
-    fetched = _fetch(api, _ACCEPT)
+    fetched = fetch(api, _ACCEPT)
     if isinstance(fetched, BaseException):
-        raise UpdateError(msg("update.api_failed", status=_status(fetched)))
+        raise UpdateError(msg("update.api_failed", status=failure_status(fetched)))
     try:
         data = json.loads(fetched)
     except ValueError:
@@ -130,12 +91,12 @@ def _numbers(text: str) -> tuple[int, ...] | None:
 
 def _download(base: str, tag: str, asset: str) -> bytes:
     url = f"{base}/{tag}/{asset}"
-    fetched = _fetch(url, {})
+    fetched = fetch(url)
     if isinstance(fetched, urllib.error.HTTPError) and fetched.code == _NOT_FOUND:
         raise UpdateError(msg("update.download_missing", tag=tag, asset=asset))
     if isinstance(fetched, BaseException):
         raise UpdateError(
-            msg("update.download_failed", url=url, status=_status(fetched))
+            msg("update.download_failed", url=url, status=failure_status(fetched))
         )
     return fetched
 

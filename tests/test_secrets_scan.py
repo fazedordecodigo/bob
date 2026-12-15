@@ -2,22 +2,35 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import re
+import os
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from bob_quality import secrets_gate
 from bob_quality.config import Config
-from bob_quality.models import SecretLedger, SecretRow
-from bob_quality.secrets_gate import SecretsRun, _scope_toml, run_secrets_gate
+from bob_quality.models import SecretLedger, SecretRow, WaivedSecret
+from bob_quality.secrets_gate import SecretsRun, _scope_toml, run_secrets_gate, secret_digest
 from helpers import in_both
 
-_UNREADABLE = (
-    "gitleaks did not return a usable report",
-    "o gitleaks não devolveu um relatório utilizável",
+_NO_REPORT = (
+    "gitleaks wrote no readable UTF-8 report",
+    "o gitleaks não gravou um relatório UTF-8 legível",
+)
+_NOT_A_LIST = (
+    "gitleaks report is not the JSON list this gate parses: top level is not a list",
+    "o relatório do gitleaks não é a lista JSON que este gate lê: o topo não é uma lista",
+)
+_OUTSIDE = (
+    "gitleaks report is not the JSON list this gate parses: File is not a file inside the repo",
+    "o relatório do gitleaks não é a lista JSON que este gate lê: "
+    "File não é um arquivo dentro do repositório",
 )
 _AWS = "aws-access-token"
 _PASSED = {
@@ -134,7 +147,19 @@ def _empty_bob_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     (root / "src").mkdir(parents=True)
+    for name in ("a.py", "b.py"):
+        _numbered(root / "src" / name)
     return root
+
+
+def _numbered(path: Path) -> None:
+    path.write_text("".join(f"line {number} of {path.name}\n" for number in range(1, 11)))
+
+
+def _row(repo: Path, file: str, line: int, rule: str) -> SecretRow:
+    digest = secret_digest((repo / file).read_bytes(), line, line)
+    assert digest is not None
+    return SecretRow(file, line, rule, digest)
 
 
 def test_a_missing_include_stops_before_gitleaks(
@@ -335,26 +360,7 @@ def test_a_detect_that_cannot_spawn_keeps_the_version(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bin_dir = _install(tmp_path, monkeypatch, Gitleaks((Detect("[]", 0),), vanish=True))
-
-    run = run_secrets_gate(repo, Config(), {})
-
-    assert _seen(run) == {
-        "exit_code": 4,
-        "name": "secrets",
-        "status": "not_run",
-        "reason": _UNREADABLE,
-        "ledger": None,
-        "versions": {"gitleaks": "8.30.1"},
-    }
-    assert [call["argv"] for call in _calls(bin_dir)] == [[str(bin_dir / "gitleaks"), "--version"]]
-
-
-def test_a_waiver_file_that_is_not_a_mapping_keeps_the_version(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (repo / ".bob").mkdir()
-    (repo / ".bob" / "waivers.yaml").write_text("- secret:aws-access-token:src/a.py:1\n")
-    bin_dir = _install(tmp_path, monkeypatch, Gitleaks((Detect("[]", 0),)))
+    missing = os.strerror(errno.ENOENT)
 
     run = run_secrets_gate(repo, Config(), {})
 
@@ -363,8 +369,8 @@ def test_a_waiver_file_that_is_not_a_mapping_keeps_the_version(
         "name": "secrets",
         "status": "not_run",
         "reason": (
-            ".bob/waivers.yaml must be a mapping",
-            ".bob/waivers.yaml deve ser um mapeamento",
+            f"gitleaks failed to start: {missing}",
+            f"o gitleaks não chegou a iniciar: {missing}",
         ),
         "ledger": None,
         "versions": {"gitleaks": "8.30.1"},
@@ -372,17 +378,54 @@ def test_a_waiver_file_that_is_not_a_mapping_keeps_the_version(
     assert [call["argv"] for call in _calls(bin_dir)] == [[str(bin_dir / "gitleaks"), "--version"]]
 
 
+def test_a_spawn_error_without_strerror_names_the_exception(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install(tmp_path, monkeypatch, Gitleaks((Detect("[]", 0),)))
+    real_run = subprocess.run
+
+    def run_or_fail(argv: list[str], **kwargs: object) -> object:
+        if argv[1:2] == ["detect"]:
+            raise PermissionError()
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(secrets_gate.subprocess, "run", run_or_fail)
+
+    run = run_secrets_gate(repo, Config(), {})
+
+    assert _seen(run)["reason"] == (
+        "gitleaks failed to start: PermissionError",
+        "o gitleaks não chegou a iniciar: PermissionError",
+    )
+
+
+
 @pytest.mark.parametrize(
-    "detect",
+    ("detect", "why"),
     [
-        Detect(json.dumps([{"File": "src/a.py", "StartLine": 1, "RuleID": _AWS}]), 2),
-        Detect(None, 0),
-        Detect(b"\xff\xfe[]", 1),
+        (
+            Detect(json.dumps([{"File": "src/a.py", "StartLine": 1, "RuleID": _AWS}]), 2),
+            ("gitleaks exited 2", "o gitleaks saiu com 2"),
+        ),
+        (Detect(None, 126), ("gitleaks exited 126", "o gitleaks saiu com 126")),
+        (Detect(None, 0), _NO_REPORT),
+        (Detect(None, 1), _NO_REPORT),
+        (Detect(b"\xff\xfe[]", 1), _NO_REPORT),
     ],
-    ids=["exit 2 with an array", "exit 0 without a report", "not utf-8"],
+    ids=[
+        "exit 2 with an array",
+        "exit 126 without a report",
+        "exit 0 without a report",
+        "exit 1 without a report",
+        "not utf-8",
+    ],
 )
 def test_a_detect_without_a_readable_report_is_exit_4(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, detect: Detect
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    detect: Detect,
+    why: tuple[str, str],
 ) -> None:
     _install(tmp_path, monkeypatch, Gitleaks((detect,)))
 
@@ -392,23 +435,35 @@ def test_a_detect_without_a_readable_report_is_exit_4(
         "exit_code": 4,
         "name": "secrets",
         "status": "not_run",
-        "reason": _UNREADABLE,
+        "reason": why,
         "ledger": None,
         "versions": {"gitleaks": "8.30.1"},
     }
 
 
 @pytest.mark.parametrize(
-    "body",
+    ("body", "detail"),
     [
-        "{",
-        "{}",
-        "[1]",
-        json.dumps([{"StartLine": 1, "RuleID": _AWS}]),
-        json.dumps([{"File": "src/a.py", "StartLine": 1, "RuleID": ""}]),
-        json.dumps([{"File": "src/a.py", "RuleID": _AWS}]),
-        json.dumps([{"File": "src/a.py", "StartLine": True, "RuleID": _AWS}]),
-        json.dumps([{"File": "src/a.py", "StartLine": "1", "RuleID": _AWS}]),
+        ("{", ("invalid JSON", "JSON inválido")),
+        ("{}", ("top level is not a list", "o topo não é uma lista")),
+        ("[1]", ("an item is not an object", "um item não é um objeto")),
+        (json.dumps([{"StartLine": 1, "RuleID": _AWS}]), ("invalid File", "File inválido")),
+        (
+            json.dumps([{"File": "src/a.py", "StartLine": 1, "RuleID": ""}]),
+            ("invalid RuleID", "RuleID inválido"),
+        ),
+        (
+            json.dumps([{"File": "src/a.py", "RuleID": _AWS}]),
+            ("invalid StartLine", "StartLine inválido"),
+        ),
+        (
+            json.dumps([{"File": "src/a.py", "StartLine": True, "RuleID": _AWS}]),
+            ("invalid StartLine", "StartLine inválido"),
+        ),
+        (
+            json.dumps([{"File": "src/a.py", "StartLine": "1", "RuleID": _AWS}]),
+            ("invalid StartLine", "StartLine inválido"),
+        ),
     ],
     ids=[
         "truncated",
@@ -422,7 +477,11 @@ def test_a_detect_without_a_readable_report_is_exit_4(
     ],
 )
 def test_a_malformed_report_is_exit_4(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+    detail: tuple[str, str],
 ) -> None:
     _install(tmp_path, monkeypatch, Gitleaks((Detect(body),)))
 
@@ -432,7 +491,10 @@ def test_a_malformed_report_is_exit_4(
         "exit_code": 4,
         "name": "secrets",
         "status": "not_run",
-        "reason": _UNREADABLE,
+        "reason": (
+            f"gitleaks report is not the JSON list this gate parses: {detail[0]}",
+            f"o relatório do gitleaks não é a lista JSON que este gate lê: {detail[1]}",
+        ),
         "ledger": None,
         "versions": {"gitleaks": "8.30.1"},
     }
@@ -467,7 +529,7 @@ def test_a_file_that_is_not_inside_the_repo_is_exit_4(
         "exit_code": 4,
         "name": "secrets",
         "status": "not_run",
-        "reason": _UNREADABLE,
+        "reason": _OUTSIDE,
         "ledger": None,
         "versions": {"gitleaks": "8.30.1"},
     }
@@ -487,7 +549,7 @@ def test_report_paths_become_the_repo_relative_posix_path(
     run = run_secrets_gate(repo, Config(), {"src/a.py": {3}})
 
     assert run.exit_code == 1
-    assert run.ledger == SecretLedger(blocking=(SecretRow("src/a.py", 3, _AWS),))
+    assert run.ledger == SecretLedger(blocking=(_row(repo, "src/a.py", 3, _AWS),))
 
 
 @pytest.mark.parametrize("code", [0, 1])
@@ -520,7 +582,7 @@ def test_a_finding_on_a_diff_line_blocks(
         "name": "secrets",
         "status": "failed",
         "reason": ("1 new secret in the diff", "1 segredo novo no diff"),
-        "ledger": SecretLedger(blocking=(SecretRow("src/a.py", 3, _AWS),)),
+        "ledger": SecretLedger(blocking=(_row(repo, "src/a.py", 3, _AWS),)),
         "versions": {"gitleaks": "8.30.1"},
     }
 
@@ -537,7 +599,7 @@ def test_a_finding_off_the_diff_passes(
         "name": "secrets",
         "status": "passed",
         "reason": ("1 secret outside the diff", "1 segredo fora do diff"),
-        "ledger": SecretLedger(outside_diff=(SecretRow("src/a.py", 3, _AWS),)),
+        "ledger": SecretLedger(outside_diff=(_row(repo, "src/a.py", 3, _AWS),)),
         "versions": {"gitleaks": "8.30.1"},
     }
 
@@ -556,7 +618,7 @@ def test_two_new_secrets_are_counted(
         "status": "failed",
         "reason": ("2 new secrets in the diff", "2 segredos novos no diff"),
         "ledger": SecretLedger(
-            blocking=(SecretRow("src/a.py", 3, _AWS), SecretRow("src/a.py", 4, _AWS)),
+            blocking=(_row(repo, "src/a.py", 3, _AWS), _row(repo, "src/a.py", 4, _AWS)),
         ),
         "versions": {"gitleaks": "8.30.1"},
     }
@@ -579,8 +641,8 @@ def test_one_new_and_one_outside_secret_join_both_counts(
             "1 segredo novo no diff; 1 segredo fora do diff",
         ),
         "ledger": SecretLedger(
-            blocking=(SecretRow("src/a.py", 3, _AWS),),
-            outside_diff=(SecretRow("src/a.py", 4, _AWS),),
+            blocking=(_row(repo, "src/a.py", 3, _AWS),),
+            outside_diff=(_row(repo, "src/a.py", 4, _AWS),),
         ),
         "versions": {"gitleaks": "8.30.1"},
     }
@@ -589,10 +651,11 @@ def test_one_new_and_one_outside_secret_join_both_counts(
 def test_only_a_secret_waiver_id_drops_its_row(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    waived = _row(repo, "src/a.py", 3, _AWS)
     (repo / ".bob").mkdir()
     (repo / ".bob" / "waivers.yaml").write_text(
         "waivers:\n"
-        "  - id: 'secret:aws-access-token:src/a.py:3'\n"
+        f"  - id: '{waived.waiver_id()}'\n"
         "    reason: fixture key\n"
         "    author: bob-test\n"
         "    date: '2026-10-13'\n"
@@ -611,9 +674,97 @@ def test_only_a_secret_waiver_id_drops_its_row(
         "name": "secrets",
         "status": "failed",
         "reason": ("1 new secret in the diff", "1 segredo novo no diff"),
-        "ledger": SecretLedger(blocking=(SecretRow("src/b.py", 4, _AWS),)),
+        "ledger": SecretLedger(
+            blocking=(_row(repo, "src/b.py", 4, _AWS),),
+            waived=(WaivedSecret(waived, "fixture key", True),),
+        ),
         "versions": {"gitleaks": "8.30.1"},
     }
+
+
+def test_a_waiver_stops_matching_when_the_line_text_changes(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    placeholder = _row(repo, "src/a.py", 3, _AWS)
+    (repo / ".bob").mkdir()
+    (repo / ".bob" / "waivers.yaml").write_text(
+        "waivers:\n"
+        f"  - id: '{placeholder.waiver_id()}'\n"
+        "    reason: placeholder\n"
+        "    author: bob-test\n"
+        "    date: '2026-10-13'\n"
+    )
+    path = repo / "src" / "a.py"
+    path.write_text(path.read_text().replace("line 3 of a.py", "line 3 of a.py, real key"))
+    _install(tmp_path, monkeypatch, Gitleaks((Detect(_report(("src/a.py", 3, _AWS))),)))
+
+    run = run_secrets_gate(repo, Config(), {"src/a.py": {3}})
+
+    replaced = _row(repo, "src/a.py", 3, _AWS)
+    assert replaced.waiver_id() != placeholder.waiver_id()
+    assert _seen(run) == {
+        "exit_code": 1,
+        "name": "secrets",
+        "status": "failed",
+        "reason": ("1 new secret in the diff", "1 segredo novo no diff"),
+        "ledger": SecretLedger(blocking=(replaced,)),
+        "versions": {"gitleaks": "8.30.1"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("item", "detail"),
+    [
+        (
+            {"File": "src/missing.py", "StartLine": 1, "RuleID": _AWS},
+            ("File is not readable", "File não pode ser lido"),
+        ),
+        (
+            {"File": "src/a.py", "StartLine": 11, "RuleID": _AWS},
+            ("StartLine to EndLine are not lines of File", "StartLine a EndLine não são linhas de File"),
+        ),
+        (
+            {"File": "src/a.py", "StartLine": 1, "EndLine": "2", "RuleID": _AWS},
+            ("invalid EndLine", "EndLine inválido"),
+        ),
+    ],
+    ids=["missing file", "past the end", "text EndLine"],
+)
+def test_a_row_whose_text_cannot_be_read_is_exit_4(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    item: dict[str, object],
+    detail: tuple[str, str],
+) -> None:
+    _install(tmp_path, monkeypatch, Gitleaks((Detect(json.dumps([item])),)))
+
+    run = run_secrets_gate(repo, Config(), {"src/a.py": {1}})
+
+    assert _seen(run) == {
+        "exit_code": 4,
+        "name": "secrets",
+        "status": "not_run",
+        "reason": (
+            f"gitleaks report is not the JSON list this gate parses: {detail[0]}",
+            f"o relatório do gitleaks não é a lista JSON que este gate lê: {detail[1]}",
+        ),
+        "ledger": None,
+        "versions": {"gitleaks": "8.30.1"},
+    }
+
+
+def test_end_line_widens_the_digest(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item = {"File": "src/a.py", "StartLine": 2, "EndLine": 4, "RuleID": _AWS}
+    _install(tmp_path, monkeypatch, Gitleaks((Detect(json.dumps([item])),)))
+
+    run = run_secrets_gate(repo, Config(), {"src/a.py": {2}})
+
+    digest = secret_digest((repo / "src" / "a.py").read_bytes(), 2, 4)
+    assert digest is not None
+    assert run.ledger == SecretLedger(blocking=(SecretRow("src/a.py", 2, _AWS, digest, 4),))
 
 
 def test_duplicate_findings_collapse_and_rows_sort(
@@ -641,13 +792,13 @@ def test_duplicate_findings_collapse_and_rows_sort(
         ),
         "ledger": SecretLedger(
             blocking=(
-                SecretRow("src/a.py", 1, _AWS),
-                SecretRow("src/a.py", 1, "generic-api-key"),
+                _row(repo, "src/a.py", 1, _AWS),
+                _row(repo, "src/a.py", 1, "generic-api-key"),
             ),
             outside_diff=(
-                SecretRow("src/a.py", 2, _AWS),
-                SecretRow("src/a.py", 3, "a-rule"),
-                SecretRow("src/b.py", 1, _AWS),
+                _row(repo, "src/a.py", 2, _AWS),
+                _row(repo, "src/a.py", 3, "a-rule"),
+                _row(repo, "src/b.py", 1, _AWS),
             ),
         ),
         "versions": {"gitleaks": "8.30.1"},
@@ -667,16 +818,32 @@ def test_a_null_report_from_the_second_root_discards_the_first_roots_rows(
         "exit_code": 4,
         "name": "secrets",
         "status": "not_run",
-        "reason": _UNREADABLE,
+        "reason": (f"lib: {_NOT_A_LIST[0]}", f"lib: {_NOT_A_LIST[1]}"),
         "ledger": None,
         "versions": {"gitleaks": "8.30.1"},
     }
+
+
+def test_a_bad_exit_from_the_first_of_two_roots_names_that_root(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "lib" / "deep").mkdir(parents=True)
+    bin_dir = _install(tmp_path, monkeypatch, Gitleaks((Detect(None, 2), Detect("[]", 0))))
+
+    run = run_secrets_gate(repo, Config(include=("lib/deep", "src")), {})
+
+    assert _seen(run)["reason"] == (
+        "lib/deep: gitleaks exited 2",
+        "lib/deep: o gitleaks saiu com 2",
+    )
+    assert len(_calls(bin_dir)) == 2
 
 
 def test_rows_from_two_roots_merge_sorted(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (repo / "lib").mkdir()
+    _numbered(repo / "lib" / "a.py")
     first = Detect(_report(("src/b.py", 1, _AWS)))
     second = Detect(_report(("lib/a.py", 5, _AWS)))
     _install(tmp_path, monkeypatch, Gitleaks((first, second)))
@@ -689,7 +856,7 @@ def test_rows_from_two_roots_merge_sorted(
         "status": "passed",
         "reason": ("2 secrets outside the diff", "2 segredos fora do diff"),
         "ledger": SecretLedger(
-            outside_diff=(SecretRow("lib/a.py", 5, _AWS), SecretRow("src/b.py", 1, _AWS)),
+            outside_diff=(_row(repo, "lib/a.py", 5, _AWS), _row(repo, "src/b.py", 1, _AWS)),
         ),
         "versions": {"gitleaks": "8.30.1"},
     }
@@ -710,7 +877,7 @@ def test_each_detect_starts_after_the_previous_report_is_gone(
         (str((repo / "lib").resolve()), False),
     ]
     assert run.exit_code == 1
-    assert run.ledger == SecretLedger(blocking=(SecretRow("src/a.py", 3, _AWS),))
+    assert run.ledger == SecretLedger(blocking=(_row(repo, "src/a.py", 3, _AWS),))
 
 
 def test_detect_receives_the_exact_argv_from_the_repo_root(
@@ -747,6 +914,35 @@ def test_detect_receives_the_exact_argv_from_the_repo_root(
     assert detect["cwd"] == str(repo.resolve())
     assert scratch.name.startswith("bob-gitleaks-")
     assert not scratch.exists()
+    assert _seen(run) == _PASSED
+
+
+def test_detect_runs_in_text_mode_without_stdin_and_never_raises(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install(tmp_path, monkeypatch, Gitleaks((Detect("[]", 0),)))
+    real_run = subprocess.run
+    seen: list[dict[str, object]] = []
+
+    def recording_run(argv: list[str], **kwargs: object) -> object:
+        if argv[1:2] == ["detect"]:
+            seen.append(dict(kwargs))
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(secrets_gate.subprocess, "run", recording_run)
+
+    run = run_secrets_gate(repo, Config(), {})
+
+    (kwargs,) = seen
+    env = kwargs.pop("env")
+    assert kwargs == {
+        "cwd": repo,
+        "check": False,
+        "capture_output": True,
+        "text": True,
+        "stdin": subprocess.DEVNULL,
+    }
+    assert isinstance(env, dict)
     assert _seen(run) == _PASSED
 
 

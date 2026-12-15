@@ -15,9 +15,10 @@ from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.messages import DEFAULT_LANGUAGE, Language, reason, render, t
 from bob_quality.mutate import since_last_run, untested_targets, waivable_targets
 from bob_quality.report import write_saved_markdown
+from bob_quality.secrets_gate import secret_waiver_id
 from bob_quality.setup_cmd import run_setup
 from bob_quality.update import run_update, version_lines
-from bob_quality.waivers import WaiverError, add_waiver, reject_waiver_syntax
+from bob_quality.waivers import WaiverError, add_waiver, gate_waiver_id, reject_waiver_syntax
 
 
 class _Parser(argparse.ArgumentParser):
@@ -332,12 +333,14 @@ def _report_command(cwd: Path, args: argparse.Namespace, lang: Language) -> int:
 def _waive_command(cwd: Path, args: argparse.Namespace, lang: Language) -> int:
     try:
         out = cwd / ".bob"
+        target = secret_waiver_id(cwd, out, args.target)
+        mutation = not gate_waiver_id(target.strip())
         add_waiver(
             cwd,
-            args.target,
+            target,
             args.reason,
-            waivable_targets(out),
-            untested_targets(out),
+            waivable_targets(out) if mutation else frozenset(),
+            untested_targets(out) if mutation else frozenset(),
         )
     except WaiverError as exc:
         print(render(reason(exc), lang), file=sys.stderr)

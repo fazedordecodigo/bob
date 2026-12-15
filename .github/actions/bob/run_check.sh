@@ -3,8 +3,8 @@
 # e o artefato rodarem mesmo quando o check falha.
 set -u
 
-exit_file="${BOB_EXIT_FILE:-.bob/exit-code}"
-mkdir -p "$(dirname "$exit_file")" .bob
+exit_file=".bob/exit-code"
+mkdir -p .bob
 
 gates="${BOB_GATES:-crap,dry,deps,mutate}"
 base="${BOB_BASE:-}"

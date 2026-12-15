@@ -7,13 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from helpers import _git
+from helpers import git
 from bob_quality.adapters.deptry import (
     DeptryViolation,
     parse_deptry_json,
     run_deptry,
 )
-from bob_quality.adapters.knip import KnipHit, parse_knip_json, run_knip
+from bob_quality.adapters.knip import KnipHit, knip_command, parse_knip_report, run_knip
 from bob_quality.adapters.manifests import AddedPackage, _git_show, added_packages
 from bob_quality.adapters.registries import (
     AdvisoriesFound,
@@ -27,10 +27,13 @@ from bob_quality.adapters.registries import (
     UndecidedRecord,
     probe_advisories,
     probe_existence,
+    probe_existences,
 )
 from bob_quality.adapters.runner import ProcessExit, ProcessFault
 from bob_quality.diff import changed_lines, normalize_include_root
 from bob_quality.messages import msg, render
+from bob_quality.npm_tools import npm_prefix
+from bob_quality.tools import ToolError
 
 RAW = Path(__file__).parent / "fixtures" / "raw"
 VULNS = RAW / "osv"
@@ -104,19 +107,18 @@ def test_run_deptry_has_no_exit_when_the_process_times_out(tmp_path: Path) -> No
     assert render(capture.detail, "en") == "deptry: timed out"
 
 
-def test_parse_knip_json_keeps_unlisted_unresolved_and_a_missing_line() -> None:
-    document = parse_knip_json(KNIP)
+def test_parse_knip_report_keeps_unlisted_unresolved_and_a_missing_line() -> None:
+    document = parse_knip_report(KNIP)
 
-    assert document is not None
     assert document[0].file == "src/app.ts"
-    assert document[0].by_type["unlisted"] == (KnipHit("left-pad", 4, 20),)
+    assert document[0].by_type["unlisted"] == (KnipHit("left-pad", 4),)
     assert document[0].by_type["unresolved"] == (
-        KnipHit("missing-pkg", 8, 1),
-        KnipHit("./local", 9, 1),
+        KnipHit("missing-pkg", 8),
+        KnipHit("./local", 9),
     )
-    assert document[0].by_type["dependencies"] == (KnipHit("unused-dep", 1, 1),)
-    assert document[0].by_type["duplicates"] == (KnipHit("twin", 2, 1),)
-    assert document[1].by_type["unlisted"] == (KnipHit("lodash", None, None),)
+    assert document[0].by_type["dependencies"] == (KnipHit("unused-dep", 1),)
+    assert document[0].by_type["duplicates"] == (KnipHit("twin", 2),)
+    assert document[1].by_type["unlisted"] == (KnipHit("lodash", None),)
 
 
 def test_run_knip_returns_exit_1_without_an_include_filter(tmp_path: Path) -> None:
@@ -124,9 +126,7 @@ def test_run_knip_returns_exit_1_without_an_include_filter(tmp_path: Path) -> No
         assert "knip" in args
         assert "--include" not in args
         assert "--cache" not in args
-        if args[-1] == "--version":
-            return ProcessExit(0, "6.41.0\n", "")
-        assert args[-2:] == ["--reporter", "json"]
+        assert args == knip_command(npm_prefix())
         return ProcessExit(1, KNIP, "")
 
     capture = run_knip(tmp_path, 30, runner, include=("src",), exclude=())
@@ -135,7 +135,7 @@ def test_run_knip_returns_exit_1_without_an_include_filter(tmp_path: Path) -> No
     assert capture.parsed is True
     assert capture.document is not None
     assert capture.document.version == "6.41.0"
-    assert capture.document.files[0].by_type["unlisted"] == (KnipHit("left-pad", 4, 20),)
+    assert capture.document.files[0].by_type["unlisted"] == (KnipHit("left-pad", 4),)
 
 
 @pytest.mark.parametrize(
@@ -179,8 +179,6 @@ def test_run_knip_scopes_the_reported_path_without_following_aliases(
     report = json.dumps({"issues": [{"file": file, "unresolved": [{"name": "left-pad"}]}]})
 
     def runner(args: list[str], cwd: Path, timeout: int) -> ProcessExit:
-        if args[-1] == "--version":
-            return ProcessExit(0, "6.41.0\n", "")
         return ProcessExit(1, report, "")
 
     capture = run_knip(repo, 30, runner, include=include, exclude=exclude)
@@ -301,7 +299,7 @@ def test_probe_advisories_posts_one_batch_per_index_and_skips_an_unpinned_name()
 
     probes = probe_advisories(packages, 30, transport)
 
-    assert calls == [
+    assert [call for call in calls if call[0] == "POST"] == [
         (
             "POST",
             "https://api.osv.dev/v1/querybatch",
@@ -313,10 +311,6 @@ def test_probe_advisories_posts_one_batch_per_index_and_skips_an_unpinned_name()
                 ]
             },
         ),
-        ("GET", f"{_VULN}CVE-2024-0001", 30, None),
-        ("GET", f"{_VULN}GHSA-aaaa-bbbb-cccc", 30, None),
-        ("GET", f"{_VULN}PYSEC-1", 30, None),
-        ("GET", f"{_VULN}GHSA-0000-0000-0000", 30, None),
         (
             "POST",
             "https://api.osv.dev/v1/querybatch",
@@ -328,6 +322,14 @@ def test_probe_advisories_posts_one_batch_per_index_and_skips_an_unpinned_name()
             },
         ),
     ]
+    assert sorted(call for call in calls if call[0] == "GET") == sorted(
+        [
+            ("GET", f"{_VULN}CVE-2024-0001", 30, None),
+            ("GET", f"{_VULN}GHSA-aaaa-bbbb-cccc", 30, None),
+            ("GET", f"{_VULN}PYSEC-1", 30, None),
+            ("GET", f"{_VULN}GHSA-0000-0000-0000", 30, None),
+        ]
+    )
     assert probes[0] == AdvisoriesFound(
         (
             DecidedAdvisory("GHSA-1111-2222-3333", "CRITICAL"),
@@ -339,6 +341,75 @@ def test_probe_advisories_posts_one_batch_per_index_and_skips_an_unpinned_name()
     assert probes[1] == AdvisoriesFound(())
     assert probes[2] == AdvisoriesUndecided("undecided")
     assert probes[3] == AdvisoriesFound(())
+
+
+def test_probe_advisories_fetches_a_shared_advisory_once_and_keeps_the_order() -> None:
+    gets: list[str] = []
+    documents = {
+        "GHSA-crit-0000-0001": (VULNS / "GHSA-crit-0000-0001.json").read_bytes(),
+        "GHSA-0000-0000-0000": (VULNS / "GHSA-0000-0000-0000.json").read_bytes(),
+    }
+
+    def transport(method: str, url: str, body: bytes | None, timeout: int) -> HttpOk:
+        if method == "GET":
+            gets.append(url.removeprefix(_VULN))
+            return HttpOk(200, documents[url.removeprefix(_VULN)])
+        shared = {"id": "GHSA-crit-0000-0001", "modified": "2024-06-01T00:00:00Z"}
+        other = {"id": "GHSA-0000-0000-0000", "modified": "2024-01-04T00:00:00Z"}
+        count = len(json.loads(body or b"{}")["queries"])
+        results = [{"vulns": [shared, other]}, {"vulns": [other, shared]}][:count]
+        return HttpOk(200, json.dumps({"results": results}).encode())
+
+    packages = (
+        AddedPackage("npm", "left", "1.0.0", "package.json", 2),
+        AddedPackage("npm", "right", "2.0.0", "package.json", 3),
+        AddedPackage("pypi", "flask", "3.0.0", "pyproject.toml", 4),
+    )
+
+    assert probe_advisories(packages, 30, transport) == (
+        AdvisoriesFound(
+            (
+                DecidedAdvisory("GHSA-crit-0000-0001", "CRITICAL"),
+                UndecidedRecord("no_severity", "GHSA-0000-0000-0000"),
+            )
+        ),
+        AdvisoriesFound(
+            (
+                UndecidedRecord("no_severity", "GHSA-0000-0000-0000"),
+                DecidedAdvisory("GHSA-crit-0000-0001", "CRITICAL"),
+            )
+        ),
+        AdvisoriesFound(
+            (
+                DecidedAdvisory("GHSA-crit-0000-0001", "CRITICAL"),
+                UndecidedRecord("no_severity", "GHSA-0000-0000-0000"),
+            )
+        ),
+    )
+    assert sorted(gets) == ["GHSA-0000-0000-0000", "GHSA-crit-0000-0001"]
+
+
+def test_probe_existences_keeps_the_package_order() -> None:
+    def transport(method: str, url: str, body: bytes | None, timeout: int) -> HttpOk | HttpFault:
+        assert (method, body, timeout) == ("GET", None, 7)
+        if url.endswith("/ghost"):
+            return HttpOk(404, b"")
+        if url.endswith("/slow"):
+            return HttpFault("timeout")
+        return HttpOk(200, b'{"name":"left-pad"}')
+
+    packages = (
+        AddedPackage("npm", "ghost", None, "package.json", 1),
+        AddedPackage("npm", "left-pad", None, "package.json", 2),
+        AddedPackage("npm", "slow", None, "package.json", 3),
+    )
+
+    assert probe_existences(packages, 7, transport) == (
+        PackageMissing(),
+        PackageExists(),
+        PackageUndecided("timeout"),
+    )
+    assert probe_existences((), 7, transport) == ()
 
 
 def test_probe_advisories_leaves_the_id_undecided_when_the_vuln_document_fails() -> None:
@@ -438,7 +509,8 @@ def test_git_show_reads_an_option_like_base_as_a_revision(tmp_path: Path) -> Non
     (repo / "pyproject.toml").write_text(_PYPROJECT_BASE)
     _commit(repo, "base")
 
-    assert _git_show(repo, "--output=../escaped", "pyproject.toml") is None
+    with pytest.raises(ToolError):
+        _git_show(repo, "--output=../escaped", "pyproject.toml")
     assert list(tmp_path.glob("escaped*")) == []
 
 
@@ -447,7 +519,7 @@ def test_added_packages_keeps_a_new_root_pin_and_ignores_a_version_bump(tmp_path
     (repo / "pyproject.toml").write_text(_PYPROJECT_BASE)
     (repo / "requirements.txt").write_text("legacy==1.0.0\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "pyproject.toml").write_text(_PYPROJECT_HEAD)
     (repo / "requirements.txt").write_text("legacy==2.0.0\nflask>=2\n")
     (repo / "poetry.lock").write_text('[[package]]\nname = "flask"\nversion = "3.0.1"\n')
@@ -470,7 +542,7 @@ def test_added_packages_counts_every_name_in_a_manifest_the_base_does_not_have(
     repo = _repo(tmp_path)
     (repo / "README.md").write_text("base\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "requirements.txt").write_text("added==1.2.3\n")
     _commit(repo, "head")
 
@@ -483,7 +555,7 @@ def test_added_packages_reads_npm_locks_and_skips_an_excluded_manifest(tmp_path:
     repo = _repo(tmp_path)
     (repo / "package.json").write_text("{}\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "package.json").write_text(_PACKAGE_HEAD)
     (repo / "package-lock.json").write_text(_LOCK)
     vendor = repo / "vendor"
@@ -570,12 +642,12 @@ _LOCK = """\
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
     return repo
 
 
 def _commit(repo: Path, message: str) -> None:
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", message)

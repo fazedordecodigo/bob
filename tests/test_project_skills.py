@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -375,3 +377,20 @@ def test_remove_path_uses_rmtree_for_real_dir_without_unlink(
     monkeypatch.setattr(Path, "unlink", _bsd_unlink)
     install_skills._remove_path(folder)
     assert not folder.exists()
+
+
+def test_the_clone_script_uses_its_own_catalog_over_an_installed_bob(tmp_path: Path) -> None:
+    installed = tmp_path / "site" / "bob_quality"
+    installed.mkdir(parents=True)
+    (installed / "__init__.py").write_text("raise RuntimeError('installed bob')\n")
+    script = Path(install_skills.__file__)
+
+    result = subprocess.run(
+        [sys.executable, str(script), "--help"],
+        env={**os.environ, "PYTHONPATH": str(tmp_path / "site")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr

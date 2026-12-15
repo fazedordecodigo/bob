@@ -18,6 +18,8 @@ try:
 except ModuleNotFoundError:
     import tomli as tomllib
 
+from helpers import git
+
 from bob_quality import (
     cli,
     doctor,
@@ -57,6 +59,7 @@ _SAMPLES = {
     "item": "item",
     "code": "0",
     "kind": "KeyError",
+    "where": "setup_cmd.py:42",
     "reason": "motivo",
     "path": "caminho",
     "value": "valor",
@@ -92,8 +95,8 @@ _MESSAGES = (
     ("setup.tools_not_run", "not run", "não rodou"),
     (
         "setup.internal_error",
-        "{step}: internal error ({kind}). Open an issue.",
-        "{step}: erro interno ({kind}). Abra uma issue.",
+        "{step}: internal error ({kind}) at {where}. Open an issue.",
+        "{step}: erro interno ({kind}) em {where}. Abra uma issue.",
     ),
     ("setup.step_reason", "{step}: {reason}", "{step}: {reason}"),
     (
@@ -283,23 +286,19 @@ _MESSAGES = (
 )
 
 
-def _git(cwd: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
-
-
 @pytest.fixture
 def git_project(tmp_path: Path) -> Path:
     project = tmp_path / "proj"
     project.mkdir()
-    _git(project, "init", "-q")
-    _git(project, "config", "user.email", "t@t")
-    _git(project, "config", "user.name", "t")
-    _git(project, "config", "commit.gpgsign", "false")
+    git(project, "init", "-q")
+    git(project, "config", "user.email", "t@t")
+    git(project, "config", "user.name", "t")
+    git(project, "config", "commit.gpgsign", "false")
     source = project / "src"
     source.mkdir()
     (source / "app.py").write_text("print(1)\n")
-    _git(project, "add", "-A")
-    _git(project, "commit", "-qm", "init")
+    git(project, "add", "-A")
+    git(project, "commit", "-qm", "init")
     return project.resolve()
 
 
@@ -530,14 +529,34 @@ def test_exception_in_a_step_is_an_internal_error(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
+    monkeypatch.delenv("BOB_DEBUG", raising=False)
+
     def step_a(current: SetupContext) -> StepResult:
         raise KeyError("x")
 
     monkeypatch.setattr(setup_cmd, "STEPS", (("a", step_a),))
     project = _folder(tmp_path)
+    line = step_a.__code__.co_firstlineno + 1
     assert run_setup(project, "en") == 4
     assert capsys.readouterr().err == (
-        "bob setup: a: internal error (KeyError). Open an issue.\n"
+        f"bob setup: a: internal error (KeyError: 'x') at test_setup_cmd.py:{line}. "
+        "Open an issue.\n"
+    )
+    assert run_setup(project, "pt-BR") == 4
+    assert capsys.readouterr().err == (
+        f"bob setup: a: erro interno (KeyError: 'x') em test_setup_cmd.py:{line}. "
+        "Abra uma issue.\n"
+    )
+
+    def bare(current: SetupContext) -> StepResult:
+        raise ValueError
+
+    monkeypatch.setattr(setup_cmd, "STEPS", (("a", bare),))
+    bare_line = bare.__code__.co_firstlineno + 1
+    assert run_setup(project, "pt-BR") == 4
+    assert capsys.readouterr().err == (
+        f"bob setup: a: erro interno (ValueError) em test_setup_cmd.py:{bare_line}. "
+        "Abra uma issue.\n"
     )
 
     def interrupt(current: SetupContext) -> StepResult:
@@ -546,6 +565,65 @@ def test_exception_in_a_step_is_an_internal_error(
     monkeypatch.setattr(setup_cmd, "STEPS", (("a", interrupt),))
     with pytest.raises(KeyboardInterrupt):
         run_setup(project, "en")
+
+
+def test_internal_error_detail_is_one_truncated_line(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("BOB_DEBUG", raising=False)
+
+    def long_message(current: SetupContext) -> StepResult:
+        raise ValueError("a\n  b " + "c" * 300)
+
+    monkeypatch.setattr(setup_cmd, "STEPS", (("a", long_message),))
+    project = _folder(tmp_path)
+    assert run_setup(project, "en") == 4
+    detail = ("a b " + "c" * 300)[:200]
+    line = long_message.__code__.co_firstlineno + 1
+    assert capsys.readouterr().err == (
+        f"bob setup: a: internal error (ValueError: {detail}) at test_setup_cmd.py:{line}. "
+        "Open an issue.\n"
+    )
+
+    def deep() -> StepResult:
+        raise TypeError()
+
+    def no_message(current: SetupContext) -> StepResult:
+        return deep()
+
+    monkeypatch.setattr(setup_cmd, "STEPS", (("a", no_message),))
+    assert run_setup(project, "en") == 4
+    line = deep.__code__.co_firstlineno + 1
+    assert capsys.readouterr().err == (
+        f"bob setup: a: internal error (TypeError) at test_setup_cmd.py:{line}. "
+        "Open an issue.\n"
+    )
+
+
+def test_bob_debug_prints_the_internal_error_traceback(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    def step_a(current: SetupContext) -> StepResult:
+        raise KeyError("x")
+
+    monkeypatch.setattr(setup_cmd, "STEPS", (("a", step_a),))
+    project = _folder(tmp_path)
+    monkeypatch.setenv("BOB_DEBUG", "1")
+    assert run_setup(project, "en") == 4
+    err = capsys.readouterr().err
+    assert err.startswith("Traceback (most recent call last):\n")
+    assert 'raise KeyError("x")' in err
+    assert err.endswith(
+        f"\nKeyError: 'x'\nbob setup: a: internal error (KeyError: 'x') at test_setup_cmd.py:"
+        f"{step_a.__code__.co_firstlineno + 1}. Open an issue.\n"
+    )
+    monkeypatch.setenv("BOB_DEBUG", "0")
+    assert run_setup(project, "en") == 4
+    assert "Traceback" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -956,14 +1034,18 @@ def test_skills_step_bad_source(
     ctx: Callable[..., SetupContext],
     tmp_path: Path,
 ) -> None:
+    invalid = msg("skills.manifest_invalid", path="/p/plugin.json")
+
     def bad(project: Path, version: str) -> SkillsResult:
-        raise SourceError("manifesto inválido")
+        raise SourceError(invalid)
 
     monkeypatch.setattr(install_skills, "install_project_skills", bad)
     result = step_skills(ctx(_folder(tmp_path)))
-    assert result == StepResult(
-        "failed",
-        error=msg("setup.skills_source", detail="manifesto inválido"),
+    assert result == StepResult("failed", error=msg("setup.skills_source", detail=invalid))
+    assert result.error is not None
+    assert render(result.error, "en") == (
+        "skills: invalid manifest (skills must be a list of folders): /p/plugin.json. "
+        "Reinstall bob."
     )
 
 
@@ -1268,7 +1350,7 @@ def test_gitleaks_step_reaches_the_summary(
 def _empty_repo(tmp_path: Path) -> Path:
     empty_repo = tmp_path / "vazio"
     empty_repo.mkdir()
-    _git(empty_repo, "init", "-q")
+    git(empty_repo, "init", "-q")
     return empty_repo.resolve()
 
 
@@ -1592,7 +1674,7 @@ def test_hook_step_respects_core_hooks_path(
 ) -> None:
     _isolate_git(monkeypatch, tmp_path)
     c = ctx(git_project)
-    _git(git_project, "config", "core.hooksPath", ".husky")
+    git(git_project, "config", "core.hooksPath", ".husky")
     bob = str(c.home.bin_bob)
     assert step_hook(c) == StepResult(
         "preserved",

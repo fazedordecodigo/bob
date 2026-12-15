@@ -15,6 +15,22 @@ from bob_quality.messages import msg
 FULL_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _NO_NEWLINE = chr(92)
 _PATHSPEC_MODES = ("GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS")
+# Folga abaixo do limite de 32 767 caracteres da linha de comando do Windows.
+_PATHSPEC_BUDGET = 16_000
+_LOCAL_DIFF = (
+    "diff",
+    "--unified=0",
+    "--inter-hunk-context=0",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "HEAD",
+)
+_DIFF_HEADER_RE = re.compile(r"^diff --git .*$", re.MULTILINE)
+_PATCH_PATH_RE = re.compile(r'(?:---|\+\+\+) "?[ab]/')
 
 
 class DiffHunk(NamedTuple):
@@ -31,7 +47,7 @@ class GitError(Exception):
 
 
 def current_commit(cwd: Path) -> str:
-    return _git(cwd, "rev-parse", "HEAD").strip()
+    return git_text(cwd, "rev-parse", "HEAD").strip()
 
 
 def is_option_like(revision: str) -> bool:
@@ -55,7 +71,7 @@ def verify_base(cwd: Path, base: str) -> str:
 
 
 def _rev_parse(cwd: Path, revision: str) -> str:
-    return _git(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", revision).strip()
+    return git_text(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", revision).strip()
 
 
 def changed_lines(cwd: Path, base: str) -> dict[str, set[int]]:
@@ -118,34 +134,63 @@ def worktree_lines(cwd: Path, lines: dict[str, set[int]]) -> dict[str, set[int]]
     commit: aí a âncora vai para a linha anterior que sobrou.
     """
     names = _git_raw(cwd, "diff", "--name-only", "-z", "--no-renames", "HEAD").split(b"\0")
+    edited = sorted({os.fsdecode(name) for name in names} & lines.keys())
+    local = _local_hunks(cwd, edited)
     projected = dict(lines)
-    for file in {os.fsdecode(name) for name in names} & lines.keys():
-        projected[file] = _shift(lines[file], _local_hunks(cwd, file))
+    for file in edited:
+        projected[file] = _shift(lines[file], local.get(file, []))
     return projected
 
 
-def _local_hunks(cwd: Path, file: str) -> list[_Hunk]:
-    patch = _git_raw(
-        cwd,
-        "diff",
-        "--unified=0",
-        "--inter-hunk-context=0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-renames",
-        "HEAD",
-        "--",
-        file,
-    )
+def _local_hunks(cwd: Path, files: list[str]) -> dict[str, list[_Hunk]]:
+    hunks: dict[str, list[_Hunk]] = {}
+    for batch in _pathspec_batches(files):
+        patch = _git_raw(cwd, *_LOCAL_DIFF, "--", *batch)
+        hunks.update(_parse_local_patch(os.fsdecode(patch)))
+    return hunks
+
+
+def _pathspec_batches(files: list[str]) -> list[list[str]]:
+    batches: list[list[str]] = []
+    size = _PATHSPEC_BUDGET
+    for file in files:
+        size += len(file) + 1
+        if size > _PATHSPEC_BUDGET:
+            batches.append([])
+            size = len(file) + 1
+        batches[-1].append(file)
+    return batches
+
+
+def _parse_local_patch(patch: str) -> dict[str, list[_Hunk]]:
+    """Os hunks de cada arquivo, pelo `--- a/` ou `+++ b/` do cabeçalho, antes do primeiro `@@`."""
+    files: dict[str, list[_Hunk]] = {}
+    for section in _DIFF_HEADER_RE.split(patch):
+        head, _, body = section.partition("\n@@")
+        hunks = _parse_hunks("@@" + body)
+        for line in head.split("\n"):
+            if _PATCH_PATH_RE.match(line):
+                files[_patch_path(line[4:])] = hunks
+    return files
+
+
+def _parse_hunks(patch: str) -> list[_Hunk]:
     hunks: list[_Hunk] = []
-    for line in os.fsdecode(patch).split("\n"):
+    for line in patch.split("\n"):
         if match := FULL_HUNK_RE.match(line):
             old, old_count, new, new_count = (int(group or "1") for group in match.groups())
             hunks.append(_Hunk(old, old_count, new, new_count))
         elif hunks:
             hunks[-1].take(line)
     return hunks
+
+
+def _patch_path(raw: str) -> str:
+    """O caminho sem o prefixo, sem as aspas do git e sem o tab que ele põe quando há espaço."""
+    raw = raw.removesuffix("\t")
+    if raw.startswith('"'):
+        raw = unquote_c_path(raw)
+    return raw[2:]
 
 
 def _gained_newline(index: int, hunk: _Hunk) -> bool:
@@ -157,18 +202,29 @@ def _gained_newline(index: int, hunk: _Hunk) -> bool:
     )
 
 
+def git_literal(cwd: Path, *args: str) -> str:
+    """`git --literal-pathspecs`: um glob no caminho não amplia a seleção."""
+    return os.fsdecode(_git_raw(cwd, *args))
+
+
+def literal_git_env() -> dict[str, str]:
+    """O ambiente sem as variáveis que mudam o modo das pathspecs."""
+    return {key: value for key, value in os.environ.items() if key not in _PATHSPEC_MODES}
+
+
 def _git_raw(cwd: Path, *args: str) -> bytes:
-    env = {key: value for key, value in os.environ.items() if key not in _PATHSPEC_MODES}
     try:
         return subprocess.run(
             ["git", "--literal-pathspecs", *args],
             cwd=cwd,
             check=True,
             capture_output=True,
-            env=env,
+            env=literal_git_env(),
         ).stdout
-    except (OSError, subprocess.CalledProcessError) as exc:
-        raise GitError(str(exc)) from exc
+    except subprocess.CalledProcessError as exc:
+        raise _command_failed(args, exc) from exc
+    except OSError as exc:
+        raise GitError(msg("tool.missing", tool="git")) from exc
 
 
 def _shift(touched: set[int], hunks: list[_Hunk]) -> set[int]:
@@ -298,22 +354,31 @@ def normalize_include_root(path: Path) -> Path:
 def as_diff_path(cwd: Path, raw: str) -> str | None:
     if raw == "":
         return None
-    path = Path(raw)
-    if ".." in path.parts:
+    if ".." in Path(raw).parts:
         return None
-    root = cwd.resolve()
-    if path.is_absolute():
-        candidate = path
-    else:
-        candidate = root / path
-    try:
-        relative = candidate.resolve().relative_to(root)
-    except ValueError:
+    relative = _resolved_relative(cwd, raw)
+    if relative is None:
         return None
     return relative.as_posix()
 
 
-def _git(cwd: Path, *args: str) -> str:
+def repo_relative(cwd: Path, raw: str) -> str | None:
+    """Caminho POSIX relativo ao repo, ou None fora do repo e na raiz."""
+    relative = _resolved_relative(cwd, raw)
+    if relative is None or not relative.parts:
+        return None
+    return relative.as_posix()
+
+
+def _resolved_relative(cwd: Path, raw: str) -> Path | None:
+    root = cwd.resolve()
+    try:
+        return (root / raw).resolve().relative_to(root)
+    except (ValueError, OSError, RuntimeError):
+        return None
+
+
+def git_text(cwd: Path, *args: str) -> str:
     try:
         completed = subprocess.run(
             ["git", *args],
@@ -322,6 +387,23 @@ def _git(cwd: Path, *args: str) -> str:
             capture_output=True,
             text=True,
         )
-    except (OSError, subprocess.CalledProcessError) as exc:
-        raise GitError(str(exc)) from exc
+    except subprocess.CalledProcessError as exc:
+        raise _command_failed(args, exc) from exc
+    except OSError as exc:
+        raise GitError(msg("tool.missing", tool="git")) from exc
     return completed.stdout
+
+
+def _command_failed(args: tuple[str, ...], exc: subprocess.CalledProcessError) -> GitError:
+    """O stderr do git (`fatal: ...`) é o motivo; o `str(exc)` só traz o argv e o exit."""
+    output = exc.stderr or exc.stdout or ""
+    if isinstance(output, bytes):
+        output = output.decode(errors="replace")
+    detail = output.strip() or str(exc)
+    return GitError(
+        msg(
+            "git.command_failed",
+            command=args[0],
+            detail=msg("git.exit_detail", detail=detail, code=exc.returncode),
+        )
+    )

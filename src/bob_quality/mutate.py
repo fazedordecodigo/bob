@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import tempfile
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -19,6 +21,7 @@ from bob_quality.adapters.mutmut import (
     ids_for_show,
     mutants_from_raw,
     mutation_targets,
+    mutmut_id_prefix,
     mutmut_run_patterns,
 )
 from bob_quality.config import Config
@@ -30,8 +33,19 @@ from bob_quality.exit_codes import (
     UNWAIVED_SURVIVOR,
     pytest_passed,
 )
-from bob_quality.messages import Text, msg, reason
-from bob_quality.models import CyclomaticFunction, FocusRow, GateResult, Mutant, MutantStatus, WaiverRow
+from bob_quality.messages import Text, baseline_failed, msg, reason
+from bob_quality.models import (
+    CyclomaticFunction,
+    FocusRow,
+    GateResult,
+    Mutant,
+    MutantStatus,
+    MutationSummary,
+    NoCoverage,
+    SurvivorRow,
+    UncoveredFunction,
+    WaiverRow,
+)
 from bob_quality.mutmut_tool import (
     mutmut_results,
     mutmut_show,
@@ -41,7 +55,7 @@ from bob_quality.mutmut_tool import (
 )
 from bob_quality.probe import relative_path
 from bob_quality.suite_fingerprint import source_fingerprint, suite_fingerprint
-from bob_quality.tools import ToolError, run_lizard_csv
+from bob_quality.tools import SuiteRun, ToolError, lizard_source_files, run_lizard_csv
 from bob_quality.waivers import (
     SurvivorTargets,
     Waiver,
@@ -63,8 +77,9 @@ class MutationOutcome:
     exit_code: int
     versions: dict[str, str]
     waivers: list[WaiverRow]
-    survivors: list[dict[str, object]]
-    summary: dict[str, object]
+    survivors: list[SurvivorRow]
+    summary: MutationSummary
+    notes: tuple[Text, ...] = ()
 
 
 _SINCE_LAST_RUN: ContextVar[bool] = ContextVar("since_last_run", default=False)
@@ -89,17 +104,29 @@ def run_mutation_gate(
     diff_lines: dict[str, set[int]],
     out_dir: Path,
     max_workers: int | None = None,
-    baseline: int | None = None,
+    baseline: SuiteRun | None = None,
 ) -> MutationOutcome:
-    """`baseline` é o exit do pytest que o gate crap já rodou. Sem ele, o gate roda o pytest."""
-    diff_lines = _local_diff(cwd, diff_lines)
+    """`baseline` é o exit e o resumo do pytest que o gate crap já rodou. Sem ele, o gate roda o pytest."""
+    diff_lines, projection = _local_diff(cwd, diff_lines)
+    outcome = _measure(cwd, config, diff_lines, out_dir, max_workers, baseline)
+    return outcome if projection is None else _with_projection_note(outcome, projection)
+
+
+def _measure(
+    cwd: Path,
+    config: Config,
+    diff_lines: dict[str, set[int]],
+    out_dir: Path,
+    max_workers: int | None,
+    baseline: SuiteRun | None,
+) -> MutationOutcome:
     prepared = _prepare_mutation(cwd, config, diff_lines, out_dir)
     if isinstance(prepared, MutationOutcome):
         return prepared
     versions, waivers, waiver_rows, cache, plan = prepared
     if not plan.remutate:
         _write_cache(cache, _publish_body(plan, {}))
-        return _finish(
+        return finish_outcome(
             plan.reused_mutants,
             diff_lines,
             plan.remutated_labels,
@@ -115,14 +142,16 @@ def run_mutation_gate(
     )
     if isinstance(fresh, MutationOutcome):
         return fresh
-    _write_cache(cache, _publish_body(plan, _cache_body(cwd, plan.remutate, fresh, plan.source)))
-    return _finish(
-        fresh + plan.reused_mutants,
+    mutants, unshown = fresh
+    _write_cache(cache, _publish_body(plan, _cache_body(cwd, plan.remutate, mutants, plan.source)))
+    return finish_outcome(
+        mutants + plan.reused_mutants,
         diff_lines,
         plan.remutated_labels,
         plan.reused_labels,
         versions,
         waiver_rows,
+        unshown,
     )
 
 
@@ -154,11 +183,28 @@ class _Plan:
     source: str | None = None
 
 
-def _local_diff(cwd: Path, diff_lines: dict[str, set[int]]) -> dict[str, set[int]]:
+def _local_diff(
+    cwd: Path, diff_lines: dict[str, set[int]]
+) -> tuple[dict[str, set[int]], Text | None]:
     try:
-        return worktree_lines(cwd, diff_lines)
-    except GitError:
-        return diff_lines
+        return worktree_lines(cwd, diff_lines), None
+    except GitError as exc:
+        return diff_lines, reason(exc)
+
+
+def _with_projection_note(outcome: MutationOutcome, failure: Text) -> MutationOutcome:
+    """Sem a projeção na worktree, o gate mede as linhas do commit e avisa por quê."""
+    note = msg("mutate.projection_failed", reason=failure)
+    result = outcome.result
+    if result.status == "passed":
+        noted = GateResult("mutate", "warn", note)
+    elif result.reason is None:
+        noted = GateResult("mutate", result.status, note)
+    else:
+        noted = GateResult(
+            "mutate", result.status, msg("probe.joined", first=result.reason, second=note)
+        )
+    return replace(outcome, result=noted)
 
 
 def _source_or_none(cwd: Path) -> str | None:
@@ -178,23 +224,34 @@ def _prepare_mutation(
     versions, missing = _mutmut_versions()
     if missing is not None:
         return missing
-    waivers, invalid = _loaded_waivers(cwd, versions)
-    if invalid is not None:
-        return invalid
+    waivers = load_waivers(cwd)
     waiver_rows = [item.as_dict() for item in waivers]
-    measured, failed = _safe_measured(cwd, config, versions, waiver_rows)
+    cache, cached = _readable_cache(out_dir, cwd, versions, waiver_rows)
+    wanted = _wanted_files(diff_lines, cached)
+    measured, failed = _safe_measured(cwd, config, wanted, versions, waiver_rows)
     if failed is not None:
         return failed
-    suite = _safe_fingerprint(cwd, versions, waiver_rows)
-    if isinstance(suite, MutationOutcome):
-        return suite
-    cache = _Cache(out_dir / CACHE_NAME, {"mutmut": versions["mutmut"], "suite": suite})
-    cached, broken = _safe_cache(cache, versions, waiver_rows)
-    if broken is not None:
-        return broken
+    if isinstance(cache, MutationOutcome):
+        return cache
     return versions, waivers, waiver_rows, cache, _plan_functions(
         measured, diff_lines, cached, cwd, waivers
     )
+
+
+def _readable_cache(
+    out_dir: Path, cwd: Path, versions: dict[str, str], waiver_rows: list[WaiverRow]
+) -> tuple[_Cache | MutationOutcome, _CacheView]:
+    suite = _safe_fingerprint(cwd, versions, waiver_rows)
+    if isinstance(suite, MutationOutcome):
+        return suite, _CacheView({}, False)
+    cache = _Cache(out_dir / CACHE_NAME, {"mutmut": versions["mutmut"], "suite": suite})
+    cached, broken = _safe_cache(cache, versions, waiver_rows)
+    return (cache if broken is None else broken), cached
+
+
+def _wanted_files(diff_lines: dict[str, set[int]], view: _CacheView) -> frozenset[str]:
+    """Só funções desses arquivos viram candidatas ou saem do cache: o resto não é medido."""
+    return frozenset(diff_lines) | {key.rpartition("::")[0] for key in view.held}
 
 
 def _mutmut_versions() -> tuple[dict[str, str], MutationOutcome | None]:
@@ -202,7 +259,7 @@ def _mutmut_versions() -> tuple[dict[str, str], MutationOutcome | None]:
     try:
         versions["mutmut"] = mutmut_version()
     except ToolError as exc:
-        return versions, _outcome(
+        return versions, mutation_outcome(
             GateResult("mutate", "not_run", msg("tool.missing", tool=reason(exc))),
             CONFIG_OR_TOOL,
             versions,
@@ -210,23 +267,15 @@ def _mutmut_versions() -> tuple[dict[str, str], MutationOutcome | None]:
     return versions, None
 
 
-def _loaded_waivers(
-    cwd: Path, versions: dict[str, str]
-) -> tuple[list[Waiver], MutationOutcome | None]:
-    try:
-        return load_waivers(cwd), None
-    except WaiverError as exc:
-        return [], _outcome(GateResult("mutate", "not_run", reason(exc)), CONFIG_OR_TOOL, versions)
-
-
 def _safe_measured(
     cwd: Path,
     config: Config,
+    wanted: frozenset[str],
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
 ) -> tuple[list[CyclomaticFunction], MutationOutcome | None]:
     try:
-        return _measured_functions(cwd, config), None
+        return _measured_functions(cwd, config, wanted), None
     except (ToolError, OSError, LizardParseError) as exc:
         return [], _tool_outcome(reason(exc), versions, waiver_rows)
 
@@ -287,18 +336,18 @@ def _carried_rows(
 
 def _baseline_outcome(
     cwd: Path,
-    baseline: int | None,
+    baseline: SuiteRun | None,
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
 ) -> MutationOutcome | None:
     try:
-        code = pytest_exit_code(cwd) if baseline is None else baseline
+        run = pytest_exit_code(cwd) if baseline is None else baseline
     except ToolError as exc:
         return _tool_outcome(reason(exc), versions, waiver_rows)
-    if pytest_passed(code):
+    if pytest_passed(run.code):
         return None
-    return _outcome(
-        GateResult("mutate", "not_run", msg("probe.baseline_failed")),
+    return mutation_outcome(
+        GateResult("mutate", "not_run", baseline_failed("pytest", run.code, run.tail)),
         BASELINE_BROKEN,
         versions,
         waivers=waiver_rows,
@@ -314,16 +363,17 @@ def _collect_fresh(
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
     waivers: list[Waiver],
-) -> list[Mutant] | MutationOutcome:
+) -> tuple[list[Mutant], list[str]] | MutationOutcome:
     try:
         work = _mutmut_workdir(cwd, out_dir, config.include)
     except OSError as exc:
         failed = msg("mutate.workdir_failed", path=str(out_dir / _WORKDIR), detail=str(exc))
         return _tool_outcome(failed, versions, waiver_rows)
-    parsed, failed = _run_and_parse(work, remutate, max_workers, versions, waiver_rows)
+    parsed, failed, unshown = _run_and_parse(work, remutate, max_workers, versions, waiver_rows)
     if failed is not None:
         return failed
-    return apply_waivers([item for item in parsed if _belongs(item, remutate)], waivers)
+    index = _index_functions(remutate)
+    return apply_waivers([item for item in parsed if _owners(index, item)], waivers), unshown
 
 
 def _run_and_parse(
@@ -332,7 +382,7 @@ def _run_and_parse(
     max_workers: int | None,
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
-) -> tuple[list[Mutant], MutationOutcome | None]:
+) -> tuple[list[Mutant], MutationOutcome | None, list[str]]:
     patterns = [
         pattern for item in remutate for pattern in mutmut_run_patterns(item.file, item.name)
     ]
@@ -341,20 +391,25 @@ def _run_and_parse(
         raw_results = mutmut_results(cwd)
         parsed = mutants_from_raw(raw_results, {})
     except (ToolError, MutmutParseError) as exc:
-        return [], _tool_outcome(reason(exc), versions, waiver_rows)
-    belonging = [item for item in parsed if _belongs(item, remutate)]
-    shows = _shows_for(cwd, ids_for_show(belonging))
+        return [], _tool_outcome(reason(exc), versions, waiver_rows), []
+    index = _index_functions(remutate)
+    belonging = [item for item in parsed if _owners(index, item)]
+    shows, unshown = _shows_for(cwd, ids_for_show(belonging), max_workers)
     try:
-        return _with_file_lines(mutants_from_raw(raw_results, shows), remutate), None
+        return _located(mutants_from_raw(raw_results, shows), index), None, unshown
     except MutmutParseError as exc:
-        return [], _tool_outcome(reason(exc), versions, waiver_rows)
+        return [], _tool_outcome(reason(exc), versions, waiver_rows), unshown
 
 
 def _with_file_lines(mutants: list[Mutant], functions: list[CyclomaticFunction]) -> list[Mutant]:
+    return _located(mutants, _index_functions(functions))
+
+
+def _located(mutants: list[Mutant], index: _FunctionIndex) -> list[Mutant]:
     """O diff do mutmut 3.8 começa na função. A linha do arquivo é start_line + relativa - 1."""
     located: list[Mutant] = []
     for mutant in mutants:
-        start = _start_line(mutant, functions)
+        start = _indexed_start_line(index, mutant)
         if start is None or mutant.line <= 0:
             located.append(mutant)
             continue
@@ -363,19 +418,28 @@ def _with_file_lines(mutants: list[Mutant], functions: list[CyclomaticFunction])
 
 
 def _start_line(mutant: Mutant, functions: list[CyclomaticFunction]) -> int | None:
-    for item in functions:
-        if id_matches_function(mutant.id, item.file, item.name):
-            return item.start_line
-    return None
+    return _indexed_start_line(_index_functions(functions), mutant)
 
 
-def _shows_for(cwd: Path, mutant_ids: list[str]) -> dict[str, str]:
-    shows: dict[str, str] = {}
-    for mutant_id in mutant_ids:
-        shown = _one_show(cwd, mutant_id)
-        if shown is not None:
-            shows[mutant_id] = shown
-    return shows
+def _indexed_start_line(index: _FunctionIndex, mutant: Mutant) -> int | None:
+    owners = _owners(index, mutant)
+    if not owners:
+        return None
+    return index.functions[owners[0]].start_line
+
+
+def _shows_for(
+    cwd: Path, mutant_ids: list[str], max_workers: int | None
+) -> tuple[dict[str, str], list[str]]:
+    """Devolve os shows e, em ordem, os ids cujo `mutmut show` falhou.
+
+    Cada `mutmut show` é um processo novo. Em paralelo, o custo fixo não soma por mutante.
+    """
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        shown = list(pool.map(lambda mutant_id: _one_show(cwd, mutant_id), mutant_ids))
+    shows = {mutant_id: diff for mutant_id, diff in zip(mutant_ids, shown) if diff is not None}
+    unshown = [mutant_id for mutant_id, diff in zip(mutant_ids, shown) if diff is None]
+    return shows, unshown
 
 
 def _one_show(cwd: Path, mutant_id: str) -> str | None:
@@ -388,7 +452,7 @@ def _one_show(cwd: Path, mutant_id: str) -> str | None:
 def _tool_outcome(
     why: Text, versions: dict[str, str], waiver_rows: list[WaiverRow]
 ) -> MutationOutcome:
-    return _outcome(
+    return mutation_outcome(
         GateResult("mutate", "not_run", why), CONFIG_OR_TOOL, versions, waivers=waiver_rows
     )
 
@@ -407,10 +471,11 @@ def _split_functions(
     keys = _candidate_keys(measured, diff_lines, survivor_keys, by_key)
     remutate: list[CyclomaticFunction] = []
     reuse: list[tuple[str, dict[str, object]]] = []
+    lines = _line_reader(cwd)
     for key in sorted(keys):
         item = by_key[key]
         entry = _reusable_entry(view, key)
-        digest = _function_hash(cwd, item.file, item.start_line, item.end_line)
+        digest = _function_hash(lines(item.file), item.start_line, item.end_line)
         if entry is not None and not _needs_remutation(entry, digest, waivers, view.source):
             reuse.append((key, entry))
         else:
@@ -461,12 +526,12 @@ def _carry(entry: dict[str, object], waivers: list[Waiver]) -> bool:
     return bool(survived) and all(item.waiver for item in survived)
 
 
-def _cached_mutants(entry: dict[str, object]) -> list[Mutant]:
+def _cached_mutants(entry: dict[str, object], file_start: int | None = None) -> list[Mutant]:
     mutants = entry.get("mutants")
     if not isinstance(mutants, list):
         return []
     return [
-        _mutant_from_row(item)
+        _mutant_from_row(item, file_start)
         for item in mutants
         if isinstance(item, dict) and isinstance(item.get("id"), str)
     ]
@@ -487,26 +552,25 @@ def _view_cache(raw: object, key: dict[str, str]) -> _CacheView:
         if isinstance(functions, dict)
         else {}
     )
-    for entry in held.values():
-        _cached_mutants(entry)
+    _validate_cache_rows(held)
     may_reuse = all(raw.get(field) == key[field] for field in key)
     return _CacheView(held, may_reuse)
+
+
+def _validate_cache_rows(held: dict[str, dict[str, object]]) -> None:
+    for entry in held.values():
+        _cached_mutants(entry)
 
 
 def _mutants_from_cache(
     reuse: list[tuple[str, dict[str, object]]],
     functions: dict[str, CyclomaticFunction] | None = None,
 ) -> list[Mutant]:
-    mutants: list[Mutant] = []
-    for key, entry in reuse:
-        rows = entry.get("mutants")
-        if not isinstance(rows, list):
-            continue
-        start = _reuse_start(key, entry, functions or {})
-        for row in rows:
-            if isinstance(row, dict) and isinstance(row.get("id"), str):
-                mutants.append(_mutant_from_row(row, start))
-    return mutants
+    return [
+        mutant
+        for key, entry in reuse
+        for mutant in _cached_mutants(entry, _reuse_start(key, entry, functions or {}))
+    ]
 
 
 def _reuse_start(
@@ -581,44 +645,63 @@ def _blocking_mutants(judged: list[tuple[Mutant, bool]]) -> list[Mutant]:
     return [item for item, blocking in judged if blocking]
 
 
-def _finish(
+def finish_outcome(
     mutants: list[Mutant],
     diff_lines: dict[str, set[int]],
     remutated: list[str],
     reused: list[str],
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
+    unshown: list[str] | None = None,
 ) -> MutationOutcome:
+    notes = _show_notes(unshown or [])
     visible = [item for item in mutants if item.status == "survived"]
     targets = survivor_targets(mutants)
     judged = [(item, _blocks(item, diff_lines)) for item in visible]
     rows = [_reported_survivor(item, blocking, targets) for item, blocking in judged]
     blockers = _blocking_mutants(judged)
     uncovered = no_coverage_summary(mutants, [*remutated, *reused])
-    summary = {"remutated": remutated, "reused": reused, "no_coverage": uncovered}
+    summary: MutationSummary = {"remutated": remutated, "reused": reused, "no_coverage": uncovered}
     if not blockers:
-        result = _passing_result(int(uncovered["total"]))
+        result = _passing_result(uncovered["total"])
         code = UNWAIVED_SURVIVOR if result.status == "failed" else PASSED
-        return _outcome(
-            result,
+        return mutation_outcome(
+            with_notes(result, notes),
             code,
             versions,
             waivers=waiver_rows,
             survivors=rows,
             summary=summary,
+            notes=notes,
         )
     listed = ", ".join(f"{item.function}@{item.file}:{item.line}" for item in blockers)
-    return _outcome(
-        GateResult("mutate", "failed", msg("mutate.unwaived", mutants=listed)),
+    return mutation_outcome(
+        with_notes(GateResult("mutate", "failed", msg("mutate.unwaived", mutants=listed)), notes),
         UNWAIVED_SURVIVOR,
         versions,
         waivers=waiver_rows,
         survivors=rows,
         summary=summary,
+        notes=notes,
     )
 
 
-def no_coverage_summary(mutants: list[Mutant], labels: list[str]) -> dict[str, object]:
+def _show_notes(unshown: list[str]) -> tuple[Text, ...]:
+    if not unshown:
+        return ()
+    key = "mutate.show_failed_one" if len(unshown) == 1 else "mutate.show_failed_many"
+    return (msg(key, count=len(unshown), first=unshown[0]),)
+
+
+def with_notes(result: GateResult, notes: tuple[Text, ...]) -> GateResult:
+    """Anexa avisos ao motivo sem mudar o status do gate."""
+    reason_text = result.reason
+    for note in notes:
+        reason_text = note if not reason_text else msg("probe.joined", first=reason_text, second=note)
+    return replace(result, reason=reason_text)
+
+
+def no_coverage_summary(mutants: list[Mutant], labels: list[str]) -> NoCoverage:
     """O mutmut deixa `file` vazio sem `show`, então o id casa o prefixo.
 
     O Stryker preenche arquivo e função, e o id não tem esse prefixo.
@@ -652,7 +735,7 @@ def _count_order(row: tuple[int, str, str]) -> tuple[int, str, str]:
     return -count, file, function
 
 
-def _count_row(row: tuple[int, str, str]) -> dict[str, object]:
+def _count_row(row: tuple[int, str, str]) -> UncoveredFunction:
     count, file, function = row
     return {"file": file, "function": function, "count": count}
 
@@ -665,7 +748,7 @@ def _passing_result(uncovered: int) -> GateResult:
 
 
 def focus_with_survivors(
-    focus: list[FocusRow], survivors: list[dict[str, object]]
+    focus: list[FocusRow], survivors: list[SurvivorRow]
 ) -> list[FocusRow]:
     scores: dict[str, float] = {str(item["file"]): float(item["risk"]) for item in focus}
     for item in survivors:
@@ -687,9 +770,33 @@ def focus_with_survivors(
     return rows
 
 
-def _measured_functions(cwd: Path, config: Config) -> list[CyclomaticFunction]:
-    raw = run_lizard_csv(cwd, config.include, config.exclude)
-    functions = parse_lizard_csv(raw)
+_LIZARD_BATCH = 200
+"""Um diff grande vai ao lizard em lotes para não estourar o limite de argumentos do sistema."""
+
+
+def _lizard_functions(
+    cwd: Path, paths: list[str], exclude: tuple[str, ...]
+) -> list[CyclomaticFunction]:
+    batches = [
+        paths[start : start + _LIZARD_BATCH] for start in range(0, len(paths), _LIZARD_BATCH)
+    ] or [paths]
+    return [item for batch in batches for item in parse_lizard_csv(run_lizard_csv(cwd, batch, exclude))]
+
+
+def _measured_functions(
+    cwd: Path, config: Config, wanted: frozenset[str] | None = None
+) -> list[CyclomaticFunction]:
+    """Com `wanted`, o lizard e o parse só leem esses arquivos do `include`."""
+    paths = list(config.include)
+    if wanted is not None:
+        paths = [
+            path
+            for path in lizard_source_files(cwd, config.include, config.exclude)
+            if relative_path(cwd, path) in wanted
+        ]
+        if not paths:
+            return []
+    functions = _lizard_functions(cwd, paths, config.exclude)
     measured: list[CyclomaticFunction] = []
     for item in functions:
         measured.append(
@@ -717,29 +824,70 @@ def _named_for_mutmut(cwd: Path, measured: list[CyclomaticFunction]) -> list[Cyc
 
 
 def _read_sources(cwd: Path, measured: list[CyclomaticFunction]) -> dict[str, str]:
-    try:
-        return {item.file: (cwd / item.file).read_text() for item in measured}
-    except UnicodeDecodeError as exc:
-        raise ToolError(str(exc)) from exc
+    sources: dict[str, str] = {}
+    for item in measured:
+        try:
+            sources[item.file] = (cwd / item.file).read_text()
+        except UnicodeDecodeError as exc:
+            raise ToolError(msg("tool.detail", tool=item.file, detail=str(exc))) from exc
+    return sources
+
+
+_ID_END = re.compile(r"__mutmut(?=_|\Z)")
+
+
+@dataclass(frozen=True)
+class _FunctionIndex:
+    """Posições das funções pelo prefixo do id do mutmut, calculado uma vez por função."""
+
+    functions: list[CyclomaticFunction]
+    by_prefix: dict[str, list[int]]
+
+
+def _index_functions(functions: list[CyclomaticFunction]) -> _FunctionIndex:
+    by_prefix: dict[str, list[int]] = {}
+    for position, item in enumerate(functions):
+        by_prefix.setdefault(mutmut_id_prefix(item.file, item.name), []).append(position)
+    return _FunctionIndex(functions, by_prefix)
+
+
+def _owners(index: _FunctionIndex, mutant: Mutant) -> list[int]:
+    """Posições, em ordem, das funções cujo prefixo casa com o id, como `id_matches_function`.
+
+    Todo prefixo termina em `__mutmut`, e o id casa quando é o prefixo ou segue com `_`.
+    Cada `__mutmut` seguido de `_` ou do fim do id dá um candidato, buscado no dicionário.
+    """
+    mutant_id = mutant.id
+    found: list[int] = []
+    for cut in _ID_END.finditer(mutant_id):
+        found.extend(index.by_prefix.get(mutant_id[: cut.end()], ()))
+    return sorted(found)
 
 
 def _belongs(mutant: Mutant, functions: list[CyclomaticFunction]) -> bool:
-    return any(id_matches_function(mutant.id, item.file, item.name) for item in functions)
+    return bool(_owners(_index_functions(functions), mutant))
+
+
+def _mutants_by_function(
+    functions: list[CyclomaticFunction], mutants: list[Mutant]
+) -> list[list[Mutant]]:
+    index = _index_functions(functions)
+    grouped: list[list[Mutant]] = [[] for _ in functions]
+    for mutant in mutants:
+        for position in _owners(index, mutant):
+            grouped[position].append(mutant)
+    return grouped
 
 
 def _cache_body(
     cwd: Path, functions: list[CyclomaticFunction], mutants: list[Mutant], source: str | None = None
 ) -> dict[str, object]:
     body: dict[str, object] = {}
-    for item in functions:
-        own = [
-            mutant
-            for mutant in mutants
-            if id_matches_function(mutant.id, item.file, item.name)
-        ]
+    lines = _line_reader(cwd)
+    for item, own in zip(functions, _mutants_by_function(functions, mutants)):
         key = f"{item.file}::{item.name}"
         body[key] = {
-            "hash": _function_hash(cwd, item.file, item.start_line, item.end_line),
+            "hash": _function_hash(lines(item.file), item.start_line, item.end_line),
             "file": item.file,
             "name": item.name,
             "start_line": item.start_line,
@@ -751,8 +899,19 @@ def _cache_body(
     return body
 
 
-def _function_hash(cwd: Path, file: str, start: int, end: int) -> str:
-    lines = (cwd / file).read_text().splitlines()
+def _line_reader(cwd: Path) -> Callable[[str], list[str]]:
+    """Lê e divide cada arquivo uma vez por chamada, para as funções do mesmo arquivo."""
+    read: dict[str, list[str]] = {}
+
+    def lines(file: str) -> list[str]:
+        if file not in read:
+            read[file] = (cwd / file).read_text().splitlines()
+        return read[file]
+
+    return lines
+
+
+def _function_hash(lines: list[str], start: int, end: int) -> str:
     text = "\n".join(lines[start - 1 : end])
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -844,8 +1003,10 @@ def _read_mutants(
     try:
         raw = json.loads(path.read_bytes().decode())
         return rows(raw) if isinstance(raw, dict) else []
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return []
+    except (OSError, ValueError) as exc:
+        raise WaiverError(msg("mutate.cache_invalid", detail=f"{path.name}: {exc}")) from exc
 
 
 def _cache_mutants(raw: dict[str, object]) -> list[Mutant]:
@@ -854,10 +1015,19 @@ def _cache_mutants(raw: dict[str, object]) -> list[Mutant]:
 
 def _reported_survivor(
     mutant: Mutant, blocking: bool, targets: dict[str, SurvivorTargets]
-) -> dict[str, object]:
+) -> SurvivorRow:
     found = targets.get(mutant.id)
-    exact = None if found is None else found.exact
-    return {**_mutant_row(mutant), "blocking": blocking, "target": exact}
+    return {
+        "id": mutant.id,
+        "function": mutant.function,
+        "file": mutant.file,
+        "line": mutant.line,
+        "operator": mutant.operator,
+        "status": mutant.status,
+        "waiver": mutant.waiver,
+        "blocking": blocking,
+        "target": None if found is None else found.exact,
+    }
 
 
 def _mutant_row(mutant: Mutant) -> dict[str, object]:
@@ -938,13 +1108,14 @@ def _has_mutmut_config(cwd: Path) -> bool:
     return setup.is_file() and "[mutmut]" in setup.read_text()
 
 
-def _outcome(
+def mutation_outcome(
     result: GateResult,
     exit_code: int,
     versions: dict[str, str],
     waivers: list[WaiverRow] | None = None,
-    survivors: list[dict[str, object]] | None = None,
-    summary: dict[str, object] | None = None,
+    survivors: list[SurvivorRow] | None = None,
+    summary: MutationSummary | None = None,
+    notes: tuple[Text, ...] = (),
 ) -> MutationOutcome:
     return MutationOutcome(
         result=result,
@@ -953,4 +1124,5 @@ def _outcome(
         waivers=waivers or [],
         survivors=survivors or [],
         summary=summary or {"remutated": [], "reused": []},
+        notes=notes,
     )

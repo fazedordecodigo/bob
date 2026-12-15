@@ -1,22 +1,20 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from bob_quality.adapters.runner import (
-    ProcessExit,
     ProcessFault,
     Runner,
-    banner_version,
     default_runner,
+    optional_int,
+    tool_version,
 )
 from bob_quality.messages import Text, msg
 
-_VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
 _IGNORE = "DEP002,DEP004,DEP005"
 
 
@@ -64,7 +62,9 @@ def run_deptry(
     timeout_seconds: int,
     runner: Runner = default_runner,
 ) -> DeptryCapture:
-    version = _version(cwd, timeout_seconds, runner)
+    version = tool_version(
+        [sys.executable, "-m", "deptry", "--version"], cwd, timeout_seconds, runner
+    )
     with tempfile.TemporaryDirectory(prefix="bob-deptry-") as tmp:
         out = Path(tmp) / "deptry.json"
         args = [
@@ -91,13 +91,6 @@ def run_deptry(
         )
 
 
-def _version(cwd: Path, timeout: int, runner: Runner) -> str:
-    result = runner([sys.executable, "-m", "deptry", "--version"], cwd, timeout)
-    if not isinstance(result, ProcessExit):
-        return "unknown"
-    return banner_version(result, _VERSION)
-
-
 def _read(path: Path) -> tuple[DeptryViolation, ...] | None:
     if not path.is_file():
         return None
@@ -117,10 +110,4 @@ def _violation(item: object) -> DeptryViolation | None:
     file = location.get("file")
     if not isinstance(file, str):
         return None
-    return DeptryViolation(error["code"], module, file, _line(location.get("line")))
-
-
-def _line(value: object) -> int | None:
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    return None
+    return DeptryViolation(error["code"], module, file, optional_int(location.get("line")))

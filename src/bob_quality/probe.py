@@ -6,8 +6,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bob_quality.core import coverage_for, to_metric
-from bob_quality.diff import function_is_changed
+from bob_quality.diff import function_is_changed, repo_relative
 from bob_quality.messages import Text
+from bob_quality.tools import SuiteRun
 from bob_quality.models import (
     CyclomaticFunction,
     FileCoverage,
@@ -22,8 +23,8 @@ class ProbeResult:
     versions: dict[str, str] = field(default_factory=dict)
     gate: GateResult | None = None
     exit_code: int | None = None
-    # Exit do pytest que a medição rodou. O gate mutate o usa como baseline.
-    baseline: int | None = None
+    # Exit e resumo do pytest que a medição rodou. O gate mutate o usa como baseline.
+    baseline: SuiteRun | None = None
 
     @classmethod
     def not_run(
@@ -31,7 +32,7 @@ class ProbeResult:
         versions: dict[str, str],
         reason: Text,
         exit_code: int,
-        baseline: int | None = None,
+        baseline: SuiteRun | None = None,
     ) -> ProbeResult:
         return cls(
             versions=versions,
@@ -42,11 +43,10 @@ class ProbeResult:
 
 
 def relative_path(cwd: Path, path: str) -> str:
-    resolved = Path(path)
-    try:
-        return resolved.resolve().relative_to(cwd.resolve()).as_posix()
-    except ValueError:
+    relative = repo_relative(cwd, path)
+    if relative is None:
         return Path(path).as_posix()
+    return relative
 
 
 def build_metrics(

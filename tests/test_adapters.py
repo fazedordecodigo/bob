@@ -99,3 +99,5 @@ def test_jscpd_adapter_reads_similarity_and_drops_a_kind_that_is_not_text() -> N
     clones = parse_jscpd_json(json.dumps({"duplicates": [duplicate]}))
 
     assert clones == [Clone("a.py", 1, 4, "b.py", 5, 8, 4, 30, similarity=0.75, kind="")]
+
+

@@ -1,39 +1,46 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
+from functools import partial
 from pathlib import Path
 
 from bob_quality.adapters.lizard import LizardParseError, parse_lizard_csv
 from bob_quality.adapters.stryker import StrykerParseError, mutants_from_report
 from bob_quality.config import Config
-from bob_quality.deps_gate import _TS_EXTENSIONS
-from bob_quality.diff import function_is_changed
+from bob_quality.deps_gate import TS_EXTENSIONS
+from bob_quality.diff import function_is_changed, repo_relative
 from bob_quality.exit_codes import BASELINE_BROKEN, CONFIG_OR_TOOL
-from bob_quality.messages import Text, msg, reason
+from bob_quality.messages import Text, baseline_failed, msg, reason
 from bob_quality.models import CyclomaticFunction, GateResult, WaiverRow
-from bob_quality.mutate import MutationOutcome, _finish, _outcome, write_stryker_mutants
+from bob_quality.mutate import (
+    MutationOutcome,
+    finish_outcome,
+    mutation_outcome,
+    write_stryker_mutants,
+)
+from bob_quality.mutmut_tool import failure_text
 from bob_quality.npm_tools import (
-    _user_vitest_config,
     installed_npm_version,
     node_missing_message,
     npm_prefix,
+    user_vitest_config,
 )
 from bob_quality.probe import relative_path
-from bob_quality.tools import ToolError, run_lizard_csv
-from bob_quality.waivers import Waiver, WaiverError, apply_waivers, load_waivers
+from bob_quality.tools import ToolError, output_tail, run_lizard_csv, run_suite, suite_env
+from bob_quality.waivers import Waiver, apply_waivers, load_waivers
 
 INCREMENTAL_NAME = "stryker-incremental.json"
 REPORT_NAME = "stryker-report.json"
 CONFIG_NAME = "stryker.config.json"
 TEMP_NAME = "stryker-tmp"
-MUTATE_EXTENSIONS = _TS_EXTENSIONS
+MUTATE_EXTENSIONS = TS_EXTENSIONS
 _PLUGIN = Path(__file__).resolve().parent / "js" / "stryker-vitest5-plugin.mjs"
 # Frase do ConfigError em @stryker-mutator/core 10.0.0 (3-dry-run-executor).
 _DRY_RUN_FAILED = "There were failed tests in the initial test run."
 _CORE = "@stryker-mutator/core"
 _RUNNER = "@stryker-mutator/vitest-runner"
+_RUN_TIMEOUT_SECONDS = 1800
 
 
 def run_typescript_mutation(
@@ -70,7 +77,7 @@ def _with_loaded_waivers(
 ) -> tuple[MutationOutcome | None, Text | None]:
     try:
         versions, waivers, waiver_rows = _loaded(cwd)
-    except (ToolError, WaiverError) as exc:
+    except ToolError as exc:
         return _not_run(reason(exc), {}), None
     return _with_spans(cwd, config, diff_lines, out_dir, versions, waivers, waiver_rows, max_workers)
 
@@ -96,7 +103,7 @@ def _with_spans(
     except (ToolError, OSError, LizardParseError) as exc:
         return _not_run(reason(exc), versions, waiver_rows), None
     if not spans:
-        return _finish([], diff_lines, [], [], versions, waiver_rows), None
+        return finish_outcome([], diff_lines, [], [], versions, waiver_rows), None
     return _with_stryker(cwd, out_dir, spans, diff_lines, versions, waivers, waiver_rows, max_workers)
 
 
@@ -213,17 +220,26 @@ def _report_or_retry(
     waiver_rows: list[WaiverRow],
     waivers: list[Waiver],
 ) -> MutationOutcome:
-    found = _read_report(cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers)
+    attempt = partial(
+        _read_report, cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers
+    )
+    try:
+        found, completed = attempt()
+        if found is None and incremental_path.is_file():
+            incremental_path.unlink()
+            found, completed = attempt()
+    except subprocess.TimeoutExpired:
+        return _not_run(
+            msg("stryker.timeout", seconds=_RUN_TIMEOUT_SECONDS), versions, waiver_rows
+        )
     if found is not None:
         return found
-    if incremental_path.is_file():
-        incremental_path.unlink()
-        found = _read_report(
-            cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers
-        )
-        if found is not None:
-            return found
-    return _not_run(msg("stryker.no_report"), versions, waiver_rows)
+    return _not_run(_no_report(completed), versions, waiver_rows)
+
+
+def _no_report(completed: subprocess.CompletedProcess[str]) -> Text:
+    detail = failure_text(completed.stdout, completed.stderr) or f"exit {completed.returncode}"
+    return msg("tool.detail", tool=msg("stryker.no_report"), detail=detail)
 
 
 def _read_report(
@@ -235,13 +251,14 @@ def _read_report(
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
     waivers: list[Waiver],
-) -> MutationOutcome | None:
+) -> tuple[MutationOutcome | None, subprocess.CompletedProcess[str]]:
     completed = _invoke(cwd, report_path, argv)
     if report_path.is_file():
-        return _from_report(report_path, spans, diff_lines, versions, waiver_rows, waivers)
+        found = _from_report(report_path, spans, diff_lines, versions, waiver_rows, waivers)
+        return found, completed
     if _dry_run_failed(completed):
-        return _baseline(versions, waiver_rows)
-    return None
+        return _baseline(completed, versions, waiver_rows), completed
+    return None, completed
 
 
 def _write_config(
@@ -252,7 +269,7 @@ def _write_config(
     report_path: Path,
 ) -> None:
     vitest: dict[str, object] = {"related": False}
-    user_config = _user_vitest_config(cwd)
+    user_config = user_vitest_config(cwd)
     if user_config is not None:
         vitest["configFile"] = str(user_config.resolve())
     payload = {
@@ -302,16 +319,9 @@ def _invoke(
     cwd: Path, report_path: Path, argv: list[str]
 ) -> subprocess.CompletedProcess[str]:
     report_path.unlink(missing_ok=True)
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+    env = suite_env()
     _preload_vitest_hook(env)
-    return subprocess.run(
-        argv,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        env=env,
-    )
+    return run_suite(argv, cwd, env, timeout=_RUN_TIMEOUT_SECONDS)
 
 
 def _preload_vitest_hook(env: dict[str, str]) -> None:
@@ -340,14 +350,17 @@ def _from_report(
     mutants = apply_waivers(mutants_from_report(payload, spans), waivers)
     write_stryker_mutants(report_path.parent, mutants)
     labels = [f"{span.file}::{span.name}" for span in spans]
-    return _finish(mutants, diff_lines, labels, [], versions, waiver_rows)
+    return finish_outcome(mutants, diff_lines, labels, [], versions, waiver_rows)
 
 
 def _baseline(
-    versions: dict[str, str], waiver_rows: list[WaiverRow]
+    completed: subprocess.CompletedProcess[str],
+    versions: dict[str, str],
+    waiver_rows: list[WaiverRow],
 ) -> MutationOutcome:
-    return _outcome(
-        GateResult("mutate", "not_run", msg("probe.baseline_failed")),
+    tail = output_tail(completed.stdout, completed.stderr)
+    return mutation_outcome(
+        GateResult("mutate", "not_run", baseline_failed("stryker", completed.returncode, tail)),
         BASELINE_BROKEN,
         versions,
         waivers=waiver_rows,
@@ -359,7 +372,7 @@ def _not_run(
     versions: dict[str, str],
     waiver_rows: list[WaiverRow] | None = None,
 ) -> MutationOutcome:
-    return _outcome(
+    return mutation_outcome(
         GateResult("mutate", "not_run", why),
         CONFIG_OR_TOOL,
         versions,
@@ -368,7 +381,7 @@ def _not_run(
 
 
 def _relative(cwd: Path, path: Path) -> str:
-    try:
-        return path.resolve().relative_to(cwd.resolve()).as_posix()
-    except ValueError:
+    relative = repo_relative(cwd, str(path))
+    if relative is None:
         return str(path.resolve())
+    return relative

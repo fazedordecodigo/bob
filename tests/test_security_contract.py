@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from helpers import in_both
+from helpers import git, in_both
 
 from bob_quality.churn import ChurnUnavailable
 from bob_quality.config import Config
@@ -71,17 +71,13 @@ def _repo(tmp_path: Path) -> Path:
     source = repo / "src"
     source.mkdir(parents=True)
     (source / "app.py").write_text("def ready():\n    return 1\n")
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "commit.gpgsign", "false")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "base")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "commit.gpgsign", "false")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "base")
     return repo
-
-
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
 
 
 def _high(line: int = 1) -> Finding:
@@ -221,30 +217,6 @@ def test_scanner_table_rejects_a_broken_row_and_publishes_the_vocabulary() -> No
         _reject_bad_table((replace(bandit, labels=("HIGH", "HIGH")),))
     with pytest.raises(RuntimeError, match="^empty measurement exits: bandit$"):
         _reject_bad_table((replace(bandit, measurement_exits=frozenset()),))
-
-
-def test_a_duplicate_waiver_is_not_run(tmp_path: Path) -> None:
-    repo = _repo(tmp_path)
-    waiver_dir = repo / ".bob"
-    waiver_dir.mkdir()
-    (waiver_dir / "waivers.yaml").write_text(
-        "waivers:\n"
-        "  - {id: sast:bandit:B602, reason: one, author: ada, date: '2026-10-12'}\n"
-        "  - {id: sast:bandit:B602, reason: two, author: ada, date: '2026-10-12'}\n"
-    )
-
-    result, code, versions, report = run_security_gate(repo, Config(), "main", {})
-
-    assert result.name == "security"
-    assert result.status == "not_run"
-    assert result.reason is not None
-    assert in_both(result.reason) == (
-        ".bob/waivers.yaml: waivers[1].id repeats waivers[0].id",
-        ".bob/waivers.yaml: waivers[1].id repete waivers[0].id",
-    )
-    assert code == CONFIG_OR_TOOL
-    assert versions == {}
-    assert report == SecurityReport((), ())
 
 
 def test_bandit_scan_pins_the_process_and_an_empty_include(
@@ -397,9 +369,7 @@ def test_baseline_uses_this_repo_and_names_a_bad_base(tmp_path: Path) -> None:
     rows = scanners_for(("python",))
     assert _baseline(repo, "main", rows) == (None, None)
 
-    sha = subprocess.check_output(
-        ["git", "merge-base", "main", "HEAD"], cwd=repo, text=True
-    ).strip()
+    sha = git(repo, "merge-base", "main", "HEAD")
     assert _baseline(repo, "main", scanners_for(("typescript",))) == (sha, None)
 
     baseline, error = _baseline(repo, "not-a-base", scanners_for(("typescript",)))
@@ -498,17 +468,19 @@ def test_measure_forwards_security_and_assemble_publishes_it(tmp_path: Path, mon
     config = Config()
     diff = {"src/app.py": {1}}
     state = check_mod._measure(
-        tmp_path,
-        config,
-        "main",
-        diff,
-        10.0,
-        None,
+        check_mod._CheckContext(
+            tmp_path,
+            config,
+            "main",
+            diff,
+            10.0,
+            None,
+            tmp_path,
+            None,
+            False,
+            None,
+        ),
         ["security"],
-        tmp_path,
-        None,
-        False,
-        None,
     )
     assert seen["call"] == (tmp_path, config, "main", diff)
     assert state.security is security
@@ -674,33 +646,9 @@ def test_run_check_pins_arguments_and_the_waiver_report(
         return opened
 
     def fake_measure(
-        cwd: Path,
-        measured_config: Config,
-        base: str,
-        diff_lines: dict[str, set[int]],
-        max_crap: float,
-        coverage_file: Path | None,
-        gates: list[str],
-        out_dir: Path,
-        max_workers: int | None,
-        dry_fail: bool,
-        max_new_clones: int | None,
+        context: check_mod._CheckContext, gates: list[str]
     ) -> check_mod._Measured:
-        measures.append(
-            (
-                cwd,
-                measured_config,
-                base,
-                diff_lines,
-                max_crap,
-                coverage_file,
-                gates,
-                out_dir,
-                max_workers,
-                dry_fail,
-                max_new_clones,
-            )
-        )
+        measures.append((context, gates))
         state = check_mod._Measured()
         state.metrics = [
             FunctionMetric(
@@ -748,17 +696,19 @@ def test_run_check_pins_arguments_and_the_waiver_report(
     ]
     assert measures == [
         (
-            tmp_path,
-            config,
-            "origin/main",
-            diff,
-            12.5,
-            coverage,
+            check_mod._CheckContext(
+                cwd=tmp_path,
+                config=config,
+                base="origin/main",
+                diff_lines=diff,
+                max_crap=12.5,
+                coverage_file=coverage,
+                out_dir=out_dir,
+                max_workers=3,
+                dry_fail=False,
+                max_new_clones=None,
+            ),
             list(check_mod.DEFAULT_GATES),
-            out_dir,
-            3,
-            False,
-            None,
         )
     ]
     assert loads == [(tmp_path, "origin/main", "bob check", list(check_mod.DEFAULT_GATES))]

@@ -1,20 +1,23 @@
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from helpers import _git
+from helpers import git
 from bob_quality.adapters.deptry import DeptryCapture, DeptryRun, DeptryViolation
-from bob_quality.adapters.knip import KnipHit
+from bob_quality.adapters.knip import KnipHit, knip_command
 from bob_quality.adapters.manifests import AddedPackage
 from bob_quality.adapters.registries import DecidedAdvisory, HttpFault, UndecidedRecord
 from bob_quality.adapters.runner import ProcessExit, ProcessFault
 from bob_quality.config import Config
 from bob_quality.diff import changed_lines
+from bob_quality.messages import Message, msg
 from bob_quality.models import (
     Advisory,
+    GateResult,
     MissingPackage,
     RowBlock,
     SupplyFinding,
@@ -22,8 +25,10 @@ from bob_quality.models import (
     UnverifiedAdvisory,
     UnverifiedExistence,
 )
+from bob_quality.npm_tools import npm_prefix
 from bob_quality.supply import (
     _accept,
+    _with_unread,
     _advisory_record,
     _captured,
     _dedupe_key,
@@ -56,6 +61,7 @@ def test_accept_rejects_a_parsed_exit_when_the_document_is_missing(tmp_path: Pat
         None,
         findings,
         versions,
+        [],
     )
 
     assert accepted is False
@@ -79,6 +85,7 @@ def test_accept_rejects_an_unmeasured_exit_that_still_has_a_document(tmp_path: P
         None,
         findings,
         versions,
+        [],
     )
 
     assert accepted is False
@@ -175,7 +182,7 @@ def test_import_lines_keep_the_import_when_the_file_has_invalid_bytes(tmp_path: 
 
 
 def test_knip_file_reads_unresolved_when_unlisted_is_absent() -> None:
-    hit = KnipHit("left-pad", 4, 1)
+    hit = KnipHit("left-pad", 4)
 
     assert _knip_file(Path("."), "src/app.ts", {"unresolved": (hit,)}) == (
         UndeclaredImport("src/app.ts", "left-pad", 4),
@@ -183,9 +190,9 @@ def test_knip_file_reads_unresolved_when_unlisted_is_absent() -> None:
 
 
 def test_knip_hit_keeps_an_unresolved_package_and_an_unlisted_relative(tmp_path: Path) -> None:
-    package = _knip_hit(tmp_path, "src/app.ts", "unresolved", KnipHit("left-pad", 4, 1))
-    relative = _knip_hit(tmp_path, "src/app.ts", "unlisted", KnipHit("./local", 2, 1))
-    skipped = _knip_hit(tmp_path, "src/app.ts", "unresolved", KnipHit("./local", 9, 1))
+    package = _knip_hit(tmp_path, "src/app.ts", "unresolved", KnipHit("left-pad", 4))
+    relative = _knip_hit(tmp_path, "src/app.ts", "unlisted", KnipHit("./local", 2))
+    skipped = _knip_hit(tmp_path, "src/app.ts", "unresolved", KnipHit("./local", 9))
 
     assert package == (UndeclaredImport("src/app.ts", "left-pad", 4),)
     assert relative == (UndeclaredImport("src/app.ts", "./local", 2),)
@@ -214,6 +221,7 @@ def test_measure_python_passes_the_cwd_and_timeout_to_deptry(tmp_path: Path) -> 
         None,
         findings,
         versions,
+        [],
     )
 
     assert measured is True
@@ -227,7 +235,7 @@ def test_measure_typescript_keeps_the_npm_package_and_the_registry_timeout(tmp_p
     repo = _repo(tmp_path)
     (repo / "package.json").write_text('{\n  "name": "demo"\n}\n')
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "package.json").write_text(
         '{\n  "dependencies": {\n    "left-pad": "1.2.3"\n  }\n}\n'
     )
@@ -237,8 +245,6 @@ def test_measure_typescript_keeps_the_npm_package_and_the_registry_timeout(tmp_p
 
     def runner(args: list[str], cwd: Path, timeout: int) -> ProcessExit:
         calls.append((list(args), cwd, timeout))
-        if args[-1] == "--version":
-            return ProcessExit(0, "6.41.0\n", "")
         return ProcessExit(0, '{"issues": []}', "")
 
     def transport(method: str, url: str, body: bytes | None, timeout: int) -> HttpFault:
@@ -257,15 +263,59 @@ def test_measure_typescript_keeps_the_npm_package_and_the_registry_timeout(tmp_p
         transport,
         findings,
         versions,
+        [],
     )
 
     assert measured is True
-    assert calls[0][1:] == (repo, 17)
-    assert calls[1][1:] == (repo, 17)
+    assert calls == [(knip_command(npm_prefix()), repo, 17)]
     assert seen == [("GET", 17), ("POST", 17)]
     assert versions == {"knip": "6.41.0"}
     assert findings == [
         UnverifiedExistence("npm", "left-pad", "package.json", 3, "dns"),
+    ]
+
+
+def test_measure_typescript_reports_a_package_json_the_base_cannot_show(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    (repo / "package.json").write_text('{\n  "name": "demo"\n}\n')
+    _commit(repo, "base")
+    git(repo, "checkout", "-b", "head")
+    (repo / "package.json").write_text(
+        '{\n  "dependencies": {\n    "left-pad": "1.2.3"\n  }\n}\n'
+    )
+    _commit(repo, "head")
+    lines = changed_lines(repo, "main")
+
+    def runner(args: list[str], cwd: Path, timeout: int) -> ProcessExit:
+        if args[-1] == "--version":
+            return ProcessExit(0, "6.41.0\n", "")
+        return ProcessExit(0, '{"issues": []}', "")
+
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 128, "", "fatal: bad object main")
+
+    monkeypatch.setattr("bob_quality.adapters.manifests.subprocess.run", fake_run)
+    findings: list[SupplyFinding] = []
+    unread: list[Message] = []
+
+    measured = _measure_language(
+        "typescript", repo, Config(), lines, "main", runner, None, findings, {}, unread
+    )
+
+    assert measured is True
+    assert findings == []
+    assert unread == [
+        msg(
+            "supply.manifest_unread",
+            file="package.json",
+            detail=msg(
+                "git.command_failed",
+                command="show main:package.json",
+                detail="fatal: bad object main",
+            ),
+        )
     ]
 
 
@@ -288,6 +338,7 @@ def test_measure_language_skips_a_language_without_a_tool(tmp_path: Path) -> Non
         None,
         findings,
         versions,
+        [],
     )
 
     assert measured is False
@@ -372,12 +423,35 @@ def test_run_supply_gate_uses_the_default_runner_for_cwd_and_timeout(
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
     return repo
 
 
 def _commit(repo: Path, message: str) -> None:
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", message)
+
+
+def test_with_unread_leaves_the_result_alone_without_notes_or_when_not_run() -> None:
+    note = msg("supply.manifest_unread", file="package.json", detail="boom")
+    passed = GateResult("supply", "passed", None)
+    not_run = GateResult("supply", "not_run", msg("supply.unmeasured"))
+
+    assert _with_unread(passed, ()) is passed
+    assert _with_unread(not_run, (note,)) is not_run
+
+
+def test_with_unread_turns_a_pass_into_a_warn_and_appends_to_a_reason() -> None:
+    first = msg("supply.manifest_unread", file="package.json", detail="a")
+    second = msg("supply.manifest_unread", file="pyproject.toml", detail="b")
+    joined = msg("probe.joined", first=first, second=second)
+    warn = GateResult("supply", "warn", msg("supply.warn_one"))
+
+    assert _with_unread(GateResult("supply", "passed", None), (first, second)) == GateResult(
+        "supply", "warn", joined
+    )
+    assert _with_unread(warn, (first,)) == GateResult(
+        "supply", "warn", msg("probe.joined", first=msg("supply.warn_one"), second=first)
+    )

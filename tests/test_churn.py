@@ -9,8 +9,9 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from helpers import init_python_repo, run_bob
+from helpers import git, init_python_repo, run_bob
 
+from bob_quality import churn
 from bob_quality.check import run_check
 from bob_quality.churn import (
     ChurnMeasured,
@@ -48,6 +49,20 @@ def test_window_keeps_start_midnight_and_the_end_second(tmp_path: Path) -> None:
         (),
     )
     assert measure_churn(repo, tip, 90, {"src/a.py": {9}}, ("src",), ()) == ChurnMeasured(
+        ChurnWindow(90, date(2026, 10, 12)),
+        (FileChurn("src/a.py", 3, 1.0),),
+        (),
+    )
+
+
+def test_pathspec_modes_in_the_environment_keep_the_churn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, tip = _boundary(tmp_path)
+    for mode in ("GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"):
+        monkeypatch.setenv(mode, "1")
+
+    assert measure_churn(repo, tip, 90, {"src/a.py": {1}}, ("src",), ()) == ChurnMeasured(
         ChurnWindow(90, date(2026, 10, 12)),
         (FileChurn("src/a.py", 3, 1.0),),
         (),
@@ -469,7 +484,7 @@ def test_gates_churn_stays_a_missing_gate(tmp_path: Path) -> None:
 def test_relative_is_changed_lines_over_file_size(tmp_path: Path) -> None:
     repo = tmp_path / "ratio"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
+    git(repo, "init", "-b", "main")
     _commit(
         repo,
         "src/quarter.py",
@@ -488,9 +503,9 @@ def test_relative_is_changed_lines_over_file_size(tmp_path: Path) -> None:
     _commit(repo, "src/accent.py", "café\nline\n", "accent", _stamp("2020-01-15", "12:30:00"))
     binary = repo / "src/binary.bin"
     binary.write_bytes(b"\xff\xfe")
-    _git(repo, "add", "src/binary.bin")
-    _git(repo, "commit", "-m", "binary", when=_stamp("2020-01-15", "13:00:00"))
-    tip = _git(repo, "rev-parse", "HEAD")
+    git(repo, "add", "src/binary.bin")
+    git(repo, "commit", "-m", "binary", env_extra=_author(_stamp("2020-01-15", "13:00:00")))
+    tip = git(repo, "rev-parse", "HEAD")
     changed = _metric("src/quarter.py", "kept", 1, 5, True)
 
     section = measure_churn(
@@ -557,12 +572,7 @@ def test_a_shallow_clone_or_a_git_log_error_keeps_the_exit(
     ]
 
     shallow = tmp_path / "shallow"
-    subprocess.run(
-        ["git", "clone", "--depth", "1", "--branch", "work", str(repo), str(shallow)],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    git(tmp_path, "clone", "--depth", "1", "--branch", "work", str(repo), str(shallow))
     full_tip = run_check(repo, base=tip, gates=["nope"], reproduce="bob check")
     shallow_exit = run_check(shallow, base="HEAD", gates=["nope"], reproduce="bob check")
     shallow_payload = json.loads((shallow / ".bob" / "report.json").read_text())
@@ -636,52 +646,47 @@ def _stamp(day: str, clock: str) -> str:
     return f"{int(parsed.timestamp())} -0300"
 
 
+def _author(when: str) -> dict[str, str]:
+    return {
+        "GIT_AUTHOR_NAME": "bob-test",
+        "GIT_AUTHOR_EMAIL": "bob-test@example.com",
+        "GIT_COMMITTER_NAME": "bob-test",
+        "GIT_COMMITTER_EMAIL": "bob-test@example.com",
+        "GIT_AUTHOR_DATE": when,
+        "GIT_COMMITTER_DATE": when,
+    }
+
+
 def _git(repo: Path, *args: str, when: str | None = None) -> str:
-    env = os.environ.copy()
-    env["GIT_AUTHOR_NAME"] = "bob-test"
-    env["GIT_AUTHOR_EMAIL"] = "bob-test@example.com"
-    env["GIT_COMMITTER_NAME"] = "bob-test"
-    env["GIT_COMMITTER_EMAIL"] = "bob-test@example.com"
-    if when is not None:
-        env["GIT_AUTHOR_DATE"] = when
-        env["GIT_COMMITTER_DATE"] = when
-    completed = subprocess.run(
-        ["git", *args],
-        cwd=repo,
-        check=True,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    return completed.stdout.strip()
+    return git(repo, *args, env_extra=None if when is None else _author(when))
 
 
 def _commit(repo: Path, path: str, text: str, message: str, when: str) -> None:
     file = repo / path
     file.parent.mkdir(parents=True, exist_ok=True)
     file.write_text(text)
-    _git(repo, "add", path)
-    _git(repo, "commit", "-m", message, when=when)
+    git(repo, "add", path)
+    git(repo, "commit", "-m", message, env_extra=_author(when))
 
 
 def _boundary(tmp_path: Path) -> tuple[Path, str]:
     repo = tmp_path / "boundary"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
+    git(repo, "init", "-b", "main")
     _commit(repo, "README", "base\n", "base", _stamp("2026-07-01", "00:00:00"))
-    _git(repo, "checkout", "-b", "work")
+    git(repo, "checkout", "-b", "work")
     _commit(repo, "src/a.py", "before\n", "before", _stamp("2026-07-14", "23:59:59"))
     _commit(repo, "src/a.py", "start\n", "start", _stamp("2026-07-15", "00:00:00"))
     _commit(repo, "src/a.py", "endsec\n", "endsec", _stamp("2026-10-12", "23:59:59"))
     _commit(repo, "src/a.py", "next\n", "next", _stamp("2026-10-13", "00:00:00"))
     _commit(repo, "src/a.py", "head\n", "head", _stamp("2026-10-12", "12:00:00"))
-    return repo, _git(repo, "rev-parse", "HEAD")
+    return repo, git(repo, "rev-parse", "HEAD")
 
 
 def _tree(tmp_path: Path) -> tuple[Path, str]:
     repo = tmp_path / "tree"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
+    git(repo, "init", "-b", "main")
     for path, text in (
         ("a.py", "root\n"),
         ("src/a.py", "a\n"),
@@ -692,7 +697,265 @@ def _tree(tmp_path: Path) -> tuple[Path, str]:
         file = repo / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
-        _git(repo, "add", path)
-    _git(repo, "commit", "-m", "files", when=_stamp("2020-01-15", "10:00:00"))
+        git(repo, "add", path)
+    git(repo, "commit", "-m", "files", env_extra=_author(_stamp("2020-01-15", "10:00:00")))
     _commit(repo, "src/b.py", "b again\n", "b again", _stamp("2020-01-15", "18:00:00"))
+    return repo, git(repo, "rev-parse", "HEAD")
     return repo, _git(repo, "rev-parse", "HEAD")
+
+
+def test_merges_follow_the_per_path_history_simplification(tmp_path: Path) -> None:
+    repo = tmp_path / "merges"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _commit(repo, "src/a.py", "a0\n", "a0", _stamp("2026-09-01", "10:00:00"))
+    _commit(repo, "src/b.py", "b0\n", "b0", _stamp("2026-09-01", "11:00:00"))
+    _commit(repo, "src/c.py", "x\ny\nz\n", "c0", _stamp("2026-09-01", "12:00:00"))
+    _git(repo, "checkout", "-b", "side")
+    _commit(repo, "src/a.py", "a1\n", "a1", _stamp("2026-09-02", "10:00:00"))
+    _commit(repo, "src/b.py", "tmp\n", "b tmp", _stamp("2026-09-02", "11:00:00"))
+    _commit(repo, "src/b.py", "b0\n", "b back", _stamp("2026-09-02", "12:00:00"))
+    _commit(repo, "src/c.py", "x\ny\nside\n", "c side", _stamp("2026-09-02", "13:00:00"))
+    _git(repo, "checkout", "main")
+    _commit(repo, "src/c.py", "main\ny\nz\n", "c main", _stamp("2026-09-03", "10:00:00"))
+    _git(repo, "merge", "--no-ff", "-m", "merge side", "side", when=_stamp("2026-09-04", "10:00:00"))
+    tip = _git(repo, "rev-parse", "HEAD")
+    changed = {"src/a.py": {1}, "src/b.py": {1}, "src/c.py": {1}}
+
+    counted = _batched(repo, tip, 90, changed)
+
+    # b.py só aparece em commits do lado que o merge descarta para o caminho,
+    # e c.py conta o merge, que difere dos dois pais.
+    assert counted == ChurnMeasured(
+        ChurnWindow(90, date(2026, 9, 4)),
+        (
+            FileChurn("src/a.py", 2, 1.0),
+            FileChurn("src/b.py", 1, 1.0),
+            FileChurn("src/c.py", 4, 1 / 3),
+        ),
+        (),
+    )
+    assert counted == _per_file(repo, tip, 90, changed)
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_batched_counts_match_one_git_log_per_file(tmp_path: Path, seed: int) -> None:
+    repo, tip, changed = _random_history(tmp_path, seed)
+
+    for days in (1, 3, 30):
+        assert _batched(repo, tip, days, changed) == _per_file(repo, tip, days, changed)
+
+
+def test_git_process_count_does_not_grow_with_the_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "wide"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    changed = {f"src/m{index:02}.py": {1} for index in range(40)}
+    for index, path in enumerate(changed):
+        _commit(repo, path, "x\n", path, _stamp("2026-09-01", f"10:{index:02}:00"))
+    _git(repo, "checkout", "-b", "side")
+    _commit(repo, "src/m00.py", "side\n", "side", _stamp("2026-09-02", "10:00:00"))
+    _git(repo, "checkout", "main")
+    _commit(repo, "src/m01.py", "main\n", "main", _stamp("2026-09-02", "11:00:00"))
+    _git(repo, "merge", "--no-ff", "-m", "merge", "side", when=_stamp("2026-09-03", "10:00:00"))
+    tip = _git(repo, "rev-parse", "HEAD")
+    expected = _per_file(repo, tip, 90, changed)
+    calls: list[tuple[str, ...]] = []
+    real = subprocess.run
+
+    def counting(argv, *args, **kwargs):  # type: ignore[no-untyped-def]
+        calls.append(tuple(argv))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr("bob_quality.churn.subprocess.run", counting)
+
+    assert measure_churn(repo, tip, 90, changed, ("src",), ()) == expected
+    assert len(calls) == 3
+
+
+def test_unparsed_output_falls_back_to_one_log_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, tip = _boundary(tmp_path)
+
+    def diverge(*args: object) -> None:
+        raise churn._Diverged()
+
+    monkeypatch.setattr(churn, "_parse_sides", diverge)
+
+    assert measure_churn(repo, tip, 90, {"src/a.py": {1}}, ("src",), ()) == ChurnMeasured(
+        ChurnWindow(90, date(2026, 10, 12)),
+        (FileChurn("src/a.py", 3, 1.0),),
+        (),
+    )
+
+
+@pytest.mark.parametrize("failing", ["--format=%H %ct %P", "diff-tree"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_a_failing_batched_git_call_falls_back_to_one_log_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str, missing: bool
+) -> None:
+    repo, tip, changed = _random_history(tmp_path, 0)
+    expected = _per_file(repo, tip, 30, changed)
+    real = subprocess.run
+
+    def broken(argv, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if failing in argv and missing:
+            raise OSError(7, "Argument list too long")
+        if failing in argv:
+            return subprocess.CompletedProcess(argv, 1, b"", b"")
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr("bob_quality.churn.subprocess.run", broken)
+
+    assert measure_churn(repo, tip, 30, changed, (".",), ()) == expected
+
+
+def test_a_path_that_was_a_directory_falls_back_to_one_log_per_file(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "dir"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _commit(repo, "src/x/y.py", "y\n", "dir", _stamp("2026-09-01", "10:00:00"))
+    _git(repo, "rm", "-q", "-r", "src/x")
+    _git(repo, "commit", "-m", "drop", when=_stamp("2026-09-02", "10:00:00"))
+    _commit(repo, "src/x", "x\n", "file", _stamp("2026-09-03", "10:00:00"))
+    tip = _git(repo, "rev-parse", "HEAD")
+    changed = {"src/x": {1}}
+
+    with pytest.raises(AssertionError, match="fallback"):
+        _batched(repo, tip, 90, changed)
+    assert measure_churn(repo, tip, 90, changed, ("src",), ()) == ChurnMeasured(
+        ChurnWindow(90, date(2026, 9, 3)),
+        (FileChurn("src/x", 3, 1.0),),
+        (),
+    )
+
+
+_SHA_A = "a" * 40
+_SHA_B = "b" * 40
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        b"src/a.py\0",
+        f"{_SHA_A}\0src/a.py\0".encode(),
+        f"{_SHA_A}\0other.py\0{_SHA_B}\0".encode(),
+        f"{_SHA_A}\0{_SHA_B}\0{_SHA_B}\0".encode(),
+    ],
+)
+def test_unexpected_diff_tree_output_diverges(stdout: bytes) -> None:
+    with pytest.raises(churn._Diverged):
+        churn._parse_sides(stdout, [_SHA_A, _SHA_B], ("src/a.py",))
+
+
+def test_diff_tree_output_splits_by_input_line() -> None:
+    stdout = f"{_SHA_A}\0src/a.py\0{_SHA_A}\0{_SHA_B}\0src/b.py\0src/a.py\0".encode()
+
+    assert churn._parse_sides(stdout, [_SHA_A, _SHA_A, _SHA_B], ("src/a.py", "src/b.py")) == [
+        frozenset({"src/a.py"}),
+        frozenset(),
+        frozenset({"src/a.py", "src/b.py"}),
+    ]
+
+
+def _batched(
+    repo: Path, tip: str, days: int, changed: dict[str, set[int]]
+) -> ChurnMeasured | ChurnUnavailable:
+    def refuse(*args: object) -> None:
+        raise AssertionError("fallback")
+
+    original = churn._per_file_counts
+    churn._per_file_counts = refuse
+    try:
+        return measure_churn(repo, tip, days, changed, (".",), ())
+    finally:
+        churn._per_file_counts = original
+
+
+def _per_file(
+    repo: Path, tip: str, days: int, changed: dict[str, set[int]]
+) -> ChurnMeasured | ChurnUnavailable:
+    def diverge(*args: object) -> None:
+        raise churn._Diverged()
+
+    original = churn._window_commits
+    churn._window_commits = diverge
+    try:
+        return measure_churn(repo, tip, days, changed, (".",), ())
+    finally:
+        churn._window_commits = original
+
+
+def _random_history(tmp_path: Path, seed: int) -> tuple[Path, str, dict[str, set[int]]]:
+    import random
+
+    rng = random.Random(seed)
+    repo = tmp_path / f"random{seed}"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    paths = ("a.py", "b.py", "pkg/c.py", "pkg/d.py")
+    start = datetime(2026, 9, 1, 8, tzinfo=_OFFSET)
+    clock = [0]
+
+    def when() -> str:
+        clock[0] += rng.choice((1, 2, 5, 20, -3))
+        moment = start + timedelta(hours=clock[0])
+        return f"{int(moment.timestamp())} -0300"
+
+    def edit(message: str) -> None:
+        path = rng.choice(paths)
+        file = repo / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        lines = file.read_text().splitlines() if file.exists() else ["0"] * 6
+        lines[rng.randrange(len(lines))] = f"{message}"
+        file.write_text("\n".join(lines) + "\n")
+        _git(repo, "add", path)
+        _git(repo, "commit", "-m", message, when=when())
+
+    for index in range(3):
+        edit(f"root{index}")
+    branches = ["main"]
+    for step in range(18):
+        action = rng.random()
+        if action < 0.2:
+            name = f"b{step}"
+            _git(repo, "branch", name, rng.choice(branches))
+            branches.append(name)
+        elif action < 0.4 and len(branches) > 1:
+            target, source = rng.sample(branches, 2)
+            _git(repo, "checkout", "-q", target)
+            merge = ["merge", "--no-ff", "-X", rng.choice(("ours", "theirs"))]
+            if rng.random() < 0.15:
+                merge = ["merge", "--no-ff", "-s", "ours"]
+            _merge(repo, *merge, "-m", f"merge{step}", source, when=when())
+        else:
+            _git(repo, "checkout", "-q", rng.choice(branches))
+            edit(f"edit{step}")
+    _git(repo, "checkout", "-q", "main")
+    for source in branches[1:]:
+        _merge(repo, "merge", "--no-ff", "-X", "theirs", "-m", f"final {source}", source, when=when())
+    tip = _git(repo, "rev-parse", "HEAD")
+    return repo, tip, {path: {1} for path in paths}
+
+
+def _merge(repo: Path, *args: str, when: str) -> None:
+    try:
+        _git(repo, *args, when=when)
+    except RuntimeError:
+        _git(repo, "merge", "--abort")
+
+
+def test_git_runs_with_literal_pathspecs_under_a_glob_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, tip, _changed = _random_history(tmp_path, 0)
+    monkeypatch.setenv("GIT_GLOB_PATHSPECS", "1")
+
+    out = churn._run(repo, ("log", "-1", "--format=%H", tip, "--", "."))
+
+    assert out.decode().strip() == tip

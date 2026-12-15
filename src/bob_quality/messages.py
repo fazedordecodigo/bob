@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, Union
 
@@ -35,6 +36,22 @@ def _rendered(value: object, lang: Language) -> object:
     if isinstance(value, Message):
         return render(value, lang)
     return value
+
+
+def joined(parts: Sequence[Text]) -> Text:
+    """Junta os motivos com probe.joined. Lista vazia é erro: o fallback fica com quem chama."""
+    if not parts:
+        raise ValueError("joined() needs at least one part")
+    folded = parts[0]
+    for part in parts[1:]:
+        folded = msg("probe.joined", first=folded, second=part)
+    return folded
+
+
+def baseline_failed(tool: str, code: int, detail: str = "") -> Message:
+    if detail:
+        return msg("probe.baseline_failed_detail", tool=tool, code=code, detail=detail)
+    return msg("probe.baseline_failed", tool=tool, code=code)
 
 
 def t(lang: Language, key: str, /, **params: object) -> str:
@@ -95,14 +112,20 @@ _EN: dict[str, str] = {
     "check.gate_not_implemented": "gate not implemented in this slice",
     "check.no_code": "no code to measure",
     "tool.missing": "missing tool: {tool}",
+    "tool.failed": "{tool} exited {code}: {detail}",
+    "tool.no_output": "no output",
     "tool.detail": "{tool}: {detail}",
     "git.ls_files_failed": "git ls-files failed: {detail}",
     "git.command_failed": "git {command} failed: {detail}",
     "git.base_option": "base must not start with -: {base}",
     "git.base_not_commit": "base is not a commit: {base}",
+    "git.exit_detail": "{detail} (exit {code})",
     "suite.pyproject_unreadable": "unreadable pyproject.toml: {detail}",
     "suite.setup_cfg_unreadable": "unreadable setup.cfg: {detail}",
-    "probe.baseline_failed": "baseline tests failed before measuring",
+    "probe.baseline_failed": "baseline tests failed before measuring ({tool} exit {code})",
+    "probe.baseline_failed_detail": (
+        "baseline tests failed before measuring ({tool} exit {code}): {detail}"
+    ),
     "probe.c8_no_report": "c8 did not write coverage-final.json",
     "probe.typescript_skipped": "TypeScript skipped: {reason}",
     "probe.joined": "{first}; {second}",
@@ -139,7 +162,18 @@ _EN: dict[str, str] = {
     "secrets.new_many": "{count} new secrets in the diff",
     "secrets.outside_one": "1 secret outside the diff",
     "secrets.outside_many": "{count} secrets outside the diff",
-    "secrets.unreadable": "gitleaks did not return a usable report",
+    "secrets.start": "gitleaks failed to start: {detail}",
+    "secrets.bad_exit": "gitleaks exited {code}",
+    "secrets.no_report": "gitleaks wrote no readable UTF-8 report",
+    "secrets.unparsed": "gitleaks report is not the JSON list this gate parses: {detail}",
+    "secrets.parse_json": "invalid JSON",
+    "secrets.parse_list": "top level is not a list",
+    "secrets.parse_item": "an item is not an object",
+    "secrets.parse_field": "invalid {field}",
+    "secrets.parse_outside": "File is not a file inside the repo",
+    "secrets.parse_unreadable": "File is not readable",
+    "secrets.parse_lines": "StartLine to EndLine are not lines of File",
+    "secrets.at_root": "{root}: {why}",
     "secrets.include_missing": "gitleaks: include path missing: {paths}",
     "secrets.gitleaksignore": "move .gitleaksignore entries to .bob/waivers.yaml",
     "secrets.version": "unreadable gitleaks version",
@@ -152,10 +186,12 @@ _EN: dict[str, str] = {
     "test_smells.eslint_start": "eslint failed to start",
     "test_smells.eslint_bad_exit": "eslint exited {code}",
     "test_smells.eslint_unparsed": "eslint output is not the JSON list this gate parses",
+    "test_smells.python_unparsed": "{count} changed test file(s) not analyzed: {files}",
     "cognitive.over": "{count} function at or above the cognitive limit",
     "cognitive.overs": "{count} functions at or above the cognitive limit",
     "cognitive.tool_missing": "{tool} is not installed",
     "cognitive.tool_bad": "{tool} failed: {detail}",
+    "cognitive.language_skipped": "language skipped: {reason}",
     "deps.node_missing": (
         "Node missing: install Node.js for the dependency gate (dependency-cruiser via npx)"
     ),
@@ -172,13 +208,21 @@ _EN: dict[str, str] = {
     "mutate.unwaived": "survivor without waiver: {mutants}",
     "mutate.uncovered_one": "{count} mutant without a test",
     "mutate.uncovered_many": "{count} mutants without a test",
-    "mutmut.baseline_timeout": "baseline pytest timed out",
+    "mutate.projection_failed": "worktree projection skipped, measuring the committed lines: {reason}",
+    "mutmut.baseline_timeout": "baseline pytest timed out after {seconds}s",
+    "mutate.show_failed_one": (
+        "mutmut show failed for {count} mutant (first: {first}); file, line and operator unavailable"
+    ),
+    "mutate.show_failed_many": (
+        "mutmut show failed for {count} mutants (first: {first}); file, line and operator unavailable"
+    ),
     "mutmut.unreadable_version": "unreadable mutmut version: {raw}",
-    "mutmut.timeout": "mutmut timed out",
+    "mutmut.timeout": "{command} timed out after {seconds}s",
     "mutmut.unknown_status": "unknown mutmut status: {label!r}",
     "stryker.unknown_status": "unknown Stryker status: {label!r}",
     "stryker.bad_report": "invalid Stryker report: {detail}",
     "stryker.no_report": "Stryker did not write the report",
+    "stryker.timeout": "Stryker timed out after {seconds}s",
     "mutmut.bad_id": "mutant id outside the contract: {mutant_id}",
     "mutmut.unreadable_source": "cannot parse {file}:{line}: {detail}",
     "mutmut.unmatched_method": (
@@ -201,6 +245,9 @@ _EN: dict[str, str] = {
         "no survivor matches {target}: copy file::function or a Target from the last mutation report"
     ),
     "waiver.duplicate_id": "{path}: {field} repeats {earlier}",
+    "waiver.secret_unreadable": "cannot read the lines of {target}: run bob check again",
+    "waiver.secret_stale": "the file of {target} changed after the last report: run bob check again",
+    "waiver.secret_not_reported": "{target} is not in .bob/report.json: run bob check with JSON output in this directory",
     "coverage.invalid_json": "invalid coverage.json",
     "coverage.no_files": "coverage.json without a files key",
     "coverage.invalid_entry": "invalid entry for {path}",
@@ -225,6 +272,14 @@ _EN: dict[str, str] = {
     "lizard.invalid_row": "invalid CSV row: {row!r}",
     "doctor.version": "{name} expected {expected} found {found}",
     "doctor.missing": "missing",
+    "doctor.missing_because": "missing ({detail})",
+    "doctor.semgrep_exit": "exit {code}",
+    "doctor.semgrep_exit_stderr": "exit {code}: {stderr}",
+    "doctor.semgrep_timeout": "timed out after {seconds} s",
+    "doctor.semgrep_not_found": "{runner} not found on PATH",
+    "doctor.semgrep_not_utf8": "output is not UTF-8",
+    "doctor.semgrep_empty_output": "empty output",
+    "doctor.semgrep_unexpected_output": "unexpected output: {output}",
     "doctor.install_node": "Install Node.js {version} ({url})",
     "doctor.install_gitleaks": "install gitleaks {version} from {url} (sha256 {sha256})",
     "doctor.install_semgrep": "Install uv if needed (https://docs.astral.sh/uv/getting-started/installation/), then run: {command}",
@@ -263,8 +318,25 @@ _EN: dict[str, str] = {
     "status.failed": "failed",
     "status.not_run": "not run",
     "report.input_missing": "report file not found: {path}",
-    "report.input_invalid": "invalid report: {path}",
-    "report.output_failed": "could not write report: {path}",
+    "report.input_invalid_field": "invalid report: {path}: {field} ({detail})",
+    "report.input_invalid_detail": "invalid report: {path} ({detail})",
+    "report.json_position": "line {line}, column {column}",
+    "report.not_utf8": "not UTF-8",
+    "report.field_missing": "missing",
+    "report.must_have_keys": "must have the keys {keys}",
+    "report.must_be_object": "must be an object",
+    "report.must_be_list": "must be a list",
+    "report.must_be_text": "must be a string",
+    "report.must_be_integer": "must be an integer",
+    "report.must_be_number": "must be a number",
+    "report.must_be_boolean": "must be a boolean",
+    "report.must_be_null": "must be null",
+    "report.must_be_date": "must be an ISO date",
+    "report.must_be_positive": "must be positive",
+    "report.must_be_percent": "must be an integer from 0 to 100",
+    "report.must_be_one_of": "must be one of {choices}",
+    "report.unexpected_value": "unexpected value",
+    "report.output_failed": "could not write report: {path} ({detail})",
     "report.title": "# bob report",
     "report.date": "- Date: {value}",
     "report.tools": "- Tools: {value}",
@@ -288,7 +360,6 @@ _EN: dict[str, str] = {
     "report.cognitive_not_run": "Not run ({reason}).",
     "report.cognitive_header": "| Function | File | Score | Language | Waiver |",
     "report.cognitive_row": "| `{name}` | `{loc}` | {score} | {language} | `{waiver}` |",
-    "report.survivor_row": "| `{id}` | {function} | {location} | {operator} | {waiver} |",
     "report.survivor_outside_diff": "{location} (outside the diff; does not block)",
     "report.no_coverage": "## Mutants without tests",
     "report.test_smells": "## Diff tests",
@@ -298,6 +369,11 @@ _EN: dict[str, str] = {
     "report.no_secrets": "No new secret in the diff.",
     "report.secrets_outside": "Outside the diff; does not block.",
     "report.secrets_header": "| Target | File | Line | Rule |",
+    "report.secrets_waived": "Waived; does not block.",
+    "report.secrets_waived_header": "| Target | File | Line | Rule | Diff | Waiver |",
+    "report.secrets_waived_row": "| `{target}` | {file} | {line} | {rule} | {diff} | {reason} |",
+    "report.secrets_in_diff": "changed line",
+    "report.secrets_off_diff": "outside the diff",
     "report.no_uncovered": "No mutants without tests.",
     "report.uncovered_total": "❌ Total: {total}. Blocks.",
     "report.uncovered_header": "| Function | File | Mutants |",
@@ -375,6 +451,8 @@ _EN: dict[str, str] = {
     "report.diff_coverage": "## Diff coverage",
     "report.diff_header": "| Language | Percent |",
     "typing.crashed": "{tool} crashed",
+    "typing.crashed_detail": "{tool} crashed: {detail}",
+    "typing.escapes_unscanned": "{count} changed file(s) not scanned for escapes: {files}",
     "typing.exited": "{tool} exited {code}",
     "typing.missing_executable": "{tool} missing from PATH",
     "typing.no_config": "no checker config",
@@ -383,6 +461,13 @@ _EN: dict[str, str] = {
     "action.required": "repo, pr, and token are required",
     "action.report_missing": "`{path}` was not generated.",
     "action.comments_invalid": "invalid comment list",
+    "action.comment_forbidden": (
+        "GitHub API {status} on {method} {path}: could not comment on PR #{pr} in {repo}."
+        " Grant the token `pull-requests: write`. The report went to the job summary."
+    ),
+    "action.summary_missing": (
+        "GITHUB_STEP_SUMMARY is not set: the bob report was not published anywhere."
+    ),
     "supply.block_missing": "missing {index} package {name} at {file}:{line}",
     "supply.block_undeclared": "undeclared import {module} at {file}:{line}",
     "supply.block_advisory": "{severity} advisory {advisory} on {name} at {file}:{line}",
@@ -391,6 +476,7 @@ _EN: dict[str, str] = {
     "supply.unmeasured": "no configured language produced a measurement",
     "supply.deptry_json": "deptry did not write parseable JSON",
     "supply.knip_json": "knip did not write parseable JSON",
+    "supply.manifest_unread": "manifest {file} not checked: {detail}",
     "report.supply": "## New dependencies",
     "report.supply_none": "No new dependency in the diff.",
     "report.supply_skipped": "{language} did not measure.",
@@ -451,7 +537,7 @@ _EN: dict[str, str] = {
     "setup.profile_on_path": "~/.local/bin is already on PATH; nothing changed",
     "setup.profile_marked": "{path} already has the bob line; nothing changed",
     "setup.profile_failed": "could not write {path}; see the warning above",
-    "setup.internal_error": "{step}: internal error ({kind}). Open an issue.",
+    "setup.internal_error": "{step}: internal error ({kind}) at {where}. Open an issue.",
     "setup.step_reason": "{step}: {reason}",
     "setup.git_missing": "projeto: git not found. Install git and run again.",
     "setup.not_git_root": (
@@ -518,6 +604,23 @@ _EN: dict[str, str] = {
         "Set BOB_HOME to another folder and run the install again."
     ),
     "setup.hook_write": "hook: could not write {path} ({detail}). Check the permissions.",
+    "skills.manifest_missing": (
+        "plugin manifest not found: {path}. Pass --source with the bob plugin root."
+    ),
+    "skills.invalid_json": "invalid JSON in {path}: {detail}",
+    "skills.manifest_not_object": "manifest is not a JSON object: {path}",
+    "skills.manifest_invalid": "invalid manifest (skills must be a list of folders): {path}",
+    "skills.no_skill_md": "skill folder without SKILL.md: {path} (listed in {manifest})",
+    "skills.no_license": (
+        "warning: skill {name} has no LICENSE between its folder and the plugin root "
+        "{source}; installed without a license."
+    ),
+    "skills.kept": "warning: {path} was left in place, because {reason}.",
+    "skills.kept_not_folder": "it is a file or a symbolic link",
+    "skills.kept_other_notice": "its NOTICE is not the one from the old install",
+    "skills.kept_symlink": "it is a symbolic link",
+    "skills.kept_file": "it is a file",
+    "skills.installed": "{count} skills in {dest}",
 }
 
 _PT_BR: dict[str, str] = {
@@ -568,14 +671,20 @@ _PT_BR: dict[str, str] = {
     "check.gate_not_implemented": "gate não implementado nesta fatia",
     "check.no_code": "nenhum código a medir",
     "tool.missing": "ferramenta ausente: {tool}",
+    "tool.failed": "{tool} saiu com código {code}: {detail}",
+    "tool.no_output": "sem saída",
     "tool.detail": "{tool}: {detail}",
     "git.ls_files_failed": "git ls-files falhou: {detail}",
     "git.command_failed": "git {command} falhou: {detail}",
     "git.base_option": "base não pode começar com -: {base}",
     "git.base_not_commit": "base não é um commit: {base}",
+    "git.exit_detail": "{detail} (saída {code})",
     "suite.pyproject_unreadable": "pyproject.toml ilegível: {detail}",
     "suite.setup_cfg_unreadable": "setup.cfg ilegível: {detail}",
-    "probe.baseline_failed": "testes da baseline falharam antes de medir",
+    "probe.baseline_failed": "testes da baseline falharam antes de medir ({tool} saiu com {code})",
+    "probe.baseline_failed_detail": (
+        "testes da baseline falharam antes de medir ({tool} saiu com {code}): {detail}"
+    ),
     "probe.c8_no_report": "c8 não gravou coverage-final.json",
     "probe.typescript_skipped": "TypeScript pulado: {reason}",
     "probe.joined": "{first}; {second}",
@@ -613,7 +722,18 @@ _PT_BR: dict[str, str] = {
     "secrets.new_many": "{count} segredos novos no diff",
     "secrets.outside_one": "1 segredo fora do diff",
     "secrets.outside_many": "{count} segredos fora do diff",
-    "secrets.unreadable": "o gitleaks não devolveu um relatório utilizável",
+    "secrets.start": "o gitleaks não chegou a iniciar: {detail}",
+    "secrets.bad_exit": "o gitleaks saiu com {code}",
+    "secrets.no_report": "o gitleaks não gravou um relatório UTF-8 legível",
+    "secrets.unparsed": "o relatório do gitleaks não é a lista JSON que este gate lê: {detail}",
+    "secrets.parse_json": "JSON inválido",
+    "secrets.parse_list": "o topo não é uma lista",
+    "secrets.parse_item": "um item não é um objeto",
+    "secrets.parse_field": "{field} inválido",
+    "secrets.parse_outside": "File não é um arquivo dentro do repositório",
+    "secrets.parse_unreadable": "File não pode ser lido",
+    "secrets.parse_lines": "StartLine a EndLine não são linhas de File",
+    "secrets.at_root": "{root}: {why}",
     "secrets.include_missing": "gitleaks: caminho include ausente: {paths}",
     "secrets.gitleaksignore": "mova as entradas de .gitleaksignore para .bob/waivers.yaml",
     "secrets.version": "versão do gitleaks ilegível",
@@ -626,10 +746,12 @@ _PT_BR: dict[str, str] = {
     "test_smells.eslint_start": "eslint não chegou a iniciar",
     "test_smells.eslint_bad_exit": "eslint saiu com {code}",
     "test_smells.eslint_unparsed": "a saída do eslint não é a lista JSON que este gate lê",
+    "test_smells.python_unparsed": "{count} arquivo(s) de teste não analisado(s): {files}",
     "cognitive.over": "{count} função no limite de complexidade cognitiva ou acima",
     "cognitive.overs": "{count} funções no limite de complexidade cognitiva ou acima",
     "cognitive.tool_missing": "{tool} não está instalado",
     "cognitive.tool_bad": "{tool} falhou: {detail}",
+    "cognitive.language_skipped": "linguagem pulada: {reason}",
     "deps.node_missing": (
         "Node ausente: instale Node.js para o gate de dependências (dependency-cruiser via npx)"
     ),
@@ -646,13 +768,21 @@ _PT_BR: dict[str, str] = {
     "mutate.unwaived": "sobrevivente sem waiver: {mutants}",
     "mutate.uncovered_one": "{count} mutante sem teste",
     "mutate.uncovered_many": "{count} mutantes sem teste",
-    "mutmut.baseline_timeout": "pytest da baseline excedeu o tempo limite",
+    "mutate.projection_failed": "projeção na worktree ignorada, medindo as linhas do commit: {reason}",
+    "mutmut.baseline_timeout": "pytest da baseline excedeu o tempo limite de {seconds}s",
+    "mutate.show_failed_one": (
+        "mutmut show falhou para {count} mutante (primeiro: {first}); arquivo, linha e operador indisponíveis"
+    ),
+    "mutate.show_failed_many": (
+        "mutmut show falhou para {count} mutantes (primeiro: {first}); arquivo, linha e operador indisponíveis"
+    ),
     "mutmut.unreadable_version": "versão do mutmut ilegível: {raw}",
-    "mutmut.timeout": "mutmut excedeu o tempo limite",
+    "mutmut.timeout": "{command} excedeu o tempo limite de {seconds}s",
     "mutmut.unknown_status": "status desconhecido do mutmut: {label!r}",
     "stryker.unknown_status": "status desconhecido do Stryker: {label!r}",
     "stryker.bad_report": "relatório do Stryker inválido: {detail}",
     "stryker.no_report": "o Stryker não gravou o relatório",
+    "stryker.timeout": "o Stryker excedeu o tempo limite de {seconds}s",
     "mutmut.bad_id": "id de mutante fora do contrato: {mutant_id}",
     "mutmut.unreadable_source": "não foi possível analisar {file}:{line}: {detail}",
     "mutmut.unmatched_method": (
@@ -677,6 +807,9 @@ _PT_BR: dict[str, str] = {
         " copie arquivo::função ou um Alvo do último relatório de mutação"
     ),
     "waiver.duplicate_id": "{path}: {field} repete {earlier}",
+    "waiver.secret_unreadable": "não foi possível ler as linhas de {target}: rode o bob check de novo",
+    "waiver.secret_stale": "o arquivo de {target} mudou depois do último relatório: rode o bob check de novo",
+    "waiver.secret_not_reported": "{target} não está em .bob/report.json: rode o bob check com saída JSON neste diretório",
     "coverage.invalid_json": "coverage.json inválido",
     "coverage.no_files": "coverage.json sem chave files",
     "coverage.invalid_entry": "entrada inválida para {path}",
@@ -701,6 +834,14 @@ _PT_BR: dict[str, str] = {
     "lizard.invalid_row": "linha CSV inválida: {row!r}",
     "doctor.version": "{name} esperada {expected} encontrada {found}",
     "doctor.missing": "ausente",
+    "doctor.missing_because": "ausente ({detail})",
+    "doctor.semgrep_exit": "código de saída {code}",
+    "doctor.semgrep_exit_stderr": "código de saída {code}: {stderr}",
+    "doctor.semgrep_timeout": "tempo esgotado após {seconds} s",
+    "doctor.semgrep_not_found": "{runner} não encontrado no PATH",
+    "doctor.semgrep_not_utf8": "a saída não é UTF-8",
+    "doctor.semgrep_empty_output": "saída vazia",
+    "doctor.semgrep_unexpected_output": "saída inesperada: {output}",
     "doctor.install_node": "Instale Node.js {version} ({url})",
     "doctor.install_gitleaks": "instale o gitleaks {version} em {url} (sha256 {sha256})",
     "doctor.install_semgrep": "Instale o uv se necessário (https://docs.astral.sh/uv/getting-started/installation/), depois rode: {command}",
@@ -736,8 +877,25 @@ _PT_BR: dict[str, str] = {
     "status.failed": "falhou",
     "status.not_run": "não executado",
     "report.input_missing": "arquivo de relatório não encontrado: {path}",
-    "report.input_invalid": "relatório inválido: {path}",
-    "report.output_failed": "não foi possível gravar o relatório: {path}",
+    "report.input_invalid_field": "relatório inválido: {path}: {field} ({detail})",
+    "report.input_invalid_detail": "relatório inválido: {path} ({detail})",
+    "report.json_position": "linha {line}, coluna {column}",
+    "report.not_utf8": "não é UTF-8",
+    "report.field_missing": "ausente",
+    "report.must_have_keys": "deve ter as chaves {keys}",
+    "report.must_be_object": "deve ser um objeto",
+    "report.must_be_list": "deve ser uma lista",
+    "report.must_be_text": "deve ser um texto",
+    "report.must_be_integer": "deve ser um inteiro",
+    "report.must_be_number": "deve ser um número",
+    "report.must_be_boolean": "deve ser um booleano",
+    "report.must_be_null": "deve ser null",
+    "report.must_be_date": "deve ser uma data ISO",
+    "report.must_be_positive": "deve ser positivo",
+    "report.must_be_percent": "deve ser um inteiro de 0 a 100",
+    "report.must_be_one_of": "deve ser um de {choices}",
+    "report.unexpected_value": "valor inesperado",
+    "report.output_failed": "não foi possível gravar o relatório: {path} ({detail})",
     "report.title": "# Relatório bob",
     "report.date": "- Data: {value}",
     "report.tools": "- Ferramentas: {value}",
@@ -761,7 +919,6 @@ _PT_BR: dict[str, str] = {
     "report.cognitive_not_run": "Não executado ({reason}).",
     "report.cognitive_header": "| Função | Arquivo | Score | Idioma | Waiver |",
     "report.cognitive_row": "| `{name}` | `{loc}` | {score} | {language} | `{waiver}` |",
-    "report.survivor_row": "| `{id}` | {function} | {location} | {operator} | {waiver} |",
     "report.survivor_outside_diff": "{location} (fora do diff; não bloqueia)",
     "report.no_coverage": "## Mutantes sem teste",
     "report.test_smells": "## Testes do diff",
@@ -771,6 +928,11 @@ _PT_BR: dict[str, str] = {
     "report.no_secrets": "Nenhum segredo novo no diff.",
     "report.secrets_outside": "Fora do diff; não bloqueia.",
     "report.secrets_header": "| Alvo | Arquivo | Linha | Regra |",
+    "report.secrets_waived": "Dispensados; não bloqueiam.",
+    "report.secrets_waived_header": "| Alvo | Arquivo | Linha | Regra | Diff | Waiver |",
+    "report.secrets_waived_row": "| `{target}` | {file} | {line} | {rule} | {diff} | {reason} |",
+    "report.secrets_in_diff": "linha alterada",
+    "report.secrets_off_diff": "fora do diff",
     "report.no_uncovered": "Nenhum mutante sem teste.",
     "report.uncovered_total": "❌ Total: {total}. Bloqueia.",
     "report.uncovered_header": "| Função | Arquivo | Mutantes |",
@@ -848,6 +1010,8 @@ _PT_BR: dict[str, str] = {
     "report.diff_coverage": "## Cobertura do diff",
     "report.diff_header": "| Linguagem | Percentual |",
     "typing.crashed": "{tool} quebrou",
+    "typing.crashed_detail": "{tool} quebrou: {detail}",
+    "typing.escapes_unscanned": "{count} arquivo(s) alterado(s) sem varredura de escapes: {files}",
     "typing.exited": "{tool} saiu com {code}",
     "typing.missing_executable": "{tool} ausente no PATH",
     "typing.no_config": "sem configuração de checker",
@@ -856,6 +1020,15 @@ _PT_BR: dict[str, str] = {
     "action.required": "repo, pr e token são obrigatórios",
     "action.report_missing": "`{path}` não foi gerado.",
     "action.comments_invalid": "lista de comentários inválida",
+    "action.comment_forbidden": (
+        "GitHub API {status} em {method} {path}: não foi possível comentar no PR #{pr}"
+        " de {repo}. Dê ao token a permissão `pull-requests: write`. O relatório foi"
+        " para o resumo do job."
+    ),
+    "action.summary_missing": (
+        "GITHUB_STEP_SUMMARY não está definido: o relatório do bob não foi publicado"
+        " em lugar nenhum."
+    ),
     "supply.block_missing": "pacote {name} ausente no {index} em {file}:{line}",
     "supply.block_undeclared": "import não declarado {module} em {file}:{line}",
     "supply.block_advisory": "advisory {severity} {advisory} em {name} em {file}:{line}",
@@ -864,6 +1037,7 @@ _PT_BR: dict[str, str] = {
     "supply.unmeasured": "nenhuma linguagem configurada produziu medição",
     "supply.deptry_json": "deptry não gravou JSON legível",
     "supply.knip_json": "knip não gravou JSON legível",
+    "supply.manifest_unread": "manifesto {file} não verificado: {detail}",
     "report.supply": "## Dependências novas",
     "report.supply_none": "Nenhuma dependência nova no diff.",
     "report.supply_skipped": "{language} não mediu.",
@@ -924,7 +1098,7 @@ _PT_BR: dict[str, str] = {
     "setup.profile_on_path": "~/.local/bin já está no PATH; nada mudou",
     "setup.profile_marked": "{path} já tem a linha do bob; nada mudou",
     "setup.profile_failed": "não consegui gravar {path}; veja o aviso acima",
-    "setup.internal_error": "{step}: erro interno ({kind}). Abra uma issue.",
+    "setup.internal_error": "{step}: erro interno ({kind}) em {where}. Abra uma issue.",
     "setup.step_reason": "{step}: {reason}",
     "setup.git_missing": "projeto: git não encontrado. Instale o git e rode de novo.",
     "setup.not_git_root": (
@@ -996,6 +1170,23 @@ _PT_BR: dict[str, str] = {
     "setup.hook_write": (
         "hook: não consegui gravar {path} ({detail}). Confira as permissões."
     ),
+    "skills.manifest_missing": (
+        "manifesto não encontrado: {path}. Passe --source com a raiz do plugin bob."
+    ),
+    "skills.invalid_json": "JSON inválido em {path}: {detail}",
+    "skills.manifest_not_object": "manifesto não é objeto JSON: {path}",
+    "skills.manifest_invalid": "manifesto inválido (skills deve ser uma lista de pastas): {path}",
+    "skills.no_skill_md": "pasta de skill sem SKILL.md: {path} (listada em {manifest})",
+    "skills.no_license": (
+        "aviso: a skill {name} não tem LICENSE entre a pasta dela e a raiz do plugin "
+        "{source}; instalada sem licença."
+    ),
+    "skills.kept": "aviso: {path} ficou, porque {reason}.",
+    "skills.kept_not_folder": "é um arquivo ou um link simbólico",
+    "skills.kept_other_notice": "o NOTICE não é o da instalação antiga",
+    "skills.kept_symlink": "é um link simbólico",
+    "skills.kept_file": "é um arquivo",
+    "skills.installed": "{count} skills em {dest}",
 }
 
 CATALOG: dict[Language, dict[str, str]] = {"en": _EN, "pt-BR": _PT_BR}

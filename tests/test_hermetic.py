@@ -13,6 +13,7 @@ _UNIT_ARGS: tuple[tuple[str, ...], ...] = (
     ("tests/test_init_config.py",),
     ("tests/test_project_version.py",),
     ("tests/test_update.py",),
+    ("tests/test_http_fetch.py",),
     ("tests/test_docs_pins.py",),
     ("tests/test_hook_install.py",),
     ("tests/test_setup_cmd.py", "-k", "bob_yaml or hook or profile"),

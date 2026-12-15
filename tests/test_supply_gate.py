@@ -1,8 +1,11 @@
 import json
+import subprocess
 from pathlib import Path
 
-from helpers import _git
+from helpers import git
+import pytest
 
+from bob_quality.adapters.knip import knip_command
 from bob_quality.adapters.registries import HttpFault, HttpOk
 from bob_quality.adapters.runner import ProcessExit, ProcessFault
 from bob_quality.config import Config
@@ -21,6 +24,7 @@ from bob_quality.models import (
     UnverifiedExistence,
 )
 from bob_quality.report import supply_lines
+from bob_quality.npm_tools import npm_prefix
 from bob_quality.supply import run_supply_gate
 
 _VULNS = Path(__file__).parent / "fixtures" / "raw" / "osv"
@@ -50,7 +54,7 @@ def test_run_supply_gate_blocks_a_missing_package(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _pyproject(repo, 'dependencies = [\n]\n')
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "no-such-pkg==1.2.3",\n]\n')
     _commit(repo, "head")
 
@@ -74,11 +78,12 @@ def test_run_supply_gate_blocks_a_missing_package(tmp_path: Path) -> None:
     )
 
 
+
 def test_run_supply_gate_warns_when_the_registry_and_osv_time_out(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _pyproject(repo, 'dependencies = [\n]\n')
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -103,7 +108,7 @@ def test_run_supply_gate_blocks_an_undeclared_import_while_the_registry_times_ou
     (repo / "src").mkdir()
     (repo / "src" / "app.py").write_text("x = 1\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     (repo / "src" / "app.py").write_text("import requests\n")
     _commit(repo, "head")
@@ -124,7 +129,7 @@ def test_run_supply_gate_warns_when_only_osv_times_out(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _pyproject(repo, "dependencies = [\n]\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -151,7 +156,7 @@ def test_run_supply_gate_keeps_a_later_package_when_an_earlier_one_is_offline(
     repo = _repo(tmp_path)
     _pyproject(repo, "dependencies = [\n]\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n  "right==2.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -178,7 +183,7 @@ def test_run_supply_gate_blocks_a_critical_advisory_from_the_vuln_document(
     repo = _repo(tmp_path)
     _pyproject(repo, "dependencies = [\n]\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -203,7 +208,7 @@ def test_run_supply_gate_names_a_fetched_advisory_with_no_published_severity(
     repo = _repo(tmp_path)
     _pyproject(repo, "dependencies = [\n]\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -230,7 +235,7 @@ def test_run_supply_gate_warns_when_the_vuln_document_times_out(tmp_path: Path) 
     repo = _repo(tmp_path)
     _pyproject(repo, "dependencies = [\n]\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
 
@@ -278,7 +283,7 @@ def test_run_supply_gate_keeps_the_language_that_measured(tmp_path: Path) -> Non
     repo = _repo(tmp_path)
     _pyproject(repo, 'dependencies = [\n]\n')
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "README.md").write_text("note\n")
     _commit(repo, "head")
 
@@ -307,7 +312,7 @@ def test_run_supply_gate_binds_a_null_knip_line_and_drops_relative_specifiers(
     (repo / "src" / "app.ts").write_text("export const ready = true\n")
     (repo / "package.json").write_text("{}\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "src" / "app.ts").write_text("import local from './local'\nimport lodash from 'lodash'\n")
     _commit(repo, "head")
 
@@ -337,7 +342,7 @@ def test_run_supply_gate_scopes_knip_imports_to_configured_paths(tmp_path: Path)
     outside = "packages/app/src-other/app.ts"
     (repo / "package.json").write_text("{}\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     for file in (kept, single, absolute, generated, generated_sibling, tests, outside):
         path = repo / file
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -389,7 +394,7 @@ def test_run_supply_gate_does_not_treat_symlink_alias_as_a_changed_file(tmp_path
     source = repo / "src/app.ts"
     source.write_text("export const ready = true\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     source.write_text("import 'unlisted-package'\n")
     _commit(repo, "head")
     issues = [
@@ -419,7 +424,7 @@ def test_run_supply_gate_warns_for_a_waived_blocker_beside_a_moderate_advisory(
     repo = _repo(tmp_path)
     _pyproject(repo, 'dependencies = [\n]\n')
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
     _commit(repo, "head")
     bob = repo / ".bob"
@@ -441,6 +446,75 @@ def test_run_supply_gate_warns_for_a_waived_blocker_beside_a_moderate_advisory(
     assert [row.effect for row in supply.rows] == ["waived", "warn"]
     assert supply.rows[0].waiver_id == "supply:missing:pypi:left"
     assert supply.rows[1].finding.severity == "MODERATE"
+
+
+def test_run_supply_gate_warns_when_the_base_manifest_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    _pyproject(repo, 'dependencies = [\n]\n')
+    _commit(repo, "base")
+    git(repo, "checkout", "-b", "head")
+    _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
+    _commit(repo, "head")
+    diff = _diff(repo)
+    _fail_git_show(monkeypatch)
+
+    result, code, _versions, supply = run_supply_gate(
+        repo, Config(), diff, "main", _deptry("[]"), _status(404)
+    )
+
+    assert code == 0
+    assert result.status == "warn"
+    assert render(result.reason, "en") == (
+        "manifest pyproject.toml not checked: "
+        "git show main:pyproject.toml failed: fatal: bad object main"
+    )
+    assert render(result.reason, "pt-BR") == (
+        "manifesto pyproject.toml não verificado: "
+        "git show main:pyproject.toml falhou: fatal: bad object main"
+    )
+    assert supply.rows == ()
+
+
+def test_run_supply_gate_keeps_a_block_and_appends_the_unread_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    _pyproject(repo, 'dependencies = [\n]\n')
+    (repo / "src").mkdir()
+    (repo / "src" / "app.py").write_text("x = 1\n")
+    _commit(repo, "base")
+    git(repo, "checkout", "-b", "head")
+    _pyproject(repo, 'dependencies = [\n  "left==1.0.0",\n]\n')
+    (repo / "src" / "app.py").write_text("import requests\n")
+    _commit(repo, "head")
+    diff = _diff(repo)
+    _fail_git_show(monkeypatch)
+
+    result, code, _versions, supply = run_supply_gate(
+        repo, Config(), diff, "main", _deptry(_IMPORT), _status(404)
+    )
+
+    assert code == 1
+    assert result.status == "failed"
+    assert render(result.reason, "en") == (
+        "undeclared import requests at src/app.py:1; "
+        "manifest pyproject.toml not checked: "
+        "git show main:pyproject.toml failed: fatal: bad object main"
+    )
+    assert supply.rows == (RowBlock(UndeclaredImport("src/app.py", "requests", 1)),)
+
+
+def _fail_git_show(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_run = subprocess.run
+
+    def fake_run(args: list[str], **kwargs: object):
+        if args[:2] == ["git", "show"]:
+            return subprocess.CompletedProcess(args, 128, "", "fatal: bad object main\n")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr("bob_quality.adapters.manifests.subprocess.run", fake_run)
 
 
 _KNIP = json.dumps(
@@ -483,9 +557,7 @@ def _python_only():
 
 def _knip(raw: str):
     def runner(args: list[str], cwd: Path, timeout: int) -> ProcessExit:
-        if args[-1] == "--version":
-            return ProcessExit(0, "6.41.0\n", "")
-        assert args[-2:] == ["--reporter", "json"]
+        assert args == knip_command(npm_prefix())
         assert "--include" not in args
         return ProcessExit(1, raw, "")
 
@@ -637,15 +709,15 @@ def _pyproject(repo: Path, dependencies: str) -> None:
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
     return repo
 
 
 def _commit(repo: Path, message: str) -> None:
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", message)
 
 
 def _diff(repo: Path) -> dict[str, set[int]]:

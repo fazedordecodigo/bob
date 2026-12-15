@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,7 @@ from bob_quality import install_skills
 from bob_quality import npm_tools
 from bob_quality import user_dirs
 from bob_quality.config import ConfigError
+from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.gitleaks import GitleaksError
 from bob_quality.hook_install import HookPathError, HookResult
 from bob_quality.install_skills import SkillsResult, SourceError
@@ -90,6 +92,8 @@ _PROFILE_ON_PATH_KEY = "setup.profile_on_path"
 _PROFILE_ADDED_KEY = "setup.profile_added"
 _PROFILE_KINDS = {"already-marked": "setup.profile_marked", "failed": "setup.profile_failed"}
 _INTERNAL = "setup.internal_error"
+_DEBUG_ENV = "BOB_DEBUG"
+_DETAIL_MAX = 200
 _STEP_REASON = "setup.step_reason"
 _GIT_MISSING = "setup.git_missing"
 _NOT_GIT_ROOT = "setup.not_git_root"
@@ -210,7 +214,7 @@ def step_skills(ctx: SetupContext) -> StepResult:
     try:
         result = install_skills.install_project_skills(ctx.project, ctx.version)
     except SourceError as exc:
-        return StepResult(_FAILED, error=msg(_SKILLS_SOURCE, detail=str(exc)))
+        return StepResult(_FAILED, error=msg(_SKILLS_SOURCE, detail=reason(exc)))
     except OSError as exc:
         return StepResult(_FAILED, error=_skills_write_error(exc))
     return _skills_outcome(ctx, result)
@@ -273,7 +277,7 @@ def run_setup(project: Path, lang: Language) -> int:
         )
     except ValueError as exc:
         _fail(lang, msg(_BOB_HOME_RELATIVE, value=str(exc)), (), (), ())
-        return 4
+        return CONFIG_OR_TOOL
     return _run(ctx)
 
 
@@ -312,26 +316,46 @@ def _run(ctx: SetupContext) -> int:
         result = _invoke(step_id, step, ctx)
         if result.status == _FAILED:
             _fail(ctx.lang, result.error, installed, preserved, warnings)
-            return 4
+            return CONFIG_OR_TOOL
         _announce(ctx.lang, step_id, result.warnings)
         installed.extend(result.installed)
         preserved.extend(result.preserved)
         warnings.extend(result.warnings)
     code = doctor.report_setup_pins(ctx.lang)
     _summary(ctx.lang, installed, preserved, warnings, str(code))
-    if code == 0:
-        return 0
-    return 4
+    if code == PASSED:
+        return PASSED
+    return CONFIG_OR_TOOL
 
 
 def _invoke(step_id: str, step: Step, ctx: SetupContext) -> StepResult:
     try:
         return step(ctx)
     except Exception as exc:
+        if os.environ.get(_DEBUG_ENV) == "1":
+            sys.stderr.write("".join(traceback.format_exception(exc)))
         return StepResult(
             _FAILED,
-            error=msg(_INTERNAL, step=step_id, kind=type(exc).__name__),
+            error=msg(
+                _INTERNAL,
+                step=step_id,
+                kind=_exception_kind(exc),
+                where=_exception_origin(exc),
+            ),
         )
+
+
+def _exception_kind(exc: BaseException) -> str:
+    name = type(exc).__name__
+    detail = " ".join(str(exc).split())[:_DETAIL_MAX]
+    if not detail:
+        return name
+    return f"{name}: {detail}"
+
+
+def _exception_origin(exc: BaseException) -> str:
+    frame = traceback.extract_tb(exc.__traceback__)[-1]
+    return f"{Path(frame.filename).name}:{frame.lineno}"
 
 
 def _announce(lang: Language, step_id: str, warnings: Sequence[Text]) -> None:

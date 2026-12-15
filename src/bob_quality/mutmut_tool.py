@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import sys
@@ -10,7 +9,7 @@ from pathlib import Path
 
 from bob_quality.adapters.mutmut import suite_failed
 from bob_quality.messages import msg
-from bob_quality.tools import ToolError
+from bob_quality.tools import SuiteRun, ToolError, output_tail, run_suite, suite_env
 
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+)")
 _SPINNER_CHAR = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -18,24 +17,25 @@ _SPINNER_LINE = re.compile(rf"^[{_SPINNER_CHAR}]\s")
 _TRACEBACK = "Traceback (most recent call last):\n"
 _EXCEPTION_LINE = re.compile(r"^\S.*", re.MULTILINE)
 
+_BASELINE_TIMEOUT_SECONDS = 900
+_QUERY_TIMEOUT_SECONDS = 180
+# A coleta de stats neste repo sozinha passa de 180s. O limite continua existindo.
+_RUN_TIMEOUT_SECONDS = 1800
 
-def pytest_exit_code(cwd: Path) -> int:
-    """Roda a suíte uma vez. Devolve o exit code do pytest, sem transformar falha em erro de ferramenta."""
+
+def pytest_exit_code(cwd: Path) -> SuiteRun:
+    """Roda a suíte uma vez. Devolve o exit code e o fim da saída, sem transformar falha em erro."""
     env = _clean_env()
     try:
-        completed = subprocess.run(
+        completed = run_suite(
             [sys.executable, "-m", "pytest", "-q"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            env=env,
-            timeout=900,
-            check=False,
+            cwd,
+            env,
+            timeout=_BASELINE_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired as exc:
-        raise ToolError(msg("mutmut.baseline_timeout")) from exc
-    return completed.returncode
+        raise ToolError(msg("mutmut.baseline_timeout", seconds=_BASELINE_TIMEOUT_SECONDS)) from exc
+    return SuiteRun(completed.returncode, output_tail(completed.stdout, completed.stderr))
 
 
 def mutmut_version() -> str:
@@ -44,10 +44,6 @@ def mutmut_version() -> str:
     if not match:
         raise ToolError(msg("mutmut.unreadable_version", raw=raw.strip()))
     return match.group(1)
-
-
-# A coleta de stats neste repo sozinha passa de 180s. O limite continua existindo.
-_RUN_TIMEOUT_SECONDS = 1800
 
 
 def run_mutmut(cwd: Path, patterns: list[str], max_workers: int | None) -> None:
@@ -66,34 +62,20 @@ def mutmut_show(cwd: Path, mutant_id: str) -> str:
 
 
 def _clean_env() -> dict[str, str]:
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith("PYTEST_") and key != "MUTANT_UNDER_TEST"
-    }
     # A suíte deste repo inclui um teste que dispara o mutmut. Sem esta marca,
     # a baseline e a coleta reentram nele.
-    env["BOB_SKIP_MUTMUT_DOGFOOD"] = "1"
-    return env
+    return suite_env(extra={"BOB_SKIP_MUTMUT_DOGFOOD": "1"})
 
 
-def _invoke(args: list[str], cwd: Path | None, timeout: int = 180) -> str:
+def _invoke(args: list[str], cwd: Path | None, timeout: int = _QUERY_TIMEOUT_SECONDS) -> str:
     env = _clean_env()
     try:
-        completed = subprocess.run(
-            args,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            env=env,
-            timeout=timeout,
-            check=False,
-        )
+        completed = run_suite(args, cwd, env, timeout=timeout)
     except FileNotFoundError as exc:
         raise ToolError(msg("tool.missing", tool=args[0])) from exc
     except subprocess.TimeoutExpired as exc:
-        raise ToolError(msg("mutmut.timeout")) from exc
+        command = " ".join(args[2:4])
+        raise ToolError(msg("mutmut.timeout", command=command, seconds=timeout)) from exc
     if completed.returncode != 0:
         output = f"{completed.stdout}\n{completed.stderr}"
         detail = _final_exception(output) or failure_text(completed.stdout, completed.stderr)

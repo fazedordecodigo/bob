@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import ModuleType
-from typing import ClassVar, Literal, NewType, TypedDict
+from typing import ClassVar, Literal, NewType
 
 def _unreachable(value: object) -> None:
     text = repr(value)
@@ -24,9 +24,22 @@ try:
 except ImportError:
     assert_never = _unreachable
 
-from bob_quality.config import Config, SourceLanguage
+from bob_quality.config import Config
+from bob_quality.diff import repo_relative
 from bob_quality.messages import Message, msg
-from bob_quality.models import GateResult
+from bob_quality.models import (
+    CheckerName,
+    DiagnosticFindingJson,
+    EscapeCode,
+    EscapeFindingJson,
+    GateResult,
+    MeasuredCheckerJson,
+    MissReason,
+    ScanMissReason,
+    SourceLanguage,
+    TypingJson,
+    UnmeasuredCheckerJson,
+)
 from bob_quality.waivers import load_waivers
 
 _toml: ModuleType | None
@@ -42,14 +55,6 @@ else:
     except ImportError:
         _toml = None
 
-CheckerName = Literal["mypy", "pyright", "tsc"]
-EscapeCode = Literal["Any", "type: ignore", "as any", "@ts-ignore", "@ts-expect-error"]
-MissReason = Literal[
-    "missing_executable",
-    "unparseable_output",
-    "exit_outside_measurement",
-    "crashed",
-]
 DiagnosticCode = NewType("DiagnosticCode", str)
 WaiverId = NewType("WaiverId", str)
 _Presence = Literal["absent", "spawn", "unreadable"]
@@ -104,6 +109,12 @@ class Escape:
 
 
 @dataclass(frozen=True)
+class Unscanned:
+    file: str
+    reason: ScanMissReason
+
+
+@dataclass(frozen=True)
 class Measured:
     tool: CheckerName
     diagnostics: tuple[Diagnostic, ...]
@@ -114,8 +125,11 @@ class Unmeasured:
     tool: CheckerName
     reason: MissReason
     code: int | None = None
+    detail: str | None = None
 
     def __post_init__(self) -> None:
+        if self.detail is not None and self.reason != "crashed":
+            raise ValueError(self.reason)
         if self.reason == "exit_outside_measurement":
             if self.code is None:
                 raise ValueError(self.reason)
@@ -205,44 +219,6 @@ class NothingMeasured:
 
 
 TypingVerdict = NoConfig | Clear | Blocked | NothingMeasured
-
-
-class MeasuredCheckerJson(TypedDict):
-    language: SourceLanguage
-    tool: CheckerName
-    outcome: Literal["measured"]
-
-
-class UnmeasuredCheckerJson(TypedDict):
-    language: SourceLanguage
-    tool: CheckerName
-    outcome: Literal["unmeasured"]
-    reason: MissReason
-
-
-class DiagnosticFindingJson(TypedDict):
-    kind: Literal["diagnostic"]
-    disposition: Literal["blocking", "waived", "off_diff"]
-    file: str
-    line: int
-    code: str
-    tool: CheckerName
-    waiver_id: str
-
-
-class EscapeFindingJson(TypedDict):
-    kind: Literal["escape"]
-    disposition: Literal["blocking", "waived"]
-    file: str
-    line: int
-    code: EscapeCode
-    waiver_id: str
-
-
-class TypingJson(TypedDict):
-    absent: list[SourceLanguage]
-    checkers: list[MeasuredCheckerJson | UnmeasuredCheckerJson]
-    findings: list[DiagnosticFindingJson | EscapeFindingJson]
 
 
 @dataclass(frozen=True)
@@ -533,10 +509,10 @@ def run_typing_gate(
 ) -> tuple[GateResult, Literal[0, 1, 4], dict[str, str], TypingJson]:
     slots, versions = _slots(cwd, config)
     configured = frozenset(slot.language for slot in slots if isinstance(slot, Configured))
-    escapes = _scan_escapes(cwd, config, diff_lines, configured)
+    escapes, unscanned = _scan_escapes(cwd, config, diff_lines, configured)
     verdict = typing_verdict(slots, escapes, diff_lines, _waiver_ids(cwd))
-    result, code = _gate_result(verdict)
-    return result, code, versions, _typing_json(slots, verdict)
+    result, code = _gate_result(verdict, unscanned)
+    return result, code, versions, _typing_json(slots, verdict, unscanned)
 
 
 def _slots(cwd: Path, config: Config) -> tuple[tuple[LanguageSlot, ...], dict[str, str]]:
@@ -581,6 +557,10 @@ def _one_checker(
     assert_never(state)
 
 
+def _os_error_detail(exc: OSError) -> str:
+    return exc.strerror or type(exc).__name__
+
+
 def _spawn(
     cwd: Path, config: Config, spec: _CheckerSpec
 ) -> tuple[CheckerRun, str | None]:
@@ -591,8 +571,8 @@ def _spawn(
         completed = _invoke(cwd, executable, spec, config.include)
     except FileNotFoundError:
         return Unmeasured(spec.tool, "missing_executable"), None
-    except OSError:
-        return Unmeasured(spec.tool, "crashed"), None
+    except OSError as exc:
+        return Unmeasured(spec.tool, "crashed", detail=_os_error_detail(exc)), None
     text = _output(completed.stdout, completed.stderr)
     run = _classify(
         spec, completed.returncode, text, cwd, config.include, config.exclude
@@ -708,10 +688,10 @@ def _parse_line(
 
 
 def _diagnostic(spec: _CheckerSpec, match: re.Match[str], cwd: Path) -> Diagnostic:
-    raw = match.group("file").strip()
-    relative = _repo_relative(cwd, raw)
+    raw = match.group("file").strip().replace("\\", "/")
+    relative = repo_relative(cwd, raw)
     return Diagnostic(
-        file=relative if relative is not None else raw.replace("\\", "/"),
+        file=relative if relative is not None else raw,
         line=int(match.group("line")),
         code=DiagnosticCode(match.group("code")),
         tool=spec.tool,
@@ -728,21 +708,6 @@ def _dedupe_diagnostics(items: list[Diagnostic]) -> tuple[Diagnostic, ...]:
         seen.add(key)
         kept.append(item)
     return tuple(kept)
-
-
-def _repo_relative(cwd: Path, raw: str) -> str | None:
-    text = raw.strip().replace("\\", "/")
-    candidate = Path(text)
-    if not candidate.is_absolute():
-        candidate = cwd / candidate
-    try:
-        relative = candidate.resolve().relative_to(cwd.resolve())
-    except ValueError:
-        return None
-    posix = relative.as_posix()
-    if posix == ".":
-        return None
-    return posix
 
 
 def _in_scope(file: str, include: tuple[str, ...], exclude: tuple[str, ...]) -> bool:
@@ -765,11 +730,19 @@ def _scan_escapes(
     config: Config,
     diff_lines: Mapping[str, set[int]],
     configured: frozenset[SourceLanguage],
-) -> tuple[Escape, ...]:
+) -> tuple[tuple[Escape, ...], tuple[Unscanned, ...]]:
     found: list[Escape] = []
+    unscanned: list[Unscanned] = []
     for file, lines in diff_lines.items():
-        found.extend(_file_escapes(cwd, config, file, lines, configured))
-    return _dedupe_escapes(found)
+        escapes, miss = _file_escapes(cwd, config, file, lines, configured)
+        found.extend(escapes)
+        if miss is not None:
+            unscanned.append(miss)
+    return _dedupe_escapes(found), tuple(sorted(unscanned, key=_unscanned_key))
+
+
+def _unscanned_key(item: Unscanned) -> tuple[str, str]:
+    return (item.file, item.reason)
 
 
 def _file_escapes(
@@ -778,32 +751,41 @@ def _file_escapes(
     file: str,
     lines: set[int],
     configured: frozenset[SourceLanguage],
-) -> tuple[Escape, ...]:
+) -> tuple[tuple[Escape, ...], Unscanned | None]:
     if not lines or not _in_scope(file, config.include, config.exclude):
-        return ()
-    suffix = PurePosixPath(file).suffix
-    if suffix in _PYTHON_SUFFIXES and "python" in configured:
-        return _python_file(cwd, file, lines)
-    if suffix in _TYPESCRIPT_SUFFIXES and "typescript" in configured:
-        return _typescript_file(cwd, file, lines)
-    return ()
-
-
-def _python_file(cwd: Path, file: str, lines: set[int]) -> tuple[Escape, ...]:
+        return (), None
+    scan = _scanner(PurePosixPath(file).suffix, configured)
+    if scan is None:
+        return (), None
     text = _read_source(cwd, file)
     if text is None:
-        return ()
-    return _python_tokens(text, file, lines)
+        return (), None
+    if isinstance(text, Unscanned):
+        return (), text
+    return scan(text, file, lines)
 
 
-def _python_tokens(text: str, file: str, lines: set[int]) -> tuple[Escape, ...]:
+_Scan = Callable[[str, str, set[int]], tuple[tuple[Escape, ...], "Unscanned | None"]]
+
+
+def _scanner(suffix: str, configured: frozenset[SourceLanguage]) -> _Scan | None:
+    if suffix in _PYTHON_SUFFIXES and "python" in configured:
+        return _python_tokens
+    if suffix in _TYPESCRIPT_SUFFIXES and "typescript" in configured:
+        return _typescript_text
+    return None
+
+
+def _python_tokens(
+    text: str, file: str, lines: set[int]
+) -> tuple[tuple[Escape, ...], Unscanned | None]:
     found: list[Escape] = []
     try:
         for token in tokenize.generate_tokens(io.StringIO(text).readline):
             _record_python_token(token, file, lines, found)
     except tokenize.TokenError:
-        return tuple(found)
-    return tuple(found)
+        return tuple(found), Unscanned(file, "tokenize_error")
+    return tuple(found), None
 
 
 def _record_python_token(
@@ -822,10 +804,9 @@ def _record_python_token(
         found.append(Escape(file, line, "type: ignore"))
 
 
-def _typescript_file(cwd: Path, file: str, lines: set[int]) -> tuple[Escape, ...]:
-    text = _read_source(cwd, file)
-    if text is None:
-        return ()
+def _typescript_text(
+    text: str, file: str, lines: set[int]
+) -> tuple[tuple[Escape, ...], Unscanned | None]:
     code, comments = _partition_typescript(text)
     found: list[Escape] = []
     for match in _AS_ANY.finditer(code):
@@ -837,17 +818,17 @@ def _typescript_file(cwd: Path, file: str, lines: set[int]) -> tuple[Escape, ...
             number = _line_number(text, match.start())
             if number in lines:
                 found.append(Escape(file, number, spelling))
-    return tuple(found)
+    return tuple(found), None
 
 
-def _read_source(cwd: Path, file: str) -> str | None:
+def _read_source(cwd: Path, file: str) -> str | Unscanned | None:
     path = cwd / file
     if not path.is_file():
         return None
     try:
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
-        return None
+        return Unscanned(file, "unreadable")
 
 
 def _line_number(text: str, index: int) -> int:
@@ -1017,10 +998,14 @@ def _waiver_ids(cwd: Path) -> frozenset[WaiverId]:
     )
 
 
-def _gate_result(verdict: TypingVerdict) -> tuple[GateResult, Literal[0, 1, 4]]:
+def _gate_result(
+    verdict: TypingVerdict, unscanned: tuple[Unscanned, ...] = ()
+) -> tuple[GateResult, Literal[0, 1, 4]]:
     if isinstance(verdict, NoConfig):
         return GateResult("typing", verdict.status, msg("typing.no_config")), verdict.exit_code
     if isinstance(verdict, Clear):
+        if unscanned:
+            return GateResult("typing", "warn", _unscanned_text(unscanned)), verdict.exit_code
         return GateResult("typing", verdict.status, None), verdict.exit_code
     if isinstance(verdict, Blocked):
         return (
@@ -1030,6 +1015,11 @@ def _gate_result(verdict: TypingVerdict) -> tuple[GateResult, Literal[0, 1, 4]]:
     if isinstance(verdict, NothingMeasured):
         return GateResult("typing", verdict.status, _miss_text(verdict.head)), verdict.exit_code
     assert_never(verdict)
+
+
+def _unscanned_text(unscanned: tuple[Unscanned, ...]) -> Message:
+    files = ", ".join(item.file for item in unscanned)
+    return msg("typing.escapes_unscanned", count=len(unscanned), files=files)
 
 
 def _subject_id(subject: Subject) -> str:
@@ -1044,12 +1034,18 @@ def _miss_text(miss: Unmeasured) -> Message:
     if miss.reason == "exit_outside_measurement":
         return msg("typing.exited", tool=miss.tool, code=miss.code)
     if miss.reason == "crashed":
+        if miss.detail is not None:
+            return msg("typing.crashed_detail", tool=miss.tool, detail=miss.detail)
         return msg("typing.crashed", tool=miss.tool)
     assert_never(miss.reason)
 
 
-def _typing_json(slots: tuple[LanguageSlot, ...], verdict: TypingVerdict) -> TypingJson:
-    return {
+def _typing_json(
+    slots: tuple[LanguageSlot, ...],
+    verdict: TypingVerdict,
+    unscanned: tuple[Unscanned, ...] = (),
+) -> TypingJson:
+    payload: TypingJson = {
         "absent": [slot.language for slot in slots if isinstance(slot, Absent)],
         "checkers": [
             row
@@ -1059,6 +1055,9 @@ def _typing_json(slots: tuple[LanguageSlot, ...], verdict: TypingVerdict) -> Typ
         ],
         "findings": _finding_rows(verdict),
     }
+    if unscanned:
+        payload["unscanned"] = [{"file": item.file, "reason": item.reason} for item in unscanned]
+    return payload
 
 
 def _checker_rows(
@@ -1072,14 +1071,15 @@ def _checker_rows(
             )
             continue
         if isinstance(run, Unmeasured):
-            rows.append(
-                {
-                    "language": slot.language,
-                    "tool": run.tool,
-                    "outcome": "unmeasured",
-                    "reason": run.reason,
-                }
-            )
+            row: UnmeasuredCheckerJson = {
+                "language": slot.language,
+                "tool": run.tool,
+                "outcome": "unmeasured",
+                "reason": run.reason,
+            }
+            if run.detail is not None:
+                row["detail"] = run.detail
+            rows.append(row)
             continue
         assert_never(run)
     return rows

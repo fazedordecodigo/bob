@@ -203,6 +203,7 @@ def test_measure_python_reads_every_changed_utf8_file(tmp_path: Path) -> None:
             SmellRow("test_b.py", 1, "empty-test"),
             SmellRow("test_c.py", 1, "missing-assert"),
         ),
+        skipped=(smells.SkippedTest("test_a.py", "unreadable"),),
     )
 
 
@@ -482,9 +483,11 @@ def test_config_files_skip_vendor_dirs(tmp_path: Path) -> None:
     (pkg / "eslint.config.js").write_text("x", encoding="utf-8")
     (pkg / "package.json").write_text("{}\n", encoding="utf-8")
     (pkg / "readme.txt").write_text("x", encoding="utf-8")
-    vendor = tmp_path / "node_modules"
-    vendor.mkdir()
-    (vendor / "eslint.config.js").write_text("x", encoding="utf-8")
+    for skipped in ("node_modules", ".venv", "venv", "mutants"):
+        vendor = tmp_path / skipped / "nested"
+        vendor.mkdir(parents=True)
+        (vendor / "eslint.config.js").write_text("x", encoding="utf-8")
+        (vendor / "package.json").write_text("{}\n", encoding="utf-8")
 
     found = {path.relative_to(tmp_path).as_posix() for path in smells._config_files(tmp_path)}
 
@@ -580,20 +583,15 @@ def test_run_check_forwards_threshold_workers_and_the_command(
         seen["open"] = (threshold, command, tuple(gates))
         return Config(), base or "", 12.5, "c" * 40, {}
 
-    def fake_measure(
-        cwd: Path,
-        config: Config,
-        base: str,
-        diff_lines: dict[str, set[int]],
-        max_crap: float,
-        coverage_file: Path | None,
-        gates: list[str],
-        out_dir: Path,
-        max_workers: int | None,
-        dry_fail: bool,
-        max_new_clones: int | None,
-    ) -> check_mod._Measured:
-        seen["measure"] = (base, max_crap, coverage_file, max_workers, dry_fail, max_new_clones)
+    def fake_measure(context: check_mod._CheckContext, gates: list[str]) -> check_mod._Measured:
+        seen["measure"] = (
+            context.base,
+            context.max_crap,
+            context.coverage_file,
+            context.max_workers,
+            context.dry_fail,
+            context.max_new_clones,
+        )
         return check_mod._Measured()
 
     monkeypatch.setattr(check_mod, "_open", fake_open)

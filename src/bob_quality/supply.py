@@ -19,12 +19,13 @@ from bob_quality.adapters.registries import (
     Transport,
     UndecidedRecord,
     probe_advisories,
-    probe_existence,
+    probe_existences,
 )
 from bob_quality.adapters.runner import Runner, default_runner
 from bob_quality.config import Config
+from bob_quality.diff import repo_relative
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
-from bob_quality.messages import Text, msg
+from bob_quality.messages import Message, Text, msg
 from bob_quality.models import (
     Advisory,
     GateResult,
@@ -234,9 +235,10 @@ def run_supply_gate(
     skipped: list[SupplyLanguage] = []
     findings: list[SupplyFinding] = []
     versions: dict[str, str] = {}
+    unread: list[Message] = []
     for language in config.languages:
         if _measure_language(
-            language, cwd, config, diff_lines, base, process, client, findings, versions
+            language, cwd, config, diff_lines, base, process, client, findings, versions, unread
         ):
             measured.append(language)
         else:
@@ -249,7 +251,19 @@ def run_supply_gate(
         supply_waiver_ids(tuple(load_waivers(cwd))),
     )
     result, code = finish(judgment, languages)
+    result = _with_unread(result, tuple(unread))
     return result, code, versions, SupplyReport(languages, tuple(skipped), _reported_rows(languages, judgment.rows))
+
+
+def _with_unread(result: GateResult, unread: tuple[Message, ...]) -> GateResult:
+    if not unread or result.status == "not_run":
+        return result
+    note: Text = unread[0]
+    for item in unread[1:]:
+        note = msg("probe.joined", first=note, second=item)
+    if result.reason is None:
+        return GateResult("supply", "warn", note)
+    return GateResult("supply", result.status, msg("probe.joined", first=result.reason, second=note))
 
 
 def _measure_language(
@@ -262,18 +276,21 @@ def _measure_language(
     transport: Transport | None,
     findings: list[SupplyFinding],
     versions: dict[str, str],
+    unread: list[Message],
 ) -> bool:
     if language == "python":
         capture = run_deptry(cwd, config.include, config.supply_timeout_seconds, runner)
         return _accept(
-            capture, "deptry", "pypi", _deptry_findings, cwd, config, diff_lines, base, transport, findings, versions
+            capture, "deptry", "pypi", _deptry_findings, cwd, config, diff_lines, base, transport, findings, versions,
+            unread,
         )
     if language == "typescript":
         capture = run_knip(
             cwd, config.supply_timeout_seconds, runner, include=config.include, exclude=config.exclude
         )
         return _accept(
-            capture, "knip", "npm", _knip_findings, cwd, config, diff_lines, base, transport, findings, versions
+            capture, "knip", "npm", _knip_findings, cwd, config, diff_lines, base, transport, findings, versions,
+            unread,
         )
     return False
 
@@ -290,12 +307,13 @@ def _accept(
     transport: Transport | None,
     findings: list[SupplyFinding],
     versions: dict[str, str],
+    unread: list[Message],
 ) -> bool:
     if not _captured(capture.exit_code, capture.parsed) or capture.document is None:
         return False
     versions[tool] = capture.document.version
     findings.extend(collect(cwd, capture.document))
-    findings.extend(_registry_findings(cwd, config, diff_lines, base, index, transport))
+    findings.extend(_registry_findings(cwd, config, diff_lines, base, index, transport, unread))
     return True
 
 
@@ -366,16 +384,15 @@ def _registry_findings(
     base: str,
     index: Literal["pypi", "npm"],
     transport: Transport | None,
+    unread: list[Message],
 ) -> tuple[SupplyFinding, ...]:
-    packages = added_packages(cwd, base, diff_lines, index, config.include, config.exclude)
+    packages = added_packages(cwd, base, diff_lines, index, config.include, config.exclude, unread)
     if not packages:
         return ()
     timeout = config.supply_timeout_seconds
     rows: list[SupplyFinding] = []
-    existences: list[Existence] = []
-    for package in packages:
-        existence = probe_existence(package, timeout, transport)
-        existences.append(existence)
+    existences = probe_existences(packages, timeout, transport)
+    for package, existence in zip(packages, existences):
         rows.extend(_existence_finding(package, existence))
     probes = probe_advisories(packages, timeout, transport)
     for package, existence, probe in zip(packages, existences, probes):
@@ -442,10 +459,7 @@ def _reported_rows(
 
 
 def _relative(cwd: Path, file: str) -> str:
-    path = Path(file)
-    if not path.is_absolute():
-        return path.as_posix()
-    try:
-        return path.relative_to(cwd).as_posix()
-    except ValueError:
-        return path.as_posix()
+    relative = repo_relative(cwd, file)
+    if relative is None:
+        return Path(file).as_posix()
+    return relative

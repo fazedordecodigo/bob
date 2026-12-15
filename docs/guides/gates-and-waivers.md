@@ -69,7 +69,7 @@ Without Node, or without jscpd, the status is `not_run` and the exit stays `0`, 
 
 The waiver id is `cognitive:<file>:<name>`. complexipy names a Python method `Class::method`. TypeScript uses the same `::`. A function with no name is `anonymous@<line>`. The waiver `save` does not cover `Foo::save`.
 
-Python measures with complexipy 8.0.1. TypeScript measures with ESLint 9.39.5 and eslint-plugin-sonarjs 2.0.4, rule `sonarjs/cognitive-complexity`. The number passed to the rule is `limit - 1`, because the rule reports only above its threshold. bob keeps the function when the score it reads is still `>= limit`. If every configured language fails, the status is `not_run` and the exit is `0`.
+Python measures with complexipy 8.0.1. TypeScript measures with ESLint 9.39.5 and eslint-plugin-sonarjs 2.0.4, rule `sonarjs/cognitive-complexity`. The number passed to the rule is `limit - 1`, because the rule reports only above its threshold. bob keeps the function when the score it reads is still `>= limit`. If every configured language fails, the status is `not_run` and the exit is `0`. If one language fails and another measures, the reason gains `language skipped: <reason>`, a `passed` becomes `warn`, and the exit stays `0`.
 
 ## Mutation
 
@@ -137,11 +137,11 @@ Python runs when `python` is in `languages`. The file name is `test_*.py` or `*_
 | `disabled-test` | A changed line disables the test with `skip`, `skipif`, `skipIf`, `skipUnless`, `xfail`, or `importorskip`. A skip the diff did not touch does not count. A disabled test does not also emit `empty-test` or `missing-assert` |
 | `sleep` | A call named `sleep` on a changed line inside the test. `time.sleep`, `asyncio.sleep`, and `trio.sleep` count. `sleeping` does not. A function outside the test does not |
 
-A file that does not parse produces no row. Python stays measured.
+A changed test file that cannot be read, is not UTF-8, or does not parse produces no row. The status becomes `warn`, and the reason lists each such file with its relative path and `unreadable` or `syntax_error`. If no changed Python test file could be analyzed, Python is unmeasured, with the same list as the detail.
 
 TypeScript runs when `typescript` is in `languages`. The name ends in `.test.ts`, `.test.tsx`, `.test.js`, `.test.jsx`, `.test.mjs`, `.test.cjs`, or the same with `.spec` instead of `.test`. A file under `__tests__` also counts for those suffixes. `*.d.ts` is left out.
 
-The gate looks for `eslint-plugin-jest`, `eslint-plugin-vitest`, `plugin:jest/`, or `plugin:vitest/` in the configuration text. The search skips `node_modules`, `dist`, `.git`, and `.bob`. In `package.json` only the `eslintConfig` value counts. Without a marker, TypeScript is skipped and eslint does not start. The binary is `node_modules/.bin/eslint`, with `--format json` and the changed paths. Exit `0` or `1` with a JSON list is a measurement. Any other exit, or output that is not that list, leaves TypeScript unmeasured. If no language measured, the status is `not_run` and the process exit stays `0`. A broken TypeScript half does not change the status of what was already measured. `bob doctor` does not pin that eslint.
+The gate looks for `eslint-plugin-jest`, `eslint-plugin-vitest`, `plugin:jest/`, or `plugin:vitest/` in the configuration text. The search skips `node_modules`, `dist`, `.git`, `.bob`, `.venv`, `venv`, and `mutants`. In `package.json` only the `eslintConfig` value counts. Without a marker, TypeScript is skipped and eslint does not start. The binary is `node_modules/.bin/eslint`, with `--format json` and the changed paths. Exit `0` or `1` with a JSON list is a measurement. Any other exit, or output that is not that list, leaves TypeScript unmeasured. If no language measured, the status is `not_run` and the process exit stays `0`. A broken TypeScript half does not change the status of what was already measured. `bob doctor` does not pin that eslint.
 
 The waiver id is `tests:<file>:<line>:<rule>`. A waived row keeps the line in the table and copies the reason. The status is passed when no unwaived row remains.
 
@@ -161,6 +161,7 @@ The advisory id comes from `POST https://api.osv.dev/v1/querybatch`. The severit
 - An undeclared import blocks, including when the network is down.
 - An advisory whose severity is in `supply.osv_fail_severities` blocks. The default is `HIGH` and `CRITICAL`. `MODERATE` and `LOW` warn.
 - Timeout, DNS failure, or a response that does not decide warns and stays unverified. That warning is not exit `4`.
+- A manifest whose base copy `git show` cannot read is left out and warns. The reason names the manifest, the `git show` command, and the git error, cut to 200 characters. The exit does not change.
 
 Waiver ids are `supply:missing:<index>:<name>`, `supply:undeclared:<file>:<module>`, and `supply:osv:<advisory>`. The index is `pypi` or `npm`. The id has to be equal. An unverified finding has no waiver.
 
@@ -190,7 +191,7 @@ There is no type-coverage threshold. The `typing` key has no children and does n
 
 A checker diagnostic or an escape on a new diff line, with no waiver, is `failed` and exit `1`. The id is `typing:<file>:<line>:<code>`, compared as the whole string. The Python ignore code stored on the finding is `type: ignore`, including for `# type: ignore[arg-type]` and `# type:ignore`, so that id is quoted in YAML. A finding off the diff is `off_diff` and does not change the exit.
 
-The escapes are `Any` and `type: ignore` in `.py` and `.pyi`, and `as any`, `@ts-ignore`, and `@ts-expect-error` in `.ts` and `.tsx`. `.js` is not scanned for escapes. `@ts-ignore` inside a string does not count.
+The escapes are `Any` and `type: ignore` in `.py` and `.pyi`, and `as any`, `@ts-ignore`, and `@ts-expect-error` in `.ts` and `.tsx`. `.js` is not scanned for escapes. `@ts-ignore` inside a string does not count. A changed file that cannot be read as UTF-8 (`unreadable`), or whose Python tokenization stops early (`tokenize_error`), goes to `typing.unscanned` in the JSON. If nothing blocks, the gate is `warn` with exit `0` and the reason lists those files.
 
 Without a checker config, the language is `not_run`, contributes `0`, and the reason is `no checker config`.
 
@@ -207,9 +208,9 @@ Measured exits are mypy `0` and `1`, pyright `0` and `1`, and tsc `0`, `1`, and 
 
 `bob check --gates secrets`. It runs `gitleaks detect --no-git` with gitleaks 8.30.1 on the `paths.include` roots.
 
-A secret on a new diff line, with no waiver, leaves the gate `failed` and exits `1`. The waiver id is the whole string `secret:<rule>:<file>:<line>`. The id does not carry the secret value. The report lists the file, the line, and the rule id. It does not print the secret. Raw gitleaks output stays outside `.bob/`.
+A secret on a new diff line, with no waiver, leaves the gate `failed` and exits `1`. The report's Target column shows `secret:<rule>:<file>:<line>`. Run `bob waive` with that target after `bob check`: it reads the row from `.bob/report.json` and records `secret:<rule>:<file>:<line>:<digest>`. `<digest>` is the first 12 hex characters of the SHA-256 of the current text of the flagged lines, from gitleaks `StartLine` to `EndLine`. The gate matches the whole id. Any change to that text, a new credential on the same line included, gives a new id, so the old waiver stops matching and the row is a new finding. The digest stays in `.bob/waivers.yaml` and is not in the report, so a reader of a published report cannot check a guessed credential against it. If the reported file can no longer be read at that line, or was written after `.bob/report.json`, or the target is not in `.bob/report.json` (a Markdown-only run, or `--out` elsewhere), `bob waive` exits `4` and records nothing, so a waiver never covers text the report did not show. The report lists the file, the line, and the rule id. It does not print the secret. Raw gitleaks output stays outside `.bob/`.
 
-A finding off the diff appears in the Markdown and does not change the exit. A waived finding is in neither list.
+A finding off the diff appears in the Markdown and does not change the exit. A waived finding does not change the exit either. It appears under `Waived; does not block.` with its waiver reason and whether it is on a changed line, and in the JSON field `secrets_waived`.
 
 The `secrets` key is an empty mapping. It does not turn the gate on. A `.gitleaksignore` file under an include root leaves the gate `not_run` and exits `4`, before the binary is called. Those entries belong in `.bob/waivers.yaml`.
 

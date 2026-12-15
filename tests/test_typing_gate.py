@@ -11,12 +11,23 @@ from typing import cast
 
 import pytest
 
-from helpers import commit_on_branch, commit_on_main, init_python_repo, init_ts_repo
+from helpers import (
+    commit_on_branch,
+    commit_on_main,
+    init_python_repo,
+    init_ts_repo,
+    run_bob,
+    run_bob_subprocess,
+)
 from jsonschema import Draft202012Validator
 
+from bob_quality import typing_gate
+from bob_quality.config import Config
+from bob_quality.messages import msg, render
 from bob_quality.models import GateResult, Report
 from bob_quality.report import to_markdown
 from bob_quality.typing_gate import (
+    _CHECKERS,
     _CheckerSpec,
     Absent,
     Blocked,
@@ -33,9 +44,20 @@ from bob_quality.typing_gate import (
     NothingMeasured,
     OffDiff,
     Unmeasured,
+    Unscanned,
     Waived,
+    _checker_rows,
+    _diagnostic as parse_diagnostic,
     _heading,
+    _miss_text,
+    _os_error_detail,
+    _spawn,
+    _python_tokens,
+    _scan_escapes,
+    _scanner,
     _subject_key,
+    _typescript_text,
+    _unscanned_text,
     typing_verdict,
     waiver_id,
 )
@@ -215,6 +237,148 @@ def test_unmeasured_keeps_a_code_only_for_an_exit_outside_measurement() -> None:
         Unmeasured("mypy", "crashed", 2)
 
 
+def test_unmeasured_keeps_a_detail_only_for_a_crash() -> None:
+    kept = Unmeasured("mypy", "crashed", detail="Permission denied")
+
+    assert kept.detail == "Permission denied"
+    with pytest.raises(ValueError, match="missing_executable"):
+        Unmeasured("mypy", "missing_executable", detail="Permission denied")
+
+
+def test_os_error_detail_prefers_strerror_and_falls_back_to_the_type() -> None:
+    assert _os_error_detail(PermissionError(13, "Permission denied")) == "Permission denied"
+    assert _os_error_detail(ChildProcessError()) == "ChildProcessError"
+    assert _os_error_detail(OSError(8, "")) == "OSError"
+
+
+def test_miss_text_names_each_reason() -> None:
+    assert _miss_text(Unmeasured("mypy", "missing_executable")) == msg(
+        "typing.missing_executable", tool="mypy"
+    )
+    assert _miss_text(Unmeasured("tsc", "unparseable_output")) == msg(
+        "typing.unparseable", tool="tsc"
+    )
+    assert _miss_text(Unmeasured("pyright", "exit_outside_measurement", 3)) == msg(
+        "typing.exited", tool="pyright", code=3
+    )
+    assert _miss_text(Unmeasured("mypy", "crashed")) == msg("typing.crashed", tool="mypy")
+    assert _miss_text(Unmeasured("tsc", "crashed", detail="Permission denied")) == msg(
+        "typing.crashed_detail", tool="tsc", detail="Permission denied"
+    )
+
+
+def test_checker_rows_carry_the_detail_only_when_present() -> None:
+    slot = Configured(
+        "python",
+        Measured("mypy", ()),
+        (
+            Unmeasured("pyright", "crashed", detail="Exec format error"),
+            Unmeasured("pyright", "crashed"),
+            Unmeasured("mypy", "exit_outside_measurement", 2),
+        ),
+    )
+
+    assert _checker_rows(slot) == [
+        {"language": "python", "tool": "mypy", "outcome": "measured"},
+        {
+            "language": "python",
+            "tool": "pyright",
+            "outcome": "unmeasured",
+            "reason": "crashed",
+            "detail": "Exec format error",
+        },
+        {"language": "python", "tool": "pyright", "outcome": "unmeasured", "reason": "crashed"},
+        {
+            "language": "python",
+            "tool": "mypy",
+            "outcome": "unmeasured",
+            "reason": "exit_outside_measurement",
+        },
+    ]
+
+
+def _mypy_spec() -> _CheckerSpec:
+    return next(spec for spec in typing_gate._CHECKERS if spec.tool == "mypy")
+
+
+def test_spawn_without_the_executable_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    assert _spawn(tmp_path, Config(), _mypy_spec()) == (
+        Unmeasured("mypy", "missing_executable"),
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "run"),
+    [
+        (FileNotFoundError(2, "No such file or directory"), Unmeasured("mypy", "missing_executable")),
+        (PermissionError(13, "Permission denied"), Unmeasured("mypy", "crashed", detail="Permission denied")),
+        (OSError(), Unmeasured("mypy", "crashed", detail="OSError")),
+    ],
+)
+def test_spawn_maps_an_os_error_from_the_checker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: OSError, run: Unmeasured
+) -> None:
+    path = _install(tmp_path, "mypy")
+    monkeypatch.setenv("PATH", path)
+
+    def boom(*_args: object) -> subprocess.CompletedProcess[str]:
+        raise error
+
+    monkeypatch.setattr(typing_gate, "_invoke", boom)
+
+    assert _spawn(tmp_path, Config(), _mypy_spec()) == (run, None)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shebang checker")
+def test_spawn_measures_in_scope_diagnostics_and_reads_the_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _install(tmp_path, "mypy")
+    monkeypatch.setenv("PATH", path)
+    _checker_output(
+        tmp_path,
+        "mypy",
+        "src/app/bad.py:1: error: bad [assignment]\nlib/x.py:2: error: off [misc]",
+        1,
+        "src/app/other.py:3: error: worse [arg-type]\nsrc/skip/y.py:4: error: no [misc]\n",
+    )
+    config = Config(include=("src", "lib"), exclude=("skip",))
+
+    run, version = _spawn(tmp_path, config, _mypy_spec())
+
+    assert run == Measured(
+        "mypy",
+        (
+            _diagnostic("src/app/bad.py", 1, "assignment"),
+            _diagnostic("lib/x.py", 2, "misc"),
+            _diagnostic("src/app/other.py", 3, "arg-type"),
+        ),
+    )
+    assert version == "mypy 1.8.0"
+    argv = (tmp_path / "mypy-argv.txt").read_text().splitlines()
+    assert argv[0] == str(tmp_path / "fake-bin" / "mypy")
+    assert argv[-2:] == ["src", "lib"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX exec format error")
+def test_spawn_keeps_the_strerror_of_a_checker_that_cannot_exec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _install(tmp_path, "mypy")
+    (tmp_path / "fake-bin" / "mypy").write_bytes(b"\x00\x01not an executable\n")
+    monkeypatch.setenv("PATH", path)
+
+    assert _spawn(tmp_path, Config(), _mypy_spec()) == (
+        Unmeasured("mypy", "crashed", detail="Exec format error"),
+        None,
+    )
+
+
 def test_checker_spec_rejects_an_exit_in_both_sets() -> None:
     with pytest.raises(ValueError, match="1"):
         _CheckerSpec(
@@ -228,6 +392,36 @@ def test_checker_spec_rejects_an_exit_in_both_sets() -> None:
             lambda *_args: ("mypy",),
             False,
         )
+
+
+@pytest.mark.parametrize(
+    ("raw", "file"),
+    [
+        (" .\\src\\app\\bad.py ", "src/app/bad.py"),
+        ("..\\other\\bad.py", "../other/bad.py"),
+    ],
+)
+def test_diagnostic_keeps_the_repo_path_or_the_normalized_raw_path(
+    tmp_path: Path, raw: str, file: str
+) -> None:
+    mypy = next(spec for spec in _CHECKERS if spec.tool == "mypy")
+    match = mypy.diagnostic.match(f"{raw}:7: error: bad [assignment]")
+    assert match is not None
+
+    assert parse_diagnostic(mypy, match, tmp_path) == Diagnostic(
+        file, 7, DiagnosticCode("assignment"), "mypy"
+    )
+
+
+def test_diagnostic_turns_an_absolute_path_inside_the_repo_relative(tmp_path: Path) -> None:
+    pyright = next(spec for spec in _CHECKERS if spec.tool == "pyright")
+    line = f"{tmp_path / 'src' / 'bad.py'}:3:5 - error: bad (reportGeneralTypeIssues)"
+    match = pyright.diagnostic.match(line)
+    assert match is not None
+
+    assert parse_diagnostic(pyright, match, tmp_path) == Diagnostic(
+        "src/bad.py", 3, DiagnosticCode("reportGeneralTypeIssues"), "pyright"
+    )
 
 
 def test_types_section_follows_uncovered_mutants_and_precedes_reproduce() -> None:
@@ -382,17 +576,8 @@ def _checker_output(repo: Path, name: str, stdout: str, exit_code: int, stderr: 
 
 
 def _bob(repo: Path, *args: str, path: str, lang: str | None = None) -> subprocess.CompletedProcess[str]:
-    env = {key: value for key, value in os.environ.items() if key != "BOB_LANG"}
-    env["PATH"] = path
-    if lang is not None:
-        env["BOB_LANG"] = lang
-    return subprocess.run(
-        [sys.executable, "-m", "bob_quality", *args],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
+    return run_bob(repo, *args, bob_lang=lang, env={**os.environ, "PATH": path})
+    return run_bob_subprocess(repo, *args, bob_lang=lang, env={**os.environ, "PATH": path})
 
 
 def _json(repo: Path) -> dict[str, object]:
@@ -828,6 +1013,43 @@ def test_mypy_exit_2_is_outside_measurement(tmp_path: Path) -> None:
     assert payload["tool_versions"] == {"mypy": "mypy 1.8.0"}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX exec format error")
+@pytest.mark.parametrize(
+    ("lang", "line"),
+    [("en", "- mypy crashed: Exec format error\n"), ("pt-BR", "- mypy quebrou: Exec format error\n")],
+)
+def test_mypy_os_error_keeps_the_strerror(tmp_path: Path, lang: str, line: str) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    (repo / "mypy.ini").write_text("[mypy]\n")
+    path = _install(repo, "mypy")
+    (repo / "fake-bin" / "mypy").write_bytes(b"\x00\x01not an executable\n")
+
+    result = _bob(
+        repo, "check", "--lang", lang, "--gates", "typing", "--base", "main", path=path, lang=lang
+    )
+
+    assert result.returncode == 4
+    payload = _json(repo)
+    Draft202012Validator(SCHEMA).validate(payload)
+    assert payload["gates"] == [
+        {"name": "typing", "status": "not_run", "reason": "mypy crashed: Exec format error"}
+    ]
+    assert payload["typing"] == {
+        "absent": [],
+        "checkers": [
+            {
+                "language": "python",
+                "tool": "mypy",
+                "outcome": "unmeasured",
+                "reason": "crashed",
+                "detail": "Exec format error",
+            }
+        ],
+        "findings": [],
+    }
+    assert line in (repo / ".bob" / "report.md").read_text()
+
+
 def test_clean_mypy_exit_with_an_error_line_is_unparseable(tmp_path: Path) -> None:
     repo = init_python_repo(tmp_path / "repo")
     (repo / "mypy.ini").write_text("[mypy]\n")
@@ -1154,6 +1376,7 @@ def test_a_token_error_still_blocks_an_escape_on_the_diff_line(tmp_path: Path) -
             _escape("src/app/broken.py", 4, "Any"),
             _escape("src/app/broken.py", 4, "type: ignore"),
         ],
+        "unscanned": [{"file": "src/app/broken.py", "reason": "tokenize_error"}],
     }
 
 
@@ -1206,3 +1429,91 @@ def _escape(file: str, line: int, code: str) -> dict[str, object]:
         "code": code,
         "waiver_id": f"typing:{file}:{line}:{code}",
     }
+
+
+def test_a_non_utf8_file_is_unscanned_and_warns(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    (repo / "mypy.ini").write_text("[mypy]\n")
+    path = _install(repo, "mypy")
+    commit_on_branch(repo, "latin", "src/app/latin.py", "label = 'cafe'\n", "add label")
+    (repo / "src" / "app" / "latin.py").write_bytes(b"label = 'caf\xe9'  # type: ignore\n")
+    _checker_output(repo, "mypy", "", 0)
+
+    result = _bob(repo, "check", "--gates", "typing", "--base", "main", path=path)
+
+    assert result.returncode == 0
+    payload = _json(repo)
+    Draft202012Validator(SCHEMA).validate(payload)
+    assert payload["gates"] == [
+        {
+            "name": "typing",
+            "status": "warn",
+            "reason": "1 changed file(s) not scanned for escapes: src/app/latin.py",
+        }
+    ]
+    assert payload["typing"] == {
+        "absent": [],
+        "checkers": [{"language": "python", "tool": "mypy", "outcome": "measured"}],
+        "findings": [],
+        "unscanned": [{"file": "src/app/latin.py", "reason": "unreadable"}],
+    }
+
+
+def test_unscanned_reason_renders_in_portuguese() -> None:
+    text = _unscanned_text(
+        (Unscanned("src/a.py", "unreadable"), Unscanned("web/b.ts", "unreadable"))
+    )
+
+    assert render(text, "pt-BR") == (
+        "2 arquivo(s) alterado(s) sem varredura de escapes: src/a.py, web/b.ts"
+    )
+
+
+def test_scanner_needs_the_suffix_and_the_configured_language() -> None:
+    assert _scanner(".py", frozenset({"python"})) is _python_tokens
+    assert _scanner(".ts", frozenset({"typescript"})) is _typescript_text
+    assert _scanner(".ts", frozenset({"python"})) is None
+    assert _scanner(".py", frozenset({"typescript"})) is None
+
+
+def test_unscanned_files_come_sorted_by_path(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    for name in ("b.py", "a.py"):
+        (tmp_path / "src" / name).write_bytes(b"x = 'caf\xe9'\n")
+
+    escapes, unscanned = _scan_escapes(
+        tmp_path,
+        Config(),
+        {"src/b.py": {1}, "src/a.py": {1}},
+        frozenset({"python"}),
+    )
+
+    assert escapes == ()
+    assert unscanned == (
+        Unscanned("src/a.py", "unreadable"),
+        Unscanned("src/b.py", "unreadable"),
+    )
+
+
+def _mypy_diagnostic(cwd: Path, line: str) -> Diagnostic:
+    match = _CHECKERS[0].diagnostic.match(line)
+    assert match is not None
+    return parse_diagnostic(_CHECKERS[0], match, cwd)
+
+
+def test_diagnostic_keys_a_backslash_path_by_its_repo_relative_posix_path(tmp_path: Path) -> None:
+    found = _mypy_diagnostic(tmp_path, " .\\src\\app.py:7: error: bad  [arg-type]")
+
+    assert found == Diagnostic(
+        file="src/app.py", line=7, code=DiagnosticCode("arg-type"), tool="mypy"
+    )
+
+
+def test_diagnostic_outside_the_repo_keeps_the_raw_path_with_forward_slashes(
+    tmp_path: Path,
+) -> None:
+    found = _mypy_diagnostic(tmp_path, "..\\lib\\other.py:2:5: error: bad  [misc]")
+
+    assert found == Diagnostic(
+        file="../lib/other.py", line=2, code=DiagnosticCode("misc"), tool="mypy"
+    )

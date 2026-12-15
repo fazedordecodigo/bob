@@ -13,7 +13,7 @@ from bob_quality.check import DEFAULT_GATES, _Measured, _assemble, run_check
 from bob_quality.config import Config
 from bob_quality.coverage_gate import CoverageOutcome
 from bob_quality.exit_codes import PASSED, UNWAIVED_SURVIVOR
-from bob_quality.messages import msg
+from bob_quality.messages import baseline_failed, msg
 from bob_quality.models import (
     Clone,
     CyclomaticFunction,
@@ -30,8 +30,8 @@ from bob_quality.mutate import STRYKER_MUTANTS_NAME, MutationOutcome
 from bob_quality.mutate_gate import _coverage_exit, _has_unwaived
 from bob_quality.stryker_gate import _from_report
 from bob_quality.tools import ToolError
-from bob_quality.waivers import Waiver, WaiverError
-from helpers import commit_on_branch, in_both, init_ts_repo, run_bob
+from bob_quality.waivers import Waiver
+from helpers import commit_on_branch, in_both, init_ts_repo, run_bob, suite_runner
 
 _WAIVER = {
     "id": "src/safe.ts:9",
@@ -247,7 +247,7 @@ def test_merge_reports_the_side_that_hit_the_worse_hard_exit() -> None:
     from bob_quality.mutate_gate import _merge
 
     python = _outcome(4, status="not_run", reason=msg("stryker.no_report"))
-    typescript = _outcome(2, status="not_run", reason=msg("probe.baseline_failed"))
+    typescript = _outcome(2, status="not_run", reason=baseline_failed("pytest", 1))
 
     merged = _merge(python, typescript, None)
 
@@ -264,7 +264,7 @@ def test_merge_reports_the_side_that_hit_the_worse_hard_exit() -> None:
 def test_merge_reports_typescript_when_only_that_side_hit_the_hard_exit() -> None:
     from bob_quality.mutate_gate import _merge
 
-    python = _outcome(2, status="failed", reason=msg("probe.baseline_failed"))
+    python = _outcome(2, status="failed", reason=baseline_failed("pytest", 1))
     typescript = _outcome(4, status="not_run", reason=msg("stryker.no_report"))
 
     merged = _merge(python, typescript, None)
@@ -301,7 +301,7 @@ def test_a_missing_language_is_returned_unchanged_until_a_skip_is_noted() -> Non
 def test_merge_joins_both_hard_failures_and_warns_for_uncovered_mutants() -> None:
     from bob_quality.mutate_gate import _merge, _merge_no_coverage
 
-    python = _outcome(2, status="not_run", reason=msg("probe.baseline_failed"))
+    python = _outcome(2, status="not_run", reason=baseline_failed("pytest", 1))
     typescript = _outcome(2, status="failed", reason=msg("stryker.no_report"))
     joined = _merge(python, typescript, None)
 
@@ -309,8 +309,8 @@ def test_merge_joins_both_hard_failures_and_warns_for_uncovered_mutants() -> Non
     assert joined.result.name == "mutate"
     assert joined.result.status == "not_run"
     assert in_both(joined.result.reason) == (
-        "baseline tests failed before measuring; Stryker did not write the report",
-        "testes da baseline falharam antes de medir; o Stryker não gravou o relatório",
+        "baseline tests failed before measuring (pytest exit 1); Stryker did not write the report",
+        "testes da baseline falharam antes de medir (pytest saiu com 1); o Stryker não gravou o relatório",
     )
 
     quiet = {
@@ -492,17 +492,19 @@ def test_absorb_records_every_gate_argument_and_result(
     monkeypatch.setattr(check_mod, "run_test_smells_gate", test_smells_gate)
 
     state = check_mod._measure(
-        tmp_path,
-        config,
-        "main",
-        diff,
-        10.0,
-        coverage,
+        check_mod._CheckContext(
+            tmp_path,
+            config,
+            "main",
+            diff,
+            10.0,
+            coverage,
+            out,
+            4,
+            True,
+            0,
+        ),
         ["crap", "dry", "deps", "mutate", "test_smells", "nope"],
-        out,
-        4,
-        True,
-        0,
     )
 
     memo = seen["crap"].pop("memo")
@@ -587,17 +589,19 @@ def test_absorb_records_every_gate_argument_and_result(
 
     monkeypatch.setattr(check_mod, "run_coverage_gate", coverage_gate)
     covered = check_mod._measure(
-        tmp_path,
-        config,
-        "origin/main",
-        diff,
-        10.0,
-        coverage,
+        check_mod._CheckContext(
+            tmp_path,
+            config,
+            "origin/main",
+            diff,
+            10.0,
+            coverage,
+            out,
+            4,
+            False,
+            None,
+        ),
         ["coverage"],
-        out,
-        4,
-        False,
-        None,
     )
     coverage_memo = seen["coverage"].pop("memo")
 
@@ -653,31 +657,19 @@ def test_run_check_forwards_defaults_and_measured_arguments(
         seen["open"] = (cwd, base, config_path, threshold, command, gates)
         return opened
 
-    def fake_measure(
-        cwd: Path,
-        got_config: Config,
-        base: str,
-        diff_lines: dict[str, set[int]],
-        max_crap: float,
-        coverage_file: Path | None,
-        gates: list[str],
-        out_dir: Path,
-        max_workers: int | None,
-        dry_fail: bool,
-        max_new_clones: int | None,
-    ) -> _Measured:
+    def fake_measure(context: check_mod._CheckContext, gates: list[str]) -> _Measured:
         seen["measure"] = (
-            cwd,
-            got_config,
-            base,
-            diff_lines,
-            max_crap,
-            coverage_file,
+            context.cwd,
+            context.config,
+            context.base,
+            context.diff_lines,
+            context.max_crap,
+            context.coverage_file,
             gates,
-            out_dir,
-            max_workers,
-            dry_fail,
-            max_new_clones,
+            context.out_dir,
+            context.max_workers,
+            context.dry_fail,
+            context.max_new_clones,
         )
         return measured
 
@@ -976,7 +968,7 @@ def test_invoke_drops_pytest_variables_and_captures_text(
         assert not report.exists()
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(stryker_gate.subprocess, "run", fake)
+    monkeypatch.setattr(stryker_gate, "run_suite", suite_runner(fake))
     monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/test_mutation_branches.py")
     monkeypatch.setenv("BOB_KEEP", "yes")
 
@@ -984,9 +976,6 @@ def test_invoke_drops_pytest_variables_and_captures_text(
 
     assert completed.stdout == "ok"
     assert seen["cwd"] == tmp_path
-    assert seen["capture_output"] is True
-    assert seen["text"] is True
-    assert seen["stdin"] is subprocess.DEVNULL
     env = seen["env"]
     assert isinstance(env, dict)
     assert "PYTEST_CURRENT_TEST" not in env
@@ -1095,8 +1084,8 @@ def test_a_dry_run_after_the_retry_is_still_baseline(
     assert outcome.versions == _VERSIONS
     assert outcome.waivers == [_WAIVER]
     assert in_both(outcome.result.reason) == (
-        "baseline tests failed before measuring",
-        "testes da baseline falharam antes de medir",
+        "baseline tests failed before measuring (stryker exit 1): There were failed tests in the initial test run.",
+        "testes da baseline falharam antes de medir (stryker saiu com 1): There were failed tests in the initial test run.",
     )
 
 
@@ -1222,7 +1211,7 @@ def test_from_report_records_the_mutants_for_bob_waive_and_shows_each_target(
     ]
 
 
-def test_tool_and_waiver_errors_exit_4_without_versions(
+def test_tool_errors_exit_4_without_versions(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     from bob_quality import stryker_gate
@@ -1243,21 +1232,6 @@ def test_tool_and_waiver_errors_exit_4_without_versions(
     assert in_both(outcome.result.reason) == (
         "plugin npm dependencies missing: npm ci",
         "dependências npm do plugin ausentes: npm ci",
-    )
-
-    monkeypatch.setattr(stryker_gate, "_versions", lambda: dict(_VERSIONS))
-
-    def broken_waivers(_cwd: Path) -> list[object]:
-        raise WaiverError(msg("waiver.list_required", path=".bob/waivers.yaml", field="waivers"))
-
-    monkeypatch.setattr(stryker_gate, "load_waivers", broken_waivers)
-    outcome, skip = stryker_gate.run_typescript_mutation(tmp_path, config, {}, tmp_path, python_measured=False)
-    assert skip is None
-    assert outcome is not None
-    assert outcome.versions == {}
-    assert in_both(outcome.result.reason) == (
-        ".bob/waivers.yaml: waivers must be a list",
-        ".bob/waivers.yaml: waivers deve ser uma lista",
     )
 
 
@@ -1382,7 +1356,7 @@ def test_both_mutation_returns_hand_the_diff_to_finish(
         return _outcome(0, status="passed", versions=versions, waivers=rows)
 
     cache = mutate._Cache(tmp_path / "cache.json", {})
-    monkeypatch.setattr(mutate, "_finish", finish)
+    monkeypatch.setattr(mutate, "finish_outcome", finish)
     monkeypatch.setattr(mutate, "_write_cache", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(mutate, "_cache_body", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(mutate, "_baseline_outcome", lambda *_args, **_kwargs: None)
@@ -1406,11 +1380,13 @@ def test_both_mutation_returns_hand_the_diff_to_finish(
     monkeypatch.setattr(
         mutate, "_prepare_mutation", lambda *_args, **_kwargs: (versions, [], rows, cache, busy)
     )
-    monkeypatch.setattr(mutate, "_collect_fresh", lambda *_args, **_kwargs: [fresh])
+    monkeypatch.setattr(mutate, "_collect_fresh", lambda *_args, **_kwargs: ([fresh], ["id9"]))
 
     mutate.run_mutation_gate(tmp_path, Config(), diff, tmp_path)
 
-    assert seen[-1] == ([fresh, reused], diff, fresh_labels, reused_labels, versions, rows)
+    assert seen[-1] == (
+        [fresh, reused], diff, fresh_labels, reused_labels, versions, rows, ["id9"]
+    )
 
 
 def test_an_empty_typescript_diff_still_receives_the_line_map(
@@ -1425,7 +1401,7 @@ def test_an_empty_typescript_diff_still_receives_the_line_map(
         seen.append(args)
         return _passed()
 
-    monkeypatch.setattr(stryker_gate, "_finish", finish)
+    monkeypatch.setattr(stryker_gate, "finish_outcome", finish)
     monkeypatch.setattr(stryker_gate, "_changed_spans", lambda *_args, **_kwargs: [])
 
     stryker_gate._with_spans(
@@ -1514,20 +1490,27 @@ def test_report_retry_passes_the_diff_on_both_reads(
     incremental.write_text("{}\n")
     seen: list[tuple[object, ...]] = []
 
-    def read(*args: object) -> MutationOutcome | None:
+    def read(
+        *args: object,
+    ) -> tuple[MutationOutcome | None, subprocess.CompletedProcess[str]]:
         seen.append(args)
+        completed = subprocess.CompletedProcess(["npx"], 1, "", "")
         if len(seen) == 1:
-            return None
-        return _passed()
+            return None, completed
+        return _passed(), completed
 
     monkeypatch.setattr(stryker_gate, "_read_report", read)
 
+    waivers: list[Waiver] = []
+
     stryker_gate._report_or_retry(
-        tmp_path, report, incremental, ["npx"], [span], diff, _VERSIONS, [_WAIVER], []
+        tmp_path, report, incremental, ["npx"], [span], diff, _VERSIONS, [_WAIVER], waivers
     )
 
     assert seen[0][4] is diff
     assert seen[1][4] is diff
+    assert seen[0][7] is waivers
+    assert seen[1][7] is waivers
 
 
 def test_read_report_passes_the_diff_into_from_report(
@@ -1571,10 +1554,36 @@ def test_from_report_passes_the_diff_into_finish(
         seen.append(args)
         return _passed()
 
-    monkeypatch.setattr(stryker_gate, "_finish", finish)
+    monkeypatch.setattr(stryker_gate, "finish_outcome", finish)
 
     stryker_gate._from_report(report, [span], diff, _VERSIONS, [_WAIVER], [])
 
     assert seen[-1][1] is diff
     assert seen[-1][2] == ["src/safe.ts::add"]
     assert seen[-1][5] == [_WAIVER]
+
+
+def test_show_notes_survive_the_merge_and_the_typescript_skip() -> None:
+    from dataclasses import replace
+
+    from bob_quality.mutate import _show_notes
+    from bob_quality.mutate_gate import _merge
+
+    notes = _show_notes(["m_1", "m_2"])
+    python = replace(
+        _outcome(0, status="passed", summary={"remutated": [], "reused": []}),
+        notes=notes,
+    )
+    python = replace(python, result=GateResult("mutate", "passed", notes[0]))
+    typescript = _outcome(0, status="passed", summary={"remutated": [], "reused": []})
+    skip = msg("npm.deps_missing", hint="npm ci")
+
+    merged = _merge(python, typescript, None)
+    skipped = _merge(python, None, skip)
+
+    shown = "mutmut show failed for 2 mutants (first: m_1); file, line and operator unavailable"
+    assert merged.result.status == "passed"
+    assert in_both(merged.result.reason)[0] == shown
+    assert merged.notes == notes
+    assert skipped.result.status == "warn"
+    assert in_both(skipped.result.reason)[0].startswith(f"{shown}; ")

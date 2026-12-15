@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import http.client
 import os
 import platform
 import re
@@ -11,13 +10,11 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import time
-import urllib.error
-import urllib.request
 import zlib
 from collections.abc import Mapping
 from pathlib import Path
 
+from bob_quality.http_fetch import failure_status, fetch
 from bob_quality.messages import msg
 from bob_quality.tools import ToolError
 from bob_quality.user_dirs import BobHome
@@ -44,8 +41,6 @@ ASSETS: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 _TIMEOUT_S = 30
-_ATTEMPTS = 3
-_PAUSE_S = 1.0
 _VERSION_RE = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
 _ALLOWED_URL = re.compile(r"https://.*|http://(?:127\.0\.0\.1|localhost)(?:$|:.*|/.*)")
 _KEYS = {
@@ -56,12 +51,6 @@ _KEYS = {
     ("Darwin", "x86_64"): ("darwin", "x64"),
     ("Darwin", "arm64"): ("darwin", "arm64"),
 }
-_RETRYABLE = (
-    urllib.error.URLError,
-    TimeoutError,
-    ConnectionError,
-    http.client.HTTPException,
-)
 _BINARY_NAME = "gitleaks"
 
 
@@ -139,40 +128,12 @@ def _allowed(value: str) -> bool:
     return _ALLOWED_URL.fullmatch(value) is not None
 
 
-def _client_error(exc: BaseException) -> bool:
-    return isinstance(exc, urllib.error.HTTPError) and exc.code < 500
-
-
-def _read_url(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=_TIMEOUT_S) as response:
-        return response.read()
-
-
-def _status(exc: BaseException) -> str:
-    if isinstance(exc, urllib.error.HTTPError):
-        return f"HTTP {exc.code}"
-    if isinstance(exc, urllib.error.URLError):
-        return type(exc.reason).__name__
-    return type(exc).__name__
-
-
 def _failure(url: str, exc: BaseException) -> GitleaksError:
-    return GitleaksError(msg("gitleaks.download", url=url, status=_status(exc)))
-
-
-def _fetch(url: str) -> bytes | BaseException:
-    for attempt in range(_ATTEMPTS):
-        try:
-            return _read_url(url)
-        except _RETRYABLE as exc:
-            failure = exc
-        if _client_error(failure) or attempt + 1 == _ATTEMPTS:
-            return failure
-        time.sleep(_PAUSE_S)
+    return GitleaksError(msg("gitleaks.download", url=url, status=failure_status(exc)))
 
 
 def _download(url: str) -> bytes:
-    fetched = _fetch(url)
+    fetched = fetch(url)
     if isinstance(fetched, bytes):
         return fetched
     raise _failure(url, fetched) from fetched

@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 
 from bob_quality.config import load_config
-from bob_quality.deps_gate import _TS_EXTENSIONS
+from bob_quality.deps_gate import TS_EXTENSIONS
 from bob_quality.diff import changed_lines
-from helpers import commit_on_branch, in_both, init_ts_repo
+from helpers import commit_on_branch, in_both, init_ts_repo, suite_runner
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW = Path(__file__).parent / "fixtures" / "raw"
@@ -21,14 +21,17 @@ DRY_RUN = (RAW / "stryker-initial-test-run.txt").read_text()
 def _only_stryker(monkeypatch: pytest.MonkeyPatch, fake):
     from bob_quality import stryker_gate
 
-    real_run = subprocess.run
+    real_run_suite = stryker_gate.run_suite
+    faked = suite_runner(fake)
 
-    def wrapped(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def wrapped(
+        args: list[str], cwd: Path | None, env: dict[str, str], timeout: float | None = None
+    ) -> subprocess.CompletedProcess[str]:
         if args and args[0] == "npx":
-            return fake(args, **kwargs)
-        return real_run(args, **kwargs)
+            return faked(args, cwd, env, timeout)
+        return real_run_suite(args, cwd, env, timeout)
 
-    monkeypatch.setattr(stryker_gate.subprocess, "run", wrapped)
+    monkeypatch.setattr(stryker_gate, "run_suite", wrapped)
 
 
 SAFE_TS = """\
@@ -97,7 +100,7 @@ def _assert_carried(outcome) -> None:
 def test_mutate_extensions_match_the_dependency_gate() -> None:
     from bob_quality.stryker_gate import MUTATE_EXTENSIONS
 
-    assert MUTATE_EXTENSIONS == _TS_EXTENSIONS
+    assert MUTATE_EXTENSIONS == TS_EXTENSIONS
 
 
 def test_preload_keeps_node_options_and_adds_the_import_once() -> None:
@@ -136,9 +139,6 @@ def test_incremental_argv_deletes_a_stale_report_and_ignores_exit_1(
         seen.append(report.exists())
         report.write_text(_KILLED)
         assert kwargs["cwd"] == repo
-        assert kwargs["capture_output"] is True
-        assert kwargs["text"] is True
-        assert kwargs["stdin"] is subprocess.DEVNULL
         assert f"--import {PLUGIN.resolve()}" in kwargs["env"]["NODE_OPTIONS"]
         return subprocess.CompletedProcess(args, 1, stdout="", stderr="")
 
@@ -258,8 +258,75 @@ def test_a_second_missing_report_exits_4(tmp_path: Path, monkeypatch: pytest.Mon
     assert outcome.result.status == "not_run"
     _assert_carried(outcome)
     assert in_both(outcome.result.reason) == (
-        "Stryker did not write the report",
-        "o Stryker não gravou o relatório",
+        "Stryker did not write the report: exit 1",
+        "o Stryker não gravou o relatório: exit 1",
+    )
+
+
+def test_a_missing_report_cites_the_last_stryker_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    incremental = repo / ".bob" / "stryker-incremental.json"
+    incremental.parent.mkdir(parents=True, exist_ok=True)
+    incremental.write_text("{}\n")
+    calls: list[list[str]] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(list(args))
+        stderr = "first attempt" if len(calls) == 1 else "\nERROR Cannot load plugin\n"
+        return subprocess.CompletedProcess(args, 2, stdout="", stderr=stderr)
+
+    _only_stryker(monkeypatch, fake_run)
+    from bob_quality.mutate_gate import run_mutate_gate
+
+    outcome = run_mutate_gate(
+        repo,
+        load_config(None, repo),
+        changed_lines(repo, "main"),
+        repo / ".bob",
+    )
+
+    assert len(calls) == 2
+    assert outcome.exit_code == 4
+    assert outcome.result.status == "not_run"
+    assert in_both(outcome.result.reason) == (
+        "Stryker did not write the report: ERROR Cannot load plugin",
+        "o Stryker não gravou o relatório: ERROR Cannot load plugin",
+    )
+
+
+def test_a_stryker_timeout_exits_4_and_does_not_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path)
+    incremental = repo / ".bob" / "stryker-incremental.json"
+    incremental.parent.mkdir(parents=True, exist_ok=True)
+    incremental.write_text("{}\n")
+    timeouts: list[object] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        timeouts.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired(args, 1800)
+
+    _only_stryker(monkeypatch, fake_run)
+    from bob_quality.mutate_gate import run_mutate_gate
+
+    outcome = run_mutate_gate(
+        repo,
+        load_config(None, repo),
+        changed_lines(repo, "main"),
+        repo / ".bob",
+    )
+
+    assert timeouts == [1800]
+    assert incremental.is_file()
+    assert outcome.exit_code == 4
+    assert outcome.result.status == "not_run"
+    _assert_carried(outcome)
+    assert in_both(outcome.result.reason) == (
+        "Stryker timed out after 1800s",
+        "o Stryker excedeu o tempo limite de 1800s",
     )
 
 
@@ -275,7 +342,7 @@ def test_dry_run_failure_exits_2_and_does_not_retry(
 
     def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         calls.append(list(args))
-        return subprocess.CompletedProcess(args, 1, stdout="", stderr=DRY_RUN)
+        return subprocess.CompletedProcess(args, 1, stdout="STRYKER_STDOUT", stderr=DRY_RUN)
 
     _only_stryker(monkeypatch, fake_run)
     from bob_quality.mutate_gate import run_mutate_gate
@@ -292,7 +359,7 @@ def test_dry_run_failure_exits_2_and_does_not_retry(
     assert outcome.exit_code == 2
     assert outcome.result.status == "not_run"
     _assert_carried(outcome)
-    assert in_both(outcome.result.reason) == (
-        "baseline tests failed before measuring",
-        "testes da baseline falharam antes de medir",
-    )
+    english, portuguese = in_both(outcome.result.reason)
+    assert english.startswith("baseline tests failed before measuring (stryker exit 1): ")
+    assert portuguese.startswith("testes da baseline falharam antes de medir (stryker saiu com 1): ")
+    assert english.endswith("There were failed tests in the initial test run.'); STRYKER_STDOUT")

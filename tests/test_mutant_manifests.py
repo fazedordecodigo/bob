@@ -5,14 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from helpers import _git
+from helpers import git
+from bob_quality.messages import msg, render
+from bob_quality.tools import ToolError
 from bob_quality.adapters.manifests import (
     AddedPackage,
     _Decl,
+    _Locks,
     _base_names,
     _declarations,
     _enter_section,
-    _excluded,
     _git_show,
     _header,
     _inline_version,
@@ -227,12 +229,6 @@ def test_python_declarations_stop_at_the_array_and_ignore_comments() -> None:
     assert _python_declarations("requests==1.0.0\n") == ()
 
 
-def test_excluded_strips_slashes_and_matches_a_path_part() -> None:
-    assert _excluded("vendor/package.json", ("/vendor/",)) is True
-    assert _excluded("Xvendor/package.json", ("Xvendor",)) is True
-    assert _excluded("src/package.json", ("vendor",)) is False
-
-
 def test_root_manifests_follow_the_index(tmp_path: Path) -> None:
     (tmp_path / "package.json").write_text("{}\n")
     (tmp_path / "pyproject.toml").write_text("[project]\n")
@@ -273,6 +269,27 @@ def test_manifests_walk_included_directories_and_skip_excluded_ones(tmp_path: Pa
     assert _manifests(tmp_path, "npm", ("src",), ("vendor",)) == (
         tmp_path / "package.json",
         src / "package.json",
+    )
+
+
+def test_manifests_skip_a_multi_segment_exclude_by_path_prefix(tmp_path: Path) -> None:
+    legacy = tmp_path / "packages" / "legacy"
+    legacy.mkdir(parents=True)
+    (legacy / "package.json").write_text("{}\n")
+    app = tmp_path / "packages" / "app"
+    app.mkdir()
+    (app / "package.json").write_text("{}\n")
+    other = tmp_path / "other" / "packages" / "legacy"
+    other.mkdir(parents=True)
+    (other / "package.json").write_text("{}\n")
+
+    assert _manifests(tmp_path, "npm", ("packages", "other"), ("packages/legacy",)) == (
+        app / "package.json",
+        other / "package.json",
+    )
+    assert _manifests(tmp_path, "npm", ("packages", "other"), ("/packages/legacy/",)) == (
+        app / "package.json",
+        other / "package.json",
     )
 
 
@@ -326,8 +343,8 @@ def test_npm_locked_reads_shrinkwrap_dependencies(tmp_path: Path) -> None:
         '{"dependencies": {"left-pad": {"version": "1.2.3"}}}\n'
     )
 
-    assert _npm_locked(manifest, "left-pad") == "1.2.3"
-    assert _npm_lock_file(tmp_path / "npm-shrinkwrap.json", "left-pad") == "1.2.3"
+    assert _npm_locked(manifest, "left-pad", _Locks()) == "1.2.3"
+    assert _npm_lock_file(tmp_path / "npm-shrinkwrap.json", "left-pad", _Locks()) == "1.2.3"
 
 
 def test_python_locked_reads_each_lock_when_it_is_the_first_hit(tmp_path: Path) -> None:
@@ -336,19 +353,19 @@ def test_python_locked_reads_each_lock_when_it_is_the_first_hit(tmp_path: Path) 
     manifest = sub / "pyproject.toml"
     manifest.write_text("[project]\n")
     (sub / "poetry.lock").write_text(_lock("flask", "1.0.0"))
-    assert _python_locked(tmp_path, manifest, "flask") == "1.0.0"
+    assert _python_locked(tmp_path, manifest, "flask", _Locks()) == "1.0.0"
 
     (sub / "poetry.lock").unlink()
     (sub / "uv.lock").write_text(_lock("flask", "2.0.0"))
-    assert _python_locked(tmp_path, manifest, "flask") == "2.0.0"
+    assert _python_locked(tmp_path, manifest, "flask", _Locks()) == "2.0.0"
 
     (sub / "uv.lock").unlink()
     (tmp_path / "poetry.lock").write_text(_lock("flask", "3.0.0"))
-    assert _python_locked(tmp_path, manifest, "flask") == "3.0.0"
+    assert _python_locked(tmp_path, manifest, "flask", _Locks()) == "3.0.0"
 
     (tmp_path / "poetry.lock").unlink()
     (tmp_path / "uv.lock").write_text(_lock("flask", "4.0.0"))
-    assert _python_locked(tmp_path, manifest, "flask") == "4.0.0"
+    assert _python_locked(tmp_path, manifest, "flask", _Locks()) == "4.0.0"
 
 
 def test_toml_lock_reads_the_version_that_belongs_to_the_name(tmp_path: Path) -> None:
@@ -367,12 +384,46 @@ def test_toml_lock_reads_the_version_that_belongs_to_the_name(tmp_path: Path) ->
     tight = tmp_path / "tight.lock"
     tight.write_text('[[package]]\nname="flask"\nversion="1.2.3"\n')
 
-    assert _toml_lock(normal, "") is None
-    assert _toml_lock(normal, "flask") == "1.0.0"
-    assert _toml_lock(stolen, "flask") is None
-    assert _toml_lock(stolen, "other") == "1.0.0"
-    assert _toml_lock(equals, "fl=ask") == "1=2.3"
-    assert _toml_lock(tight, "flask") == "1.2.3"
+    assert _toml_lock(normal, "", _Locks()) is None
+    assert _toml_lock(normal, "flask", _Locks()) == "1.0.0"
+    assert _toml_lock(stolen, "flask", _Locks()) is None
+    assert _toml_lock(stolen, "other", _Locks()) == "1.0.0"
+    assert _toml_lock(equals, "fl=ask", _Locks()) == "1=2.3"
+    assert _toml_lock(tight, "flask", _Locks()) == "1.2.3"
+
+
+def test_toml_lock_keeps_the_first_version_of_a_name(tmp_path: Path) -> None:
+    lock = tmp_path / "poetry.lock"
+    lock.write_text(
+        '[[package]]\nname = "Flask"\nversion = 1\nversion = "2.0.0"\n'
+        '[[package]]\nname = "flask"\nversion = "3.0.0"\n'
+        '[[package]]\nname = "other"\nsource = "pypi"\nversion = "4.0.0"\n'
+    )
+
+    assert _toml_lock(lock, "flask", _Locks()) is None
+    assert _toml_lock(lock, "other", _Locks()) == "4.0.0"
+    assert _toml_lock(tmp_path / "missing.lock", "flask", _Locks()) is None
+
+
+def test_lockfiles_are_parsed_once_per_locks(tmp_path: Path) -> None:
+    manifest = tmp_path / "package.json"
+    manifest.write_text("{}\n")
+    npm = tmp_path / "package-lock.json"
+    npm.write_text('{"packages": {"node_modules/a": {"version": "1.0.0"}}}\n')
+    toml = tmp_path / "uv.lock"
+    toml.write_text(_lock("flask", "1.0.0"))
+    locks = _Locks()
+
+    assert _npm_locked(manifest, "a", locks) == "1.0.0"
+    assert _python_locked(tmp_path, manifest, "flask", locks) == "1.0.0"
+    npm.write_text('{"packages": {"node_modules/a": {"version": "9.9.9"}}}\n')
+    toml.write_text(_lock("flask", "9.9.9"))
+
+    assert _npm_locked(manifest, "a", locks) == "1.0.0"
+    assert _npm_locked(manifest, "b", locks) is None
+    assert _python_locked(tmp_path, manifest, "flask", locks) == "1.0.0"
+    assert _npm_locked(manifest, "a", _Locks()) == "9.9.9"
+    assert _python_locked(tmp_path, manifest, "flask", _Locks()) == "9.9.9"
 
 
 def test_git_show_passes_the_blob_args_and_an_empty_missing_file(
@@ -394,12 +445,93 @@ def test_git_show_passes_the_blob_args_and_an_empty_missing_file(
 
     assert _git_show(tmp_path, "main", "pyproject.toml") == "flask==1.0.0\n"
     assert _git_show(tmp_path, "main", "missing.txt") == ""
-    assert _git_show(tmp_path, "main", "bad.txt") is None
+    with pytest.raises(ToolError) as failed:
+        _git_show(tmp_path, "main", "bad.txt")
+    assert failed.value.args[0] == msg(
+        "git.command_failed", command="show main:bad.txt", detail="fatal: bad revision"
+    )
     assert seen == [
         (["git", "show", "--end-of-options", "main:pyproject.toml"], tmp_path, False),
         (["git", "show", "--end-of-options", "main:missing.txt"], tmp_path, False),
         (["git", "show", "--end-of-options", "main:bad.txt"], tmp_path, False),
     ]
+
+
+def test_git_show_raises_the_os_error_with_the_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fake_run(args: list[str], **_kwargs: object):
+        raise FileNotFoundError(2, "No such file or directory", "git")
+
+    monkeypatch.setattr("bob_quality.adapters.manifests.subprocess.run", fake_run)
+
+    with pytest.raises(ToolError) as failed:
+        _git_show(tmp_path, "origin/main", "package.json")
+    assert render(failed.value.args[0], "en") == (
+        "git show origin/main:package.json failed: "
+        "[Errno 2] No such file or directory: 'git'"
+    )
+    assert isinstance(failed.value.__cause__, FileNotFoundError)
+
+
+def test_git_show_flattens_and_truncates_a_long_stderr(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    stderrs = {"long.txt": "fatal:\n  " + "x" * 300, "edge.txt": "y" * 200}
+
+    def fake_run(args: list[str], **_kwargs: object):
+        name = str(args[-1]).partition(":")[2]
+        return subprocess.CompletedProcess(args, 128, "", stderrs[name])
+
+    monkeypatch.setattr("bob_quality.adapters.manifests.subprocess.run", fake_run)
+
+    with pytest.raises(ToolError) as long:
+        _git_show(tmp_path, "main", "long.txt")
+    detail = dict(long.value.args[0].params)["detail"]
+    assert detail == "fatal: " + "x" * 192 + "…"
+    assert len(detail) == 200
+    with pytest.raises(ToolError) as edge:
+        _git_show(tmp_path, "main", "edge.txt")
+    assert dict(edge.value.args[0].params)["detail"] == "y" * 200
+
+
+def test_added_packages_reports_an_unread_manifest_and_keeps_the_others(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repo = _repo(tmp_path)
+    (repo / "requirements.txt").write_text("")
+    (repo / "pyproject.toml").write_text("[project]\ndependencies = [\n]\n")
+    _commit(repo, "base")
+    (repo / "requirements.txt").write_text("left==1.0.0\n")
+    (repo / "pyproject.toml").write_text(
+        '[project]\ndependencies = [\n  "right==2.0.0",\n]\n'
+    )
+    real_run = subprocess.run
+
+    def fake_run(args: list[str], **kwargs: object):
+        if args[:2] == ["git", "show"] and str(args[-1]).endswith("pyproject.toml"):
+            return subprocess.CompletedProcess(args, 128, "", "fatal: bad object main\n")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr("bob_quality.adapters.manifests.subprocess.run", fake_run)
+    lines = {"requirements.txt": {1}, "pyproject.toml": {3}}
+    unread: list[object] = []
+
+    found = added_packages(repo, "main", lines, "pypi", (), (), unread)
+
+    assert found == (AddedPackage("pypi", "left", "1.0.0", "requirements.txt", 1),)
+    assert unread == [
+        msg(
+            "supply.manifest_unread",
+            file="pyproject.toml",
+            detail=msg(
+                "git.command_failed",
+                command="show main:pyproject.toml",
+                detail="fatal: bad object main",
+            ),
+        )
+    ]
+    assert added_packages(repo, "main", lines, "pypi", (), ()) == found
 
 
 def test_base_names_keep_npm_spelling_and_normalize_pypi(tmp_path: Path) -> None:
@@ -422,7 +554,7 @@ def test_added_packages_skips_base_names_duplicates_and_lines_outside_the_diff(
         '[project]\ndependencies = [\n  "Cool_Pkg==1.0.0",\n]\n'
     )
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "pyproject.toml").write_text(
         "[project]\n"
         "dependencies = [\n"
@@ -450,7 +582,7 @@ def test_added_packages_keeps_an_npm_name_that_the_base_did_not_normalize(
         '{\n  "dependencies": {\n    "Left_Pad": "1.0.0"\n  }\n}\n'
     )
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "package.json").write_text(
         "{\n"
         '  "dependencies": {\n'
@@ -470,7 +602,7 @@ def test_added_packages_ignores_a_manifest_with_no_diff_entry(tmp_path: Path) ->
     repo = _repo(tmp_path)
     (repo / "README.md").write_text("base\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "requirements.txt").write_text("added==1.0.0\n")
     _commit(repo, "head")
 
@@ -481,7 +613,7 @@ def test_a_requirements_file_missing_from_base_counts_every_new_name(tmp_path: P
     repo = _repo(tmp_path)
     (repo / "README.md").write_text("base\n")
     _commit(repo, "base")
-    _git(repo, "checkout", "-b", "head")
+    git(repo, "checkout", "-b", "head")
     (repo / "requirements.txt").write_text("XXXX\nadded==1.0.0\n")
     _commit(repo, "head")
 
@@ -500,12 +632,12 @@ def _lock(name: str, version: str) -> str:
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    _git(repo, "init", "-b", "main")
-    _git(repo, "config", "user.email", "bob-test@example.com")
-    _git(repo, "config", "user.name", "bob-test")
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.email", "bob-test@example.com")
+    git(repo, "config", "user.name", "bob-test")
     return repo
 
 
 def _commit(repo: Path, message: str) -> None:
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", message)
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", message)

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from bob_quality.adapters.jscpd import JscpdParseError, parse_jscpd_json
 from bob_quality.config import Config
-from bob_quality.diff import function_is_changed
+from bob_quality.diff import function_is_changed, repo_relative
 from bob_quality.exit_codes import GATE_FAILED, PASSED
 from bob_quality.messages import Text, msg, reason
 from bob_quality.models import Clone, GateResult
@@ -207,19 +207,10 @@ def _relativize(cwd: Path, clone: Clone) -> Clone:
 
 
 def _relative(cwd: Path, name: str) -> str:
-    path = Path(name)
-    if not path.is_absolute():
-        return _strip_dot(path.as_posix())
-    try:
-        return path.relative_to(cwd.resolve()).as_posix()
-    except ValueError:
-        return path.as_posix()
-
-
-def _strip_dot(text: str) -> str:
-    if text.startswith("./"):
-        return text[2:]
-    return text
+    relative = repo_relative(cwd, name)
+    if relative is None:
+        return Path(name).as_posix()
+    return relative
 
 
 def _inside_repo(cwd: Path, clone: Clone) -> bool:

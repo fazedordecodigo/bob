@@ -11,8 +11,8 @@ import pytest
 
 from bob_quality import mutmut_tool
 from bob_quality.mutate import prepare_mutmut_workspace
-from bob_quality.tools import ToolError
-from helpers import in_both
+from bob_quality.tools import SuiteRun, ToolError
+from helpers import in_both, suite_runner
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -67,12 +67,12 @@ def test_baseline_timeout_is_a_tool_error(tmp_path: Path, monkeypatch: pytest.Mo
     def expired(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(cmd="pytest", timeout=900)
 
-    monkeypatch.setattr(mutmut_tool.subprocess, "run", expired)
+    monkeypatch.setattr(mutmut_tool, "run_suite", suite_runner(expired))
     with pytest.raises(ToolError) as caught:
         mutmut_tool.pytest_exit_code(tmp_path)
     assert in_both(caught.value) == (
-        "baseline pytest timed out",
-        "pytest da baseline excedeu o tempo limite",
+        "baseline pytest timed out after 900s",
+        "pytest da baseline excedeu o tempo limite de 900s",
     )
 
 
@@ -91,18 +91,14 @@ def test_baseline_pytest_receives_the_repo_command_and_a_clean_env(
         seen["kwargs"] = kwargs
         return subprocess.CompletedProcess(args, 0)
 
-    monkeypatch.setattr(mutmut_tool.subprocess, "run", fake_run)
+    monkeypatch.setattr(mutmut_tool, "run_suite", suite_runner(fake_run))
 
-    assert mutmut_tool.pytest_exit_code(tmp_path) == 0
+    assert mutmut_tool.pytest_exit_code(tmp_path) == SuiteRun(0)
 
     kwargs = seen["kwargs"]
     assert isinstance(kwargs, dict)
     assert seen["args"] == [sys.executable, "-m", "pytest", "-q"]
     assert kwargs["cwd"] == tmp_path
-    assert kwargs["capture_output"] is True
-    assert kwargs["text"] is True
-    assert kwargs["stdin"] is subprocess.DEVNULL
-    assert kwargs["check"] is False
     assert kwargs["timeout"] >= 900
     env = kwargs["env"]
     assert isinstance(env, dict)
@@ -171,3 +167,14 @@ def test_mutmut_stats_collection_does_not_die_on_this_repo() -> None:
     assert "failed to collect stats" not in blob
     assert "docs/SPEC.md" not in blob
     assert completed.returncode == 0 or "nothing matches" in blob or "mutations/second" in blob
+
+
+def test_baseline_pytest_returns_the_exit_and_the_output_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 1, stdout="F\n1 failed in 0.01s\n", stderr="E boom\n")
+
+    monkeypatch.setattr(mutmut_tool, "run_suite", suite_runner(fake_run))
+
+    assert mutmut_tool.pytest_exit_code(tmp_path) == SuiteRun(1, "E boom F 1 failed in 0.01s")

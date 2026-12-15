@@ -279,7 +279,12 @@ def test_top_level_imports_have_an_exact_pin() -> None:
     pinned = {
         module: pins.get(owners[module]) for module in _top_level_third_party_imports()
     }
-    assert pinned == {"grimp": "3.17", "importlinter": "2.15", "yaml": "6.0.3"}
+    assert pinned == {
+        "grimp": "3.17",
+        "importlinter": "2.15",
+        "lizard": "1.24.1",
+        "yaml": "6.0.3",
+    }
 
 
 def test_distribution_for_import_does_not_need_top_level_txt() -> None:
@@ -344,7 +349,7 @@ def _imports_in_constants(body: list[ast.stmt]) -> set[str]:
             continue
         source = node.value.value
         if isinstance(source, str):
-            names |= _top_level_imports(_parsed_or_empty(source))
+            names |= _top_level_imports(_all_statements(_parsed_or_empty(source)))
     return names
 
 
@@ -361,6 +366,10 @@ def _top_level_imports(body: list[ast.stmt]) -> set[str]:
         ):
             names.add(node.module.split(".", 1)[0])
     return names
+
+
+def _all_statements(body: list[ast.stmt]) -> list[ast.stmt]:
+    return [node for stmt in body for node in ast.walk(stmt) if isinstance(node, ast.stmt)]
 
 
 def _parsed_or_empty(source: str) -> list[ast.stmt]:

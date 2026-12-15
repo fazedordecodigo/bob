@@ -10,8 +10,9 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.messages import Language, Message, Text, msg, render, t
-from bob_quality.tools import ToolError
+from bob_quality.tools import SuiteRun, ToolError, output_tail, run_suite, suite_env
 
 _NPM_PACKAGE = "bob-quality-tools"
 _FILESYSTEM_DENIED = re.compile(r"\bcode (EACCES|EPERM|EROFS)\b")
@@ -209,7 +210,7 @@ def install_npm_dependencies(lang: Language) -> int:
     """Roda `npm ci --prefix` no pacote; se o sistema de arquivos negar, no cache do usuário."""
     source = _install_source(lang)
     if source is None:
-        return 4
+        return CONFIG_OR_TOOL
     completed = _run_npm_ci(source)
     denied = _FILESYSTEM_DENIED.search(completed.stderr)
     if denied:
@@ -225,7 +226,7 @@ def _install_in_cache(source: Path, code: str, lang: Language) -> int:
         _materialize_cache(source, cache)
     except OSError as exc:
         print(t(lang, "npm.cache_unavailable", cache=cache, detail=exc.strerror))
-        return 4
+        return CONFIG_OR_TOOL
     return _npm_verdict(cache, _run_npm_ci(cache))
 
 
@@ -247,9 +248,9 @@ def _run_npm_ci(target: Path) -> subprocess.CompletedProcess[str]:
 
 def _npm_verdict(target: Path, completed: subprocess.CompletedProcess[str]) -> int:
     if completed.returncode == 0:
-        return 0
+        return PASSED
     _print_npm_failure(npm_ci_command(target), completed)
-    return 4
+    return CONFIG_OR_TOOL
 
 
 def _print_npm_failure(command: str, completed: subprocess.CompletedProcess[str]) -> None:
@@ -363,6 +364,16 @@ def run_vitest_under_c8(
     exclude: list[str],
     reporters: tuple[str, ...] = ("json",),
 ) -> int:
+    return vitest_run_under_c8(cwd, include, reports_dir, exclude, reporters).code
+
+
+def vitest_run_under_c8(
+    cwd: Path,
+    include: list[str],
+    reports_dir: Path,
+    exclude: list[str],
+    reporters: tuple[str, ...] = ("json",),
+) -> SuiteRun:
     missing = node_missing_message()
     if missing:
         raise ToolError(missing)
@@ -372,17 +383,14 @@ def run_vitest_under_c8(
     reports_dir.mkdir(parents=True, exist_ok=True)
     wrapper = reports_dir.parent / "vitest.bob.config.mjs"
     wrapper.write_text(_VITEST_WRAPPER)
-    user_config = _user_vitest_config(cwd)
-    completed = subprocess.run(
+    user_config = user_vitest_config(cwd)
+    completed = run_suite(
         _c8_argv(prefix, cwd, include, exclude, reports_dir, wrapper, reporters),
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        env=_vitest_env(prefix, user_config),
+        cwd,
+        _vitest_env(prefix, user_config),
     )
     _raise_if_c8_failed(completed, reports_dir)
-    return completed.returncode
+    return SuiteRun(completed.returncode, output_tail(completed.stdout, completed.stderr))
 
 
 def _c8_argv(
@@ -428,8 +436,7 @@ def _c8_argv(
 
 
 def _vitest_env(prefix: Path, user_config: Path | None) -> dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
-    env["BOB_VITEST_SETUP"] = str(prefix / "js" / "flush-coverage.mjs")
+    env = suite_env(extra={"BOB_VITEST_SETUP": str(prefix / "js" / "flush-coverage.mjs")})
     if user_config is None:
         return env
     env["BOB_USER_VITEST_CONFIG"] = str(user_config)
@@ -449,8 +456,7 @@ def _enable_strip_types(env: dict[str, str], user_config: Path) -> None:
 
 
 def _needs_strip_types(user_config: Path, env: dict[str, str]) -> bool:
-    raw = env.get("NODE_OPTIONS")
-    options = raw.split() if isinstance(raw, str) else []
+    options = env["NODE_OPTIONS"].split() if "NODE_OPTIONS" in env else []
     return (
         user_config.suffix in _TYPESCRIPT_CONFIG_SUFFIXES
         and _STRIP_TYPES_FLAG not in options
@@ -473,7 +479,7 @@ def _c8_exclude_patterns(exclude: list[str]) -> list[str]:
     return [f"{pattern}/**" for pattern in exclude]
 
 
-def _user_vitest_config(cwd: Path) -> Path | None:
+def user_vitest_config(cwd: Path) -> Path | None:
     for name in _VITEST_CONFIG_NAMES:
         candidate = cwd / name
         if candidate.is_file():

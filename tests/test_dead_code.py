@@ -540,7 +540,7 @@ def test_a_bad_vulture_line_keeps_the_parser_reason(tmp_path: Path) -> None:
 
 
 def test_knip_exit_zero_with_json_is_measured(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr("bob_quality.dead_code.installed_npm_version", lambda _prefix, _name: "6.41.0")
+    monkeypatch.setattr("bob_quality.dead_code.knip_version", lambda _prefix: "6.41.0")
 
     found = _knip_half(_completed(0, '{"issues":[]}'), tmp_path, tmp_path)
 
@@ -557,7 +557,27 @@ def test_blank_knip_stdout_does_not_reach_the_parser(tmp_path: Path, monkeypatch
     found = _knip_half(_completed(0, " \n"), tmp_path, tmp_path)
 
     assert isinstance(found, Dark)
-    assert render(found.reason, "en") == "knip: output could not be parsed"
+    assert render(found.reason, "en") == "knip: exit 0"
+
+
+def test_an_unexpected_vulture_exit_names_the_code_and_first_stderr_line(monkeypatch) -> None:
+    monkeypatch.setattr("bob_quality.dead_code._vulture_version", lambda: "2.16")
+    completed = subprocess.CompletedProcess([], 2, "", "\n  usage: vulture [options]  \nerror: bad flag\n")
+
+    found = _vulture_half(completed, Path("."))
+
+    assert isinstance(found, Dark)
+    assert render(found.reason, "en") == "vulture: exit 2: usage: vulture [options]"
+    assert render(found.reason, "pt-BR") == "vulture: exit 2: usage: vulture [options]"
+
+
+def test_an_unexpected_knip_exit_truncates_the_stderr_line(tmp_path: Path) -> None:
+    completed = subprocess.CompletedProcess([], 2, '{"issues":[]}', "x" * 500 + "\nsecond")
+
+    found = _knip_half(completed, tmp_path, tmp_path)
+
+    assert isinstance(found, Dark)
+    assert render(found.reason, "en") == "knip: exit 2: " + "x" * 300
 
 
 def test_a_bad_knip_document_keeps_the_parser_reason(tmp_path: Path) -> None:
@@ -568,10 +588,10 @@ def test_a_bad_knip_document_keeps_the_parser_reason(tmp_path: Path) -> None:
 
 
 def test_a_knip_version_failure_keeps_the_tool_reason(tmp_path: Path, monkeypatch) -> None:
-    def broken(_prefix: Path, _name: str) -> str:
+    def broken(_prefix: Path) -> str:
         raise ToolError(msg("tool.missing", tool="knip"))
 
-    monkeypatch.setattr("bob_quality.dead_code.installed_npm_version", broken)
+    monkeypatch.setattr("bob_quality.dead_code.knip_version", broken)
     found = _knip_half(_completed(0, '{"issues":[]}'), tmp_path, tmp_path)
 
     assert isinstance(found, Dark)
