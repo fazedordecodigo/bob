@@ -37,7 +37,7 @@ from bob_quality.suite_memo import (
     _export_name,
     _write_python_export,
 )
-from bob_quality.tools import PythonStarted, ToolError
+from bob_quality.tools import PythonStarted, SuiteRun, ToolError
 from bob_quality.waivers import Waiver
 from helpers import (
     commit_on_branch,
@@ -285,13 +285,15 @@ def test_a_broken_pytest_exits_2_and_omits_diff_coverage(tmp_path: Path) -> None
     assert result.returncode == 2, result.stderr
     assert payload["exit_code"] == 2
     assert "diff_coverage" not in payload
-    assert _coverage(payload) == {
+    coverage = _coverage(payload)
+    assert {key: coverage[key] for key in ("name", "status")} == {
         "name": "coverage",
         "status": "not_run",
-        "reason": "baseline tests failed before measuring",
     }
+    assert coverage["reason"].startswith("baseline tests failed before measuring (pytest exit 1): ")
+    assert "FAILED tests/test_safe.py::test_add" in coverage["reason"]
     assert "## Diff coverage" in markdown
-    assert "baseline tests failed before measuring" in markdown
+    assert "baseline tests failed before measuring (pytest exit 1)" in markdown
     assert "| Language | Percent |" not in markdown
 
 
@@ -389,7 +391,7 @@ def test_missing_diff_cover_exits_4_and_crap_still_measures(
     probed = measure_python(repo, config, {}, None, memo)
     assert probed.exit_code is None
     assert probed.gate is None
-    assert probed.baseline == 0
+    assert probed.baseline is not None and probed.baseline.code == 0
     assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
     assert any(metric.name == "add" and metric.lang == "python" for metric in probed.metrics)
     assert log.read_text().splitlines().count("repo") == 1
@@ -524,19 +526,19 @@ def test_measure_python_names_a_missing_tool(monkeypatch: pytest.MonkeyPatch, tm
 
 
 def test_measure_python_reports_a_broken_baseline(tmp_path: Path) -> None:
-    memo = _Memo(HoldBroken(4))
+    memo = _Memo(HoldBroken(4, tail="1 failed in 0.01s"))
 
     probed = measure_python(tmp_path, _probe_config(), {}, None, memo)
 
     assert memo.hold_args == (tmp_path, ("src",), None)
     assert memo.json_args is None
     assert probed.exit_code == BASELINE_BROKEN
-    assert probed.baseline == 4
+    assert probed.baseline == SuiteRun(4, "1 failed in 0.01s")
     assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
     assert probed.gate is not None
     assert probed.gate.name == "crap"
     assert probed.gate.status == "not_run"
-    assert render(probed.gate.reason, "en") == "baseline tests failed before measuring"
+    assert render(probed.gate.reason, "en") == "baseline tests failed before measuring (pytest exit 4): 1 failed in 0.01s"
 
 
 def test_measure_python_reports_an_unavailable_hold(tmp_path: Path) -> None:
@@ -589,7 +591,7 @@ def test_measure_python_reports_a_bad_lizard_row(
 
 
 def test_measure_python_builds_metrics_from_the_hold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    started = PythonStarted(5, tmp_path / "coverage.rc")
+    started = PythonStarted(5, tmp_path / "coverage.rc", "2 failed in 0.02s")
     raw = json.dumps(
         {"files": {"src/app/safe.py": {"executed_lines": [1], "missing_lines": []}}}
     )
@@ -619,7 +621,7 @@ def test_measure_python_builds_metrics_from_the_hold(tmp_path: Path, monkeypatch
     assert memo.json_args == (tmp_path, ("src",), coverage)
     assert probed.exit_code is None
     assert probed.gate is None
-    assert probed.baseline == 5
+    assert probed.baseline == SuiteRun(5, "2 failed in 0.02s")
     assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
     assert len(probed.metrics) == 1
     metric = probed.metrics[0]
@@ -658,31 +660,6 @@ def test_write_python_export_forwards_the_destination(
         ("xml", tmp_path, started, dest),
         ("json", tmp_path, started, dest),
     ]
-
-
-def test_a_duplicate_waiver_stops_before_the_suite(tmp_path: Path) -> None:
-    bob = tmp_path / ".bob"
-    bob.mkdir()
-    (bob / "waivers.yaml").write_text(
-        "waivers:\n"
-        "- id: coverage:a.py\n"
-        "  reason: one line\n"
-        "  author: ada\n"
-        "  date: '2026-10-12'\n"
-        "- id: coverage:a.py\n"
-        "  reason: another line\n"
-        "  author: ada\n"
-        "  date: '2026-10-12'\n"
-    )
-
-    outcome = run_coverage_gate(tmp_path, Config(), "main", None, SuiteMemo(False))
-
-    assert outcome.exit_code == CONFIG_OR_TOOL
-    assert outcome.versions == {}
-    assert outcome.diff_coverage is None
-    assert outcome.result.name == "coverage"
-    assert outcome.result.status == "not_run"
-    assert "repeats" in render(outcome.result.reason, "en")
 
 
 def test_a_patch_failure_keeps_the_diff_cover_version(

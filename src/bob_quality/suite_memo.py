@@ -6,8 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bob_quality.exit_codes import pytest_passed
-from bob_quality.messages import Text, msg, reason
-from bob_quality.npm_tools import run_vitest_under_c8
+from bob_quality.messages import Text, baseline_failed, msg, reason
+from bob_quality.npm_tools import vitest_run_under_c8
 from bob_quality.tools import (
     PythonStarted,
     ToolError,
@@ -20,6 +20,11 @@ from bob_quality.tools import (
 @dataclass(frozen=True)
 class HoldBroken:
     tool_exit: int
+    tool: str = "pytest"
+    tail: str = ""
+
+    def reason(self) -> Text:
+        return baseline_failed(self.tool, self.tool_exit, self.tail)
 
 
 @dataclass(frozen=True)
@@ -73,7 +78,7 @@ class SuiteMemo:
             self._python = HoldUnavailable(reason(exc))
             return self._python
         if started.pytest_code is not None and not pytest_passed(started.pytest_code):
-            self._python = HoldBroken(started.pytest_code)
+            self._python = HoldBroken(started.pytest_code, tail=started.tail)
             return self._python
         self._python = PythonHold(started)
         return self._python
@@ -96,7 +101,7 @@ class SuiteMemo:
         self._typescript_dir = tempfile.TemporaryDirectory(prefix="bob-c8-")
         reports = Path(self._typescript_dir.name) / "coverage"
         try:
-            code = run_vitest_under_c8(
+            run = vitest_run_under_c8(
                 cwd,
                 list(include),
                 reports,
@@ -106,8 +111,8 @@ class SuiteMemo:
         except ToolError as exc:
             self._typescript = HoldUnavailable(reason(exc))
             return self._typescript
-        if code != 0:
-            self._typescript = HoldBroken(code)
+        if run.code != 0:
+            self._typescript = HoldBroken(run.code, "vitest", run.tail)
             return self._typescript
         self._typescript = TypescriptHold(reports)
         return self._typescript
@@ -201,7 +206,7 @@ def _write_python_export(cwd: Path, hold: PythonHold, dest: Path, xml: bool) -> 
 
 def _hold_error(hold: SuiteHold) -> ToolError:
     if isinstance(hold, HoldBroken):
-        return ToolError(msg("probe.baseline_failed"))
+        return ToolError(hold.reason())
     if isinstance(hold, HoldUnavailable):
         return ToolError(hold.reason)
     return ToolError(msg("coverage.unreadable"))

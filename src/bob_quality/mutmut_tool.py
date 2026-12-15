@@ -9,7 +9,7 @@ from pathlib import Path
 
 from bob_quality.adapters.mutmut import suite_failed
 from bob_quality.messages import msg
-from bob_quality.tools import ToolError, run_suite, suite_env
+from bob_quality.tools import SuiteRun, ToolError, output_tail, run_suite, suite_env
 
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+)")
 _SPINNER_CHAR = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -26,8 +26,8 @@ _RUN_TIMEOUT_SECONDS = 1800
 _BASELINE_TIMEOUT_SECONDS = 900
 
 
-def pytest_exit_code(cwd: Path) -> int:
-    """Roda a suíte uma vez. Devolve o exit code do pytest, sem transformar falha em erro de ferramenta."""
+def pytest_exit_code(cwd: Path) -> SuiteRun:
+    """Roda a suíte uma vez. Devolve o exit code e o fim da saída, sem transformar falha em erro."""
     env = _clean_env()
     try:
         completed = run_suite(
@@ -38,7 +38,7 @@ def pytest_exit_code(cwd: Path) -> int:
         )
     except subprocess.TimeoutExpired as exc:
         raise ToolError(msg("mutmut.baseline_timeout", seconds=_BASELINE_TIMEOUT_SECONDS)) from exc
-    return completed.returncode
+    return SuiteRun(completed.returncode, output_tail(completed.stdout, completed.stderr))
 
 
 def mutmut_version() -> str:
@@ -65,11 +65,9 @@ def mutmut_show(cwd: Path, mutant_id: str) -> str:
 
 
 def _clean_env() -> dict[str, str]:
-    env = suite_env()
     # A suíte deste repo inclui um teste que dispara o mutmut. Sem esta marca,
     # a baseline e a coleta reentram nele.
-    env["BOB_SKIP_MUTMUT_DOGFOOD"] = "1"
-    return env
+    return suite_env(extra={"BOB_SKIP_MUTMUT_DOGFOOD": "1"})
 
 
 def _invoke(args: list[str], cwd: Path | None, timeout: int = _QUERY_TIMEOUT_SECONDS) -> str:

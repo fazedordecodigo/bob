@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, Union
 
@@ -35,6 +36,22 @@ def _rendered(value: object, lang: Language) -> object:
     if isinstance(value, Message):
         return render(value, lang)
     return value
+
+
+def joined(parts: Sequence[Text]) -> Text:
+    """Junta os motivos com probe.joined. Lista vazia é erro: o fallback fica com quem chama."""
+    if not parts:
+        raise ValueError("joined() needs at least one part")
+    folded = parts[0]
+    for part in parts[1:]:
+        folded = msg("probe.joined", first=folded, second=part)
+    return folded
+
+
+def baseline_failed(tool: str, code: int, detail: str = "") -> Message:
+    if detail:
+        return msg("probe.baseline_failed_detail", tool=tool, code=code, detail=detail)
+    return msg("probe.baseline_failed", tool=tool, code=code)
 
 
 def t(lang: Language, key: str, /, **params: object) -> str:
@@ -105,7 +122,10 @@ _EN: dict[str, str] = {
     "git.exit_detail": "{detail} (exit {code})",
     "suite.pyproject_unreadable": "unreadable pyproject.toml: {detail}",
     "suite.setup_cfg_unreadable": "unreadable setup.cfg: {detail}",
-    "probe.baseline_failed": "baseline tests failed before measuring",
+    "probe.baseline_failed": "baseline tests failed before measuring ({tool} exit {code})",
+    "probe.baseline_failed_detail": (
+        "baseline tests failed before measuring ({tool} exit {code}): {detail}"
+    ),
     "probe.c8_no_report": "c8 did not write coverage-final.json",
     "probe.typescript_skipped": "TypeScript skipped: {reason}",
     "probe.joined": "{first}; {second}",
@@ -142,7 +162,18 @@ _EN: dict[str, str] = {
     "secrets.new_many": "{count} new secrets in the diff",
     "secrets.outside_one": "1 secret outside the diff",
     "secrets.outside_many": "{count} secrets outside the diff",
-    "secrets.unreadable": "gitleaks did not return a usable report",
+    "secrets.start": "gitleaks failed to start: {detail}",
+    "secrets.bad_exit": "gitleaks exited {code}",
+    "secrets.no_report": "gitleaks wrote no readable UTF-8 report",
+    "secrets.unparsed": "gitleaks report is not the JSON list this gate parses: {detail}",
+    "secrets.parse_json": "invalid JSON",
+    "secrets.parse_list": "top level is not a list",
+    "secrets.parse_item": "an item is not an object",
+    "secrets.parse_field": "invalid {field}",
+    "secrets.parse_outside": "File is not a file inside the repo",
+    "secrets.parse_unreadable": "File is not readable",
+    "secrets.parse_lines": "StartLine to EndLine are not lines of File",
+    "secrets.at_root": "{root}: {why}",
     "secrets.include_missing": "gitleaks: include path missing: {paths}",
     "secrets.gitleaksignore": "move .gitleaksignore entries to .bob/waivers.yaml",
     "secrets.version": "unreadable gitleaks version",
@@ -505,7 +536,7 @@ _EN: dict[str, str] = {
     "setup.profile_on_path": "~/.local/bin is already on PATH; nothing changed",
     "setup.profile_marked": "{path} already has the bob line; nothing changed",
     "setup.profile_failed": "could not write {path}; see the warning above",
-    "setup.internal_error": "{step}: internal error ({kind}). Open an issue.",
+    "setup.internal_error": "{step}: internal error ({kind}) at {where}. Open an issue.",
     "setup.step_reason": "{step}: {reason}",
     "setup.git_missing": "projeto: git not found. Install git and run again.",
     "setup.not_git_root": (
@@ -649,7 +680,10 @@ _PT_BR: dict[str, str] = {
     "git.exit_detail": "{detail} (saída {code})",
     "suite.pyproject_unreadable": "pyproject.toml ilegível: {detail}",
     "suite.setup_cfg_unreadable": "setup.cfg ilegível: {detail}",
-    "probe.baseline_failed": "testes da baseline falharam antes de medir",
+    "probe.baseline_failed": "testes da baseline falharam antes de medir ({tool} saiu com {code})",
+    "probe.baseline_failed_detail": (
+        "testes da baseline falharam antes de medir ({tool} saiu com {code}): {detail}"
+    ),
     "probe.c8_no_report": "c8 não gravou coverage-final.json",
     "probe.typescript_skipped": "TypeScript pulado: {reason}",
     "probe.joined": "{first}; {second}",
@@ -687,7 +721,18 @@ _PT_BR: dict[str, str] = {
     "secrets.new_many": "{count} segredos novos no diff",
     "secrets.outside_one": "1 segredo fora do diff",
     "secrets.outside_many": "{count} segredos fora do diff",
-    "secrets.unreadable": "o gitleaks não devolveu um relatório utilizável",
+    "secrets.start": "o gitleaks não chegou a iniciar: {detail}",
+    "secrets.bad_exit": "o gitleaks saiu com {code}",
+    "secrets.no_report": "o gitleaks não gravou um relatório UTF-8 legível",
+    "secrets.unparsed": "o relatório do gitleaks não é a lista JSON que este gate lê: {detail}",
+    "secrets.parse_json": "JSON inválido",
+    "secrets.parse_list": "o topo não é uma lista",
+    "secrets.parse_item": "um item não é um objeto",
+    "secrets.parse_field": "{field} inválido",
+    "secrets.parse_outside": "File não é um arquivo dentro do repositório",
+    "secrets.parse_unreadable": "File não pode ser lido",
+    "secrets.parse_lines": "StartLine a EndLine não são linhas de File",
+    "secrets.at_root": "{root}: {why}",
     "secrets.include_missing": "gitleaks: caminho include ausente: {paths}",
     "secrets.gitleaksignore": "mova as entradas de .gitleaksignore para .bob/waivers.yaml",
     "secrets.version": "versão do gitleaks ilegível",
@@ -1051,7 +1096,7 @@ _PT_BR: dict[str, str] = {
     "setup.profile_on_path": "~/.local/bin já está no PATH; nada mudou",
     "setup.profile_marked": "{path} já tem a linha do bob; nada mudou",
     "setup.profile_failed": "não consegui gravar {path}; veja o aviso acima",
-    "setup.internal_error": "{step}: erro interno ({kind}). Abra uma issue.",
+    "setup.internal_error": "{step}: erro interno ({kind}) em {where}. Abra uma issue.",
     "setup.step_reason": "{step}: {reason}",
     "setup.git_missing": "projeto: git não encontrado. Instale o git e rode de novo.",
     "setup.not_git_root": (

@@ -3,7 +3,6 @@ from __future__ import annotations
 import importlib
 import importlib.metadata
 import json
-import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -13,10 +12,11 @@ from typing import Literal
 from bob_quality.adapters.runner import is_int
 from bob_quality.config import Config, SourceLanguage
 from bob_quality.core import cognitive_verdict
-from bob_quality.messages import Text, msg
+from bob_quality.diff import repo_relative
+from bob_quality.messages import Text, joined, msg
 from bob_quality.models import CognitiveFunction, GateResult
 from bob_quality.npm_tools import installed_npm_version, node_missing_message, npm_prefix
-from bob_quality.tools import ToolError
+from bob_quality.tools import ToolError, clean_env
 from bob_quality.waivers import load_waivers
 
 __all__ = ["run_cognitive_gate"]
@@ -77,10 +77,7 @@ def _with_skipped_languages(verdict: GateResult, misses: list[_LanguageMiss]) ->
 
 
 def _miss_reason(misses: list[_LanguageMiss]) -> Text:
-    reason = misses[0].reason
-    for miss in misses[1:]:
-        reason = msg("probe.joined", first=reason, second=miss.reason)
-    return reason
+    return joined([miss.reason for miss in misses])
 
 
 def _measure_python(
@@ -177,9 +174,12 @@ def _items(value: object) -> list[object]:
 
 
 def _relative(cwd: Path, raw: str) -> str:
+    relative = repo_relative(cwd, raw)
+    if relative is not None:
+        return relative
     path = Path(raw)
     if path.is_absolute():
-        path = path.resolve().relative_to(cwd.resolve())
+        raise ValueError(f"{raw} is outside the repo")
     return path.as_posix()
 
 
@@ -225,8 +225,7 @@ def _run_eslint(
             "files": sorted(_changed_files(diff_lines)),
         }
     )
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
-    env["NODE_PATH"] = str(prefix / "node_modules")
+    env = clean_env(extra={"NODE_PATH": str(prefix / "node_modules")})
     completed = subprocess.run(
         ["node", str(script)],
         cwd=cwd,

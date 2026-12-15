@@ -43,6 +43,14 @@ The manifest is still left out, and the gate warns with the manifest, the comman
 O gate `supply` não passa mais em silêncio quando `git show <base>:<manifesto>` falha por um motivo que não é arquivo ausente.
 O manifesto continua fora da análise, e o gate avisa com o manifesto, o comando e o erro do git; o exit não muda.
 
+A broken baseline (exit `2`) now names the tool and its exit code in the gate reason, followed by a one-line
+tail of the test output, for example `baseline tests failed before measuring (pytest exit 1): FAILED tests/test_a.py::test_a ... 1 failed`.
+This applies to the `crap`, `coverage` and `mutate` gates, for pytest, vitest and Stryker.
+
+Uma baseline quebrada (exit `2`) agora cita a ferramenta e o exit code no motivo do gate, seguidos de um resumo
+de uma linha do fim da saída dos testes, por exemplo `testes da baseline falharam antes de medir (pytest saiu com 1): FAILED tests/test_a.py::test_a ... 1 failed`.
+Vale para os gates `crap`, `coverage` e `mutate`, com pytest, vitest e Stryker.
+
 The GitHub Action restores the `bob-mutation-cache` artifact only from `push` runs on the pull request's base branch, never from a `pull_request` run, and refuses a cache file above 32 MiB. `propagate_exit.sh` reads the fixed path `.bob/exit-code` and exits `4` for anything other than `0` to `4`, so `256` no longer turns into a green check. The suite that `bob` runs for coverage and mutation no longer sees `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, or `GITHUB_STEP_SUMMARY`, and runs in its own process group, which `bob` kills when the suite ends.
 
 A GitHub Action só restaura o artefato `bob-mutation-cache` de execuções de `push` na branch base do pull request, nunca de uma execução de `pull_request`, e recusa um arquivo de cache acima de 32 MiB. O `propagate_exit.sh` lê o caminho fixo `.bob/exit-code` e sai com `4` para qualquer valor fora de `0` a `4`, então `256` não vira mais um check verde. A suíte que o `bob` roda para cobertura e mutação não vê mais `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE` nem `GITHUB_STEP_SUMMARY`, e roda num grupo de processos próprio, que o `bob` mata quando a suíte termina.

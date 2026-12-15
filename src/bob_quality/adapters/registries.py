@@ -6,9 +6,10 @@ import socket
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Union
+from typing import TypeVar, Union
 
 from bob_quality.adapters.manifests import AddedPackage, pep503
 from bob_quality.models import AdvisoryGap, AdvisorySeverity, UndecidedCause
@@ -16,6 +17,7 @@ from bob_quality.models import AdvisoryGap, AdvisorySeverity, UndecidedCause
 _OSV = "https://api.osv.dev/v1/querybatch"
 _VULN = "https://api.osv.dev/v1/vulns/"
 _NPM_SAFE = "@"
+_WORKERS = 8
 _SEVERITIES = frozenset({"CRITICAL", "HIGH", "MODERATE", "LOW"})
 _AV3 = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}
 _AC3 = {"L": 0.77, "H": 0.44}
@@ -42,6 +44,8 @@ class HttpFault:
 
 HttpResult = HttpOk | HttpFault
 Transport = Callable[[str, str, bytes | None, int], HttpResult]
+_Item = TypeVar("_Item")
+_Answer = TypeVar("_Answer")
 
 
 @dataclass(frozen=True)
@@ -97,6 +101,14 @@ def probe_existence(
     return _existence(result)
 
 
+def probe_existences(
+    packages: tuple[AddedPackage, ...],
+    timeout_seconds: int,
+    transport: Transport | None = None,
+) -> tuple[Existence, ...]:
+    return _fan_out(lambda package: probe_existence(package, timeout_seconds, transport), packages)
+
+
 def probe_advisories(
     packages: tuple[AddedPackage, ...],
     timeout_seconds: int,
@@ -112,7 +124,13 @@ def probe_advisories(
     client = _default_transport if transport is None else transport
     for index, positions in grouped.items():
         _fill_batch(probes, packages, positions, index, timeout_seconds, client)
-    return tuple(probe for probe in probes if probe is not None)
+    parsed = tuple(probe for probe in probes if probe is not None)
+    return _resolve_all(parsed, timeout_seconds, client)
+
+
+def _fan_out(work: Callable[[_Item], _Answer], items: Sequence[_Item]) -> tuple[_Answer, ...]:
+    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+        return tuple(pool.map(work, items))
 
 
 def _default_transport(method: str, url: str, body: bytes | None, timeout: int) -> HttpResult:
@@ -198,8 +216,7 @@ def _query_batch(
         return tuple(AdvisoriesUndecided(result.cause) for _package in packages)
     if result.status != 200:
         return tuple(AdvisoriesUndecided("undecided") for _package in packages)
-    parsed = _parse_batch(result.body, len(packages))
-    return tuple(_resolve(probe, timeout, transport) for probe in parsed)
+    return _parse_batch(result.body, len(packages))
 
 
 def _query(index: str, package: AddedPackage) -> dict[str, object]:
@@ -219,12 +236,28 @@ def _parse_batch(body: bytes, count: int) -> tuple[AdvisoryProbe, ...]:
     return tuple(_one_result(item) for item in results)
 
 
-def _resolve(probe: AdvisoryProbe, timeout: int, transport: Transport) -> AdvisoryProbe:
+def _resolve_all(
+    probes: tuple[AdvisoryProbe, ...], timeout: int, transport: Transport
+) -> tuple[AdvisoryProbe, ...]:
+    ids = tuple(
+        dict.fromkeys(
+            record.advisory_id
+            for probe in probes
+            if isinstance(probe, AdvisoriesFound)
+            for record in probe.records
+        )
+    )
+    fetched = _fan_out(lambda advisory_id: _vuln_document(advisory_id, timeout, transport), ids)
+    documents = dict(zip(ids, fetched))
+    return tuple(_resolve(probe, documents) for probe in probes)
+
+
+def _resolve(
+    probe: AdvisoryProbe, documents: dict[str, DecidedAdvisory | UndecidedRecord]
+) -> AdvisoryProbe:
     if isinstance(probe, AdvisoriesUndecided):
         return probe
-    return AdvisoriesFound(
-        tuple(_vuln_document(record.advisory_id, timeout, transport) for record in probe.records)
-    )
+    return AdvisoriesFound(tuple(documents[record.advisory_id] for record in probe.records))
 
 
 def _vuln_document(

@@ -15,7 +15,7 @@ from bob_quality.adapters.semgrep import SemgrepParseError
 from bob_quality.config import Config
 from bob_quality.diff import function_is_changed
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
-from bob_quality.messages import Text, msg, reason
+from bob_quality.messages import Text, joined, msg, reason
 from bob_quality.models import (
     Fail,
     Finding,
@@ -38,7 +38,7 @@ from bob_quality.security_scanners import (
     distribution_version,
     scanners_for,
 )
-from bob_quality.waivers import Waiver, WaiverError, load_waivers
+from bob_quality.waivers import Waiver, load_waivers
 
 _SCAN_TIMEOUT = 180
 _SCAN_DETAIL_LIMIT = 400
@@ -81,15 +81,7 @@ def run_security_gate(
     base: str,
     diff_lines: dict[str, set[int]],
 ) -> tuple[GateResult, int, dict[str, str], SecurityReport]:
-    try:
-        waivers = tuple(load_waivers(cwd))
-    except WaiverError as exc:
-        return (
-            GateResult("security", "not_run", reason(exc)),
-            CONFIG_OR_TOOL,
-            {},
-            SecurityReport((), ()),
-        )
+    waivers = tuple(load_waivers(cwd))
     policy = FailSeverities(frozenset(Severity(label) for label in config.fail_severities))
     rows = scanners_for(config.languages)
     baseline, baseline_error = _baseline(cwd, base, rows)
@@ -378,10 +370,7 @@ def _note_dropped(
 def _join(parts: list[Text]) -> Text:
     if not parts:
         return msg("tool.missing", tool="security")
-    folded = parts[0]
-    for part in parts[1:]:
-        folded = msg("probe.joined", first=folded, second=part)
-    return folded
+    return joined(parts)
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:

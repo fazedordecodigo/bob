@@ -14,7 +14,7 @@ from typing import Literal
 from bob_quality.config import Config, SourceLanguage
 from bob_quality.core import below_floor
 from bob_quality.exit_codes import BASELINE_BROKEN, CONFIG_OR_TOOL, GATE_FAILED, PASSED
-from bob_quality.messages import Text, msg, reason
+from bob_quality.messages import Text, joined, msg, reason
 from bob_quality.models import DiffCoverage, DiffLine, GateResult, LanguageDiff
 from bob_quality.suite_memo import (
     HoldBroken,
@@ -24,7 +24,7 @@ from bob_quality.suite_memo import (
     TypescriptHold,
 )
 from bob_quality.tools import ToolError
-from bob_quality.waivers import Waiver, WaiverError, load_waivers, with_prefix
+from bob_quality.waivers import Waiver, load_waivers, with_prefix
 
 DIFF_COVER_MODULE = "diff_cover.diff_cover_tool"
 _COVERAGE_PREFIX = "coverage:"
@@ -91,10 +91,7 @@ def run_coverage_gate(
     version = diff_cover_version()
     if version is None:
         return _stopped(msg("tool.missing", tool="diff-cover"), CONFIG_OR_TOOL, {})
-    try:
-        waivers = load_waivers(cwd)
-    except WaiverError as exc:
-        return _stopped(reason(exc), CONFIG_OR_TOOL, {})
+    waivers = load_waivers(cwd)
     versions = {"diff-cover": version}
     drops = _coverage_drops(waivers)
     try:
@@ -182,7 +179,7 @@ def _typescript_slot(
 
 def _hold_miss(language: SourceLanguage, hold: object) -> LanguageMiss:
     if isinstance(hold, HoldBroken):
-        return LanguageMiss(language, "baseline", msg("probe.baseline_failed"))
+        return LanguageMiss(language, "baseline", hold.reason())
     if isinstance(hold, HoldUnavailable):
         return LanguageMiss(language, "tool", hold.reason)
     return LanguageMiss(language, "tool", msg("coverage.unreadable"))
@@ -295,19 +292,13 @@ def _skip_reason(misses: Sequence[LanguageMiss]) -> Text | None:
     ]
     if not notes:
         return None
-    joined: Text = notes[0]
-    for note in notes[1:]:
-        joined = msg("probe.joined", first=joined, second=note)
-    return joined
+    return joined(notes)
 
 
 def _miss_reason(misses: Sequence[LanguageMiss]) -> Text:
     if not misses:
         return msg("tool.missing", tool="diff-cover")
-    joined: Text = misses[0].reason
-    for miss in misses[1:]:
-        joined = msg("probe.joined", first=joined, second=miss.reason)
-    return joined
+    return joined([miss.reason for miss in misses])
 
 
 def _coverage_drops(waivers: Sequence[Waiver]) -> tuple[Drop, ...]:

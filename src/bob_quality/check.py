@@ -44,7 +44,8 @@ from bob_quality.security_gate import run_security_gate
 from bob_quality.suite_memo import SuiteMemo
 from bob_quality.supply import run_supply_gate
 from bob_quality.test_smells import run_test_smells_gate
-from bob_quality.waivers import WaiverError, load_waivers
+from bob_quality.tools import SuiteRun
+from bob_quality.waivers import WaiverError, load_waivers, reject_waiver_syntax
 
 DEFAULT_GATES = ("crap", "dry", "deps")
 _NEEDS_CODE = ("crap", "coverage")
@@ -84,15 +85,7 @@ def run_check(
         dry_fail=dry_fail,
         max_new_clones=max_new_clones,
     )
-    try:
-        measured = _measure(context, chosen_gates)
-    except WaiverError as exc:
-        return _written(
-            _fail_early(CONFIG_OR_TOOL, reason(exc), chosen_base, command, chosen_gates),
-            chosen_out,
-            fmt,
-            lang,
-        )
+    measured = _measure(context, chosen_gates)
     if measured.mutation is None:
         loaded = _load_idle_waivers(cwd, chosen_base, command, chosen_gates)
         if isinstance(loaded, Report):
@@ -132,6 +125,10 @@ def _open(
     except ConfigError as exc:
         return _fail_early(CONFIG_OR_TOOL, reason(exc), base, command, gates)
     chosen_base = base or config.base
+    try:
+        reject_waiver_syntax(cwd)
+    except WaiverError as exc:
+        return _fail_early(CONFIG_OR_TOOL, reason(exc), chosen_base, command, gates)
     max_crap = config.max_crap if threshold is None else threshold
     try:
         commit = current_commit(cwd)
@@ -152,7 +149,7 @@ class _Measured:
     mutation: MutationOutcome | None = None
     secrets: SecretLedger | None = None
     loaded_waivers: list[WaiverRow] = field(default_factory=list)
-    baseline: int | None = None
+    baseline: SuiteRun | None = None
     diff_coverage: DiffCoverage | None = None
     test_smells: tuple[TestSmell, ...] | None = None
     cognitive: list[CognitiveFunction] = field(default_factory=list)

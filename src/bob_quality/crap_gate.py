@@ -13,6 +13,7 @@ from bob_quality.npm_tools import NODE_MISSING
 from bob_quality.probe import ProbeResult
 from bob_quality.python_probe import measure_python
 from bob_quality.suite_memo import SuiteMemo
+from bob_quality.tools import SuiteRun
 from bob_quality.typescript_probe import measure_typescript
 
 
@@ -23,12 +24,12 @@ def run_crap_gate(
     max_crap: float,
     coverage_file: Path | None,
     memo: SuiteMemo,
-) -> tuple[GateResult, list[FunctionMetric], int, dict[str, str], int | None]:
-    """O último item é o exit do pytest da medição Python, ou None sem pytest."""
+) -> tuple[GateResult, list[FunctionMetric], int, dict[str, str], SuiteRun | None]:
+    """O último item é o exit e o resumo do pytest da medição Python, ou None sem pytest."""
     metrics: list[FunctionMetric] = []
     versions: dict[str, str] = {}
     typescript_skip: Text | None = None
-    baseline: int | None = None
+    baseline: SuiteRun | None = None
     if "python" in config.languages:
         python = measure_python(cwd, config, diff_lines, coverage_file, memo)
         baseline = python.baseline

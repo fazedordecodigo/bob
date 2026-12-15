@@ -33,7 +33,7 @@ from bob_quality.exit_codes import (
     UNWAIVED_SURVIVOR,
     pytest_passed,
 )
-from bob_quality.messages import Text, msg, reason
+from bob_quality.messages import Text, baseline_failed, msg, reason
 from bob_quality.models import CyclomaticFunction, FocusRow, GateResult, Mutant, MutantStatus, WaiverRow
 from bob_quality.mutmut_tool import (
     mutmut_results,
@@ -44,7 +44,7 @@ from bob_quality.mutmut_tool import (
 )
 from bob_quality.probe import relative_path
 from bob_quality.suite_fingerprint import source_fingerprint, suite_fingerprint
-from bob_quality.tools import ToolError, lizard_source_files, run_lizard_csv
+from bob_quality.tools import SuiteRun, ToolError, lizard_source_files, run_lizard_csv
 from bob_quality.waivers import (
     SurvivorTargets,
     Waiver,
@@ -93,9 +93,9 @@ def run_mutation_gate(
     diff_lines: dict[str, set[int]],
     out_dir: Path,
     max_workers: int | None = None,
-    baseline: int | None = None,
+    baseline: SuiteRun | None = None,
 ) -> MutationOutcome:
-    """`baseline` é o exit do pytest que o gate crap já rodou. Sem ele, o gate roda o pytest."""
+    """`baseline` é o exit e o resumo do pytest que o gate crap já rodou. Sem ele, o gate roda o pytest."""
     diff_lines, projection = _local_diff(cwd, diff_lines)
     outcome = _measure(cwd, config, diff_lines, out_dir, max_workers, baseline)
     return outcome if projection is None else _with_projection_note(outcome, projection)
@@ -107,7 +107,7 @@ def _measure(
     diff_lines: dict[str, set[int]],
     out_dir: Path,
     max_workers: int | None,
-    baseline: int | None,
+    baseline: SuiteRun | None,
 ) -> MutationOutcome:
     prepared = _prepare_mutation(cwd, config, diff_lines, out_dir)
     if isinstance(prepared, MutationOutcome):
@@ -213,9 +213,7 @@ def _prepare_mutation(
     versions, missing = _mutmut_versions()
     if missing is not None:
         return missing
-    waivers, invalid = _loaded_waivers(cwd, versions)
-    if invalid is not None:
-        return invalid
+    waivers = load_waivers(cwd)
     waiver_rows = [item.as_dict() for item in waivers]
     cache, cached = _readable_cache(out_dir, cwd, versions, waiver_rows)
     wanted = _wanted_files(diff_lines, cached)
@@ -256,15 +254,6 @@ def _mutmut_versions() -> tuple[dict[str, str], MutationOutcome | None]:
             versions,
         )
     return versions, None
-
-
-def _loaded_waivers(
-    cwd: Path, versions: dict[str, str]
-) -> tuple[list[Waiver], MutationOutcome | None]:
-    try:
-        return load_waivers(cwd), None
-    except WaiverError as exc:
-        return [], mutation_outcome(GateResult("mutate", "not_run", reason(exc)), CONFIG_OR_TOOL, versions)
 
 
 def _safe_measured(
@@ -336,18 +325,18 @@ def _carried_rows(
 
 def _baseline_outcome(
     cwd: Path,
-    baseline: int | None,
+    baseline: SuiteRun | None,
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
 ) -> MutationOutcome | None:
     try:
-        code = pytest_exit_code(cwd) if baseline is None else baseline
+        run = pytest_exit_code(cwd) if baseline is None else baseline
     except ToolError as exc:
         return _tool_outcome(reason(exc), versions, waiver_rows)
-    if pytest_passed(code):
+    if pytest_passed(run.code):
         return None
     return mutation_outcome(
-        GateResult("mutate", "not_run", msg("probe.baseline_failed")),
+        GateResult("mutate", "not_run", baseline_failed("pytest", run.code, run.tail)),
         BASELINE_BROKEN,
         versions,
         waivers=waiver_rows,

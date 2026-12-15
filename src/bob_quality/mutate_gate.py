@@ -9,6 +9,7 @@ from bob_quality.messages import Text, msg
 from bob_quality.models import GateResult
 from bob_quality.mutate import MutationOutcome, _passing_result, run_mutation_gate, with_notes
 from bob_quality.stryker_gate import run_typescript_mutation
+from bob_quality.tools import SuiteRun
 
 
 def run_mutate_gate(
@@ -17,7 +18,7 @@ def run_mutate_gate(
     diff_lines: dict[str, set[int]],
     out_dir: Path,
     max_workers: int | None = None,
-    baseline: int | None = None,
+    baseline: SuiteRun | None = None,
 ) -> MutationOutcome:
     python = None
     if "python" in config.languages:
