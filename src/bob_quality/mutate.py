@@ -787,9 +787,12 @@ def _measured_functions(
         ]
         if not paths:
             return []
-    batches = [paths[start : start + _LIZARD_BATCH] for start in range(0, len(paths), _LIZARD_BATCH)]
-    raw = "".join(run_lizard_csv(cwd, batch, config.exclude) for batch in batches or [paths])
-    functions = parse_lizard_csv(raw)
+    batches = [
+        paths[start : start + _LIZARD_BATCH] for start in range(0, len(paths), _LIZARD_BATCH)
+    ] or [paths]
+    functions = [
+        item for batch in batches for item in parse_lizard_csv(run_lizard_csv(cwd, batch, config.exclude))
+    ]
     measured: list[CyclomaticFunction] = []
     for item in functions:
         measured.append(
