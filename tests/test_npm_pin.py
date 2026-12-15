@@ -266,10 +266,10 @@ def test_import_linter_and_mutmut_are_pinned_in_pyproject() -> None:
     text = (ROOT / "pyproject.toml").read_text()
     assert "import-linter==2.15" in text
     assert "import-linter>=" not in text
-    assert "mutmut==3.8.0" in text
+    assert "mutmut==3.10.0" in text
     assert "mutmut>=" not in text
     assert importlib.metadata.version("import-linter") == "2.15"
-    assert importlib.metadata.version("mutmut") == "3.8.0"
+    assert importlib.metadata.version("mutmut") == "3.10.0"
 
 
 def test_top_level_imports_have_an_exact_pin() -> None:
@@ -280,10 +280,10 @@ def test_top_level_imports_have_an_exact_pin() -> None:
         module: pins.get(owners[module]) for module in _top_level_third_party_imports()
     }
     assert pinned == {
-        "grimp": "3.17",
+        "grimp": "3.18",
         "importlinter": "2.15",
-        "lizard": "1.24.1",
-        "yaml": "6.0.3",
+        "lizard": "1.26.1",
+        "yaml": "6.0.4",
     }
 
 

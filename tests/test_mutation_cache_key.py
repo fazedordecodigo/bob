@@ -507,7 +507,7 @@ def test_an_unrelated_source_change_keeps_the_cached_function(tmp_path: Path) ->
     assert report["mutation"]["reused"] == [ADD]
     assert _operators(cache, ADD) == ["SENTINEL"]
     assert sorted(cache) == ["functions", "mutmut", "suite"]
-    assert cache["mutmut"] == "3.8.0"
+    assert cache["mutmut"] == "3.10.0"
     assert cache["suite"] == suite_fingerprint(repo)
 
 

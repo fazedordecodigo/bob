@@ -18,5 +18,5 @@ def test_bob_console_script_is_on_path() -> None:
 
 
 def test_lizard_and_coverage_are_pinned_dependencies() -> None:
-    assert importlib.metadata.version("lizard") == "1.24.1"
+    assert importlib.metadata.version("lizard") == "1.26.1"
     assert importlib.metadata.version("coverage") == "7.16.2"

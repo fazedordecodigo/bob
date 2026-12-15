@@ -7,7 +7,11 @@ const ARROW = "join(' > ')";
 const PATCHED = Symbol.for("bob.strykerVitest5Patch");
 
 export function rewriteSetup(source) {
-  const text = String(source);
+  // An empty dry-run coverage map means no mutant was hit, not that coverage is off.
+  const text = String(source).replaceAll(
+    "meta.mutantCoverage = ns.mutantCoverage;",
+    "meta.mutantCoverage = ns.mutantCoverage ?? { static: {}, perTest: {} };",
+  );
   if (text.includes(ARROW)) {
     return text;
   }

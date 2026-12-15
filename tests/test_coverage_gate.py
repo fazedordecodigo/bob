@@ -392,7 +392,7 @@ def test_missing_diff_cover_exits_4_and_crap_still_measures(
     assert probed.exit_code is None
     assert probed.gate is None
     assert probed.baseline is not None and probed.baseline.code == 0
-    assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
+    assert probed.versions == {"lizard": "1.26.1", "coverage.py": "7.16.2"}
     assert any(metric.name == "add" and metric.lang == "python" for metric in probed.metrics)
     assert log.read_text().splitlines().count("repo") == 1
     memo.close()
@@ -534,7 +534,7 @@ def test_measure_python_reports_a_broken_baseline(tmp_path: Path) -> None:
     assert memo.json_args is None
     assert probed.exit_code == BASELINE_BROKEN
     assert probed.baseline == SuiteRun(4, "1 failed in 0.01s")
-    assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
+    assert probed.versions == {"lizard": "1.26.1", "coverage.py": "7.16.2"}
     assert probed.gate is not None
     assert probed.gate.name == "crap"
     assert probed.gate.status == "not_run"
@@ -549,7 +549,7 @@ def test_measure_python_reports_an_unavailable_hold(tmp_path: Path) -> None:
 
     assert memo.hold_args == (tmp_path, ("src",), tmp_path / "data")
     assert probed.exit_code == CONFIG_OR_TOOL
-    assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
+    assert probed.versions == {"lizard": "1.26.1", "coverage.py": "7.16.2"}
     assert probed.gate is not None
     assert render(probed.gate.reason, "en") == "coverage.py: missing tool: coverage"
 
@@ -563,7 +563,7 @@ def test_measure_python_reports_an_export_failure(tmp_path: Path) -> None:
 
     assert memo.json_args == (tmp_path, ("src",), coverage)
     assert probed.exit_code == CONFIG_OR_TOOL
-    assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
+    assert probed.versions == {"lizard": "1.26.1", "coverage.py": "7.16.2"}
     assert probed.gate is not None
     assert render(probed.gate.reason, "en") == "coverage.py: coverage.py did not write coverage.xml"
 
@@ -583,7 +583,7 @@ def test_measure_python_reports_a_bad_lizard_row(
     probed = measure_python(tmp_path, _probe_config(), {}, None, memo)
 
     assert probed.exit_code == CONFIG_OR_TOOL
-    assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
+    assert probed.versions == {"lizard": "1.26.1", "coverage.py": "7.16.2"}
     assert probed.gate is not None
     assert render(probed.gate.reason, "en").startswith("unexpected CSV row:")
     with pytest.raises(LizardParseError):
@@ -622,7 +622,7 @@ def test_measure_python_builds_metrics_from_the_hold(tmp_path: Path, monkeypatch
     assert probed.exit_code is None
     assert probed.gate is None
     assert probed.baseline == SuiteRun(5, "2 failed in 0.02s")
-    assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
+    assert probed.versions == {"lizard": "1.26.1", "coverage.py": "7.16.2"}
     assert len(probed.metrics) == 1
     metric = probed.metrics[0]
     assert metric.name == "add"

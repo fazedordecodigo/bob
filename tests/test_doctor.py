@@ -64,7 +64,7 @@ _NPM: dict[str, str] = _PACKAGE["dependencies"]
 
 # (nome no relatório, versão pinada, executável, banner de --version)
 PINS = (
-    ("lizard", "1.24.1", "lizard", "1.24.1"),
+    ("lizard", "1.26.1", "lizard", "1.26.1"),
     ("deptry", "0.25.1", None, None),
     (
         "coverage.py",
@@ -78,10 +78,10 @@ PINS = (
     ("jscpd", _NPM["jscpd"], None, None),
     ("eslint", _NPM["eslint"], None, None),
     ("eslint-plugin-sonarjs", _NPM["eslint-plugin-sonarjs"], None, None),
-    ("mutmut", "3.8.0", "mutmut", "mutmut, version 3.8.0"),
-    ("complexipy", "8.0.1", None, None),
+    ("mutmut", "3.10.0", "mutmut", "mutmut, version 3.10.0"),
+    ("complexipy", "9.0.0", None, None),
     ("import-linter", "2.15", "lint-imports", "2.15"),
-    ("grimp", "3.17", None, None),
+    ("grimp", "3.18", None, None),
     ("diff-cover", "10.6.0", None, None),
     ("bandit", "1.9.4", None, None),
     ("dependency-cruiser", _NPM["dependency-cruiser"], None, None),
@@ -94,14 +94,14 @@ PINS = (
 )
 
 INSTALL = {
-    "lizard": "pip install 'lizard==1.24.1'",
+    "lizard": "pip install 'lizard==1.26.1'",
     "coverage.py": "pip install 'coverage==7.16.2'",
     "node": "Install Node.js >=22.18.0 <23 (https://nodejs.org/dist/v22.18.0/)",
-    "mutmut": "pip install 'mutmut==3.8.0'",
+    "mutmut": "pip install 'mutmut==3.10.0'",
     "import-linter": "pip install 'import-linter==2.15'",
-    "grimp": "pip install 'grimp==3.17'",
+    "grimp": "pip install 'grimp==3.18'",
     "diff-cover": "pip install 'diff-cover==10.6.0'",
-    "complexipy": "pip install 'complexipy==8.0.1'",
+    "complexipy": "pip install 'complexipy==9.0.0'",
     "bandit": "pip install 'bandit==1.9.4'",
 }
 
@@ -390,7 +390,7 @@ def test_doctor_follows_language_in_bob_yaml(tmp_path: Path) -> None:
     result = _run_doctor(repo, bin_dir)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "lizard esperada 1.24.1 encontrada 1.24.1" in result.stdout
+    assert "lizard esperada 1.26.1 encontrada 1.26.1" in result.stdout
     assert "expected" not in result.stdout
 
 
@@ -409,7 +409,7 @@ def test_doctor_speaks_portuguese_with_lang_pt_br(tmp_path: Path) -> None:
     result = _run_doctor(repo, bin_dir, "--lang", "pt-BR")
 
     assert result.returncode == 4, result.stderr
-    assert "lizard esperada 1.24.1 encontrada 1.24.1" in result.stdout
+    assert "lizard esperada 1.26.1 encontrada 1.26.1" in result.stdout
     assert "node esperada >=22.18.0 <23 encontrada ausente" in result.stdout
     assert "Instale Node.js >=22.18.0 <23 (https://nodejs.org/dist/v22.18.0/)" in result.stdout
 
@@ -514,7 +514,7 @@ def test_doctor_reports_interpreter_lizard_not_a_path_shadow(tmp_path: Path) -> 
     result = _run_doctor(repo, bin_dir)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "lizard expected 1.24.1 found 1.24.1" in result.stdout
+    assert "lizard expected 1.26.1 found 1.26.1" in result.stdout
 
 
 def test_doctor_pins_match_pyproject_and_package_json() -> None:
@@ -598,7 +598,7 @@ def test_doctor_expected_versions_match_pip_and_npm_pins(tmp_path: Path) -> None
     }
 
 
-_DECLARED = ("lizard==1.24.1", "coverage==7.16.2", "import-linter==2.15", "mutmut==3.8.0")
+_DECLARED = ("lizard==1.26.1", "coverage==7.16.2", "import-linter==2.15", "mutmut==3.10.0")
 
 
 def test_doctor_expects_the_grimp_version_bob_declares(tmp_path: Path) -> None:
@@ -614,9 +614,9 @@ def test_doctor_expects_the_grimp_version_bob_declares(tmp_path: Path) -> None:
     result = _run_doctor(repo, bin_dir, metadata=meta)
 
     assert result.returncode == 4
-    assert "grimp expected 9.9.9 found 3.17" in result.stdout
+    assert "grimp expected 9.9.9 found 3.18" in result.stdout
     assert "pip install 'grimp==9.9.9'" in result.stdout
-    assert "lizard expected 1.24.1 found 1.24.1" in result.stdout
+    assert "lizard expected 1.26.1 found 1.26.1" in result.stdout
 
 
 def test_doctor_fails_grimp_when_bob_pins_it_only_for_dev(tmp_path: Path) -> None:
@@ -628,11 +628,11 @@ def test_doctor_fails_grimp_when_bob_pins_it_only_for_dev(tmp_path: Path) -> Non
         _stub(bin_dir, executable, banner)
     repo = tmp_path / "repo"
     repo.mkdir()
-    meta = _bob_metadata(tmp_path / "meta", *_DECLARED, 'grimp==3.17; extra == "dev"')
+    meta = _bob_metadata(tmp_path / "meta", *_DECLARED, 'grimp==3.18; extra == "dev"')
     result = _run_doctor(repo, bin_dir, metadata=meta)
 
     assert result.returncode == 4
-    assert "grimp expected missing found 3.17" in result.stdout
+    assert "grimp expected missing found 3.18" in result.stdout
     assert "pip install 'grimp" not in result.stdout
     assert "import-linter expected 2.15 found 2.15" in result.stdout
 
@@ -651,12 +651,12 @@ def test_unconditional_exact_pins_keeps_exact_lines() -> None:
 
 
 def test_own_requirements_keeps_the_grimp_pin() -> None:
-    assert "grimp==3.17" in _own_requirements()
+    assert "grimp==3.18" in _own_requirements()
 
 
 def test_assess_requires_dist_matches_the_installed_grimp() -> None:
-    row = _assess_requires_dist(RequiresDist("grimp", "grimp"), "3.17")
-    assert row.line == msg("doctor.version", name="grimp", expected="3.17", found="3.17")
+    row = _assess_requires_dist(RequiresDist("grimp", "grimp"), "3.18")
+    assert row.line == msg("doctor.version", name="grimp", expected="3.18", found="3.18")
     assert row.ok is True
     assert row.install is None
     assert row.npm_missing is False
@@ -668,7 +668,7 @@ def test_assess_requires_dist_rejects_a_missing_pin() -> None:
         "doctor.version",
         name="grimp",
         expected=msg("doctor.missing"),
-        found="3.17",
+        found="3.18",
     )
     assert row.ok is False
     assert row.install is None
@@ -677,16 +677,16 @@ def test_assess_requires_dist_rejects_a_missing_pin() -> None:
 
 def test_assess_requires_dist_names_the_install() -> None:
     row = _assess_requires_dist(RequiresDist("grimp", "grimp"), "9.9.9")
-    assert row.line == msg("doctor.version", name="grimp", expected="9.9.9", found="3.17")
+    assert row.line == msg("doctor.version", name="grimp", expected="9.9.9", found="3.18")
     assert row.ok is False
     assert row.install == "pip install 'grimp==9.9.9'"
     assert row.npm_missing is False
 
 
 def test_assess_reads_the_declared_distribution() -> None:
-    row = _assess(RequiresDist("grimp", "grimp"), _expected(python={"grimp": "3.17"}))
+    row = _assess(RequiresDist("grimp", "grimp"), _expected(python={"grimp": "3.18"}))
     assert row.ok is True
-    assert row.line == msg("doctor.version", name="grimp", expected="3.17", found="3.17")
+    assert row.line == msg("doctor.version", name="grimp", expected="3.18", found="3.18")
 
 
 

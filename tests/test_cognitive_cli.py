@@ -46,7 +46,7 @@ def test_changed_function_at_15_warns_and_an_unchanged_one_does_not(tmp_path: Pa
     assert gate["status"] == "warn"
     assert gate["reason"] == "1 function at or above the cognitive limit"
     assert rows == [("edge", 15, "src/app/edge.py")]
-    assert payload["tool_versions"]["complexipy"] == "8.0.1"
+    assert payload["tool_versions"]["complexipy"] == "9.0.0"
 
 
 def test_in_process_check_records_the_exit_and_the_tool_version(tmp_path: Path) -> None:
@@ -62,7 +62,7 @@ def test_in_process_check_records_the_exit_and_the_tool_version(tmp_path: Path) 
     assert gate["status"] == "warn"
     assert payload["cognitive"][0]["file"] == "src/app/edge.py"
     assert payload["cognitive"][0]["language"] == "python"
-    assert payload["tool_versions"]["complexipy"] == "8.0.1"
+    assert payload["tool_versions"]["complexipy"] == "9.0.0"
 
 
 def test_missing_complexipy_is_not_run(tmp_path: Path) -> None:
