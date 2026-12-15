@@ -84,7 +84,14 @@ def _record_runs(
         calls.append((args, kwargs))
         return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr=stderr)
 
+    def fake_run_suite(
+        args: list[str], cwd: Path | None, env: dict[str, str], timeout: float | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append((list(args), {"cwd": cwd, "env": env, "timeout": timeout, "suite": True}))
+        return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr=stderr)
+
     monkeypatch.setattr(module.subprocess, "run", fake_run)
+    monkeypatch.setattr(module, "run_suite", fake_run_suite)
     return calls
 
 
@@ -102,9 +109,7 @@ def test_the_crap_coverage_run_gets_the_rc_and_keeps_the_dogfood(
     [(args, kwargs)] = calls
     assert args == [sys.executable, "-m", "coverage", "run", "--rcfile", str(rc), "-m", "pytest"]
     assert kwargs["cwd"] == tmp_path
-    assert kwargs["capture_output"] is True
-    assert kwargs["text"] is True
-    assert kwargs["stdin"] is subprocess.DEVNULL
+    assert kwargs["suite"] is True
     env = kwargs["env"]
     assert isinstance(env, dict)
     assert "BOB_SKIP_MUTMUT_DOGFOOD" not in env
@@ -198,14 +203,7 @@ def test_mutmut_run_gets_the_patterns_and_a_clean_env(
         "2",
     ]
     env = kwargs.pop("env")
-    assert kwargs == {
-        "cwd": tmp_path,
-        "capture_output": True,
-        "text": True,
-        "stdin": subprocess.DEVNULL,
-        "timeout": 1800,
-        "check": False,
-    }
+    assert kwargs == {"cwd": tmp_path, "timeout": 1800, "suite": True}
     assert isinstance(env, dict)
     assert env["KEEP_ME"] == "yes"
     assert env["BOB_SKIP_MUTMUT_DOGFOOD"] == "1"
