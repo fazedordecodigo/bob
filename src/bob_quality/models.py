@@ -36,6 +36,8 @@ class SecretRow:
     def __post_init__(self) -> None:
         if self.end_line is None:
             object.__setattr__(self, "end_line", self.line)
+        elif self.end_line < self.line:
+            raise ValueError("secret end line")
 
     def target(self) -> str:
         return f"{SECRET_PREFIX}{self.rule_id}:{self.file}:{self.line}"
@@ -71,7 +73,7 @@ class SecretLedger:
         _require_sorted(self.outside_diff)
         _require_sorted(dropped)
         for row in rows:
-            if row.line < 1 or row.last_line() < row.line:
+            if row.line < 1:
                 raise ValueError("secret line")
 
 

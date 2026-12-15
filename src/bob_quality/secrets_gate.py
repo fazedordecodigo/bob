@@ -88,11 +88,14 @@ def secret_waiver_id(cwd: Path, out_dir: Path, target: str) -> str:
 
     The report shows only `secret:<rule>:<file>:<line>`, so a reader without the
     file cannot check a guessed credential against it. A file written after the
-    report may hold other text than the reviewed row, so it is refused.
+    report may hold other text than the reviewed row, so it is refused. A secret
+    target missing from the JSON report has no lines to hash, so it is refused too.
     """
     wanted = target.strip()
     report = out_dir / "report.json"
     row = _saved_secret(report, wanted)
+    if row is None and wanted.startswith(SECRET_PREFIX):
+        raise WaiverError(msg("waiver.secret_not_reported", target=wanted))
     if row is None:
         return target
     file, start, end = row

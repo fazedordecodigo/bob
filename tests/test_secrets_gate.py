@@ -190,6 +190,15 @@ def test_secret_ledger_rejects_unsorted_rows() -> None:
         )
 
 
+@pytest.mark.parametrize("end_line", [0, 11])
+def test_secret_row_rejects_an_end_line_before_its_line(end_line: int) -> None:
+    with pytest.raises(ValueError, match="^secret end line$"):
+        SecretRow("src/a.py", 12, "aws-access-token", _DIGEST, end_line)
+
+    assert SecretRow("src/a.py", 12, "aws-access-token", _DIGEST, 12).last_line() == 12
+    assert SecretRow("src/a.py", 12, "aws-access-token", _DIGEST, 14).last_line() == 14
+
+
 def test_load_config_accepts_an_empty_secrets_mapping(tmp_path: Path) -> None:
     assert load_config(None, tmp_path) == Config()
     for text in ("secrets: {}\n", "secrets:\n", "secrets: null\n"):
@@ -709,20 +718,28 @@ def test_secret_waiver_id_refuses_a_file_written_after_the_report(tmp_path: Path
         },
     ],
 )
-def test_secret_waiver_id_keeps_a_target_the_report_does_not_list(
+def test_secret_waiver_id_refuses_a_target_the_report_does_not_list(
     tmp_path: Path, payload: object
 ) -> None:
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "app.py").write_text("a = 1\ntoken = 'x'\nb = 2\n")
     out = _saved(tmp_path, payload)
 
-    assert secret_waiver_id(tmp_path, out, "secret:x:src/app.py:2") == "secret:x:src/app.py:2"
+    with pytest.raises(WaiverError) as raised:
+        secret_waiver_id(tmp_path, out, " secret:x:src/app.py:2 ")
+
+    assert render(reason(raised.value), "en") == (
+        "secret:x:src/app.py:2 is not in .bob/report.json: run bob check with JSON output in this directory"
+    )
+    assert secret_waiver_id(tmp_path, out, " coverage:src/app.py ") == " coverage:src/app.py "
 
 
-def test_secret_waiver_id_keeps_the_target_without_a_readable_report(tmp_path: Path) -> None:
+def test_secret_waiver_id_refuses_a_secret_target_without_a_readable_report(tmp_path: Path) -> None:
     out = tmp_path / ".bob"
     out.mkdir()
     (out / "report.json").write_bytes(b"\xff{")
 
-    assert secret_waiver_id(tmp_path, out, "secret:x:src/app.py:2") == "secret:x:src/app.py:2"
-    assert secret_waiver_id(tmp_path, tmp_path / "none", "secret:x:a:1") == "secret:x:a:1"
+    for folder in (out, tmp_path / "none"):
+        with pytest.raises(WaiverError):
+            secret_waiver_id(tmp_path, folder, "secret:x:src/app.py:2")
+    assert secret_waiver_id(tmp_path, tmp_path / "none", "sast:bandit:B101") == "sast:bandit:B101"
