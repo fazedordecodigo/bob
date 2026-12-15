@@ -709,7 +709,7 @@ def test_mutation_lines_puts_the_base_after_end_of_options(
         calls.append(args)
         raise GitError("stop")
 
-    monkeypatch.setattr(mutation_scope, "_git", spy_git)
+    monkeypatch.setattr(mutation_scope, "git_text", spy_git)
     lines = {"src/app/flow.py": {2}}
 
     assert mutation_scope.mutation_lines(tmp_path, "main", lines, ()) == lines

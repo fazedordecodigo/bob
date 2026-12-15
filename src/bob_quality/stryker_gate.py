@@ -26,7 +26,7 @@ from bob_quality.npm_tools import (
     user_vitest_config,
 )
 from bob_quality.probe import relative_path
-from bob_quality.tools import ToolError, clean_env, output_tail, run_lizard_csv
+from bob_quality.tools import ToolError, output_tail, run_lizard_csv, run_suite, suite_env
 from bob_quality.waivers import Waiver, apply_waivers, load_waivers
 
 INCREMENTAL_NAME = "stryker-incremental.json"
@@ -321,17 +321,9 @@ def _invoke(
     cwd: Path, report_path: Path, argv: list[str]
 ) -> subprocess.CompletedProcess[str]:
     report_path.unlink(missing_ok=True)
-    env = clean_env()
+    env = suite_env()
     _preload_vitest_hook(env)
-    return subprocess.run(
-        argv,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        stdin=subprocess.DEVNULL,
-        env=env,
-        timeout=_RUN_TIMEOUT_SECONDS,
-    )
+    return run_suite(argv, cwd, env, timeout=_RUN_TIMEOUT_SECONDS)
 
 
 def _preload_vitest_hook(env: dict[str, str]) -> None:

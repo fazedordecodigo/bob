@@ -9,7 +9,7 @@ from pathlib import Path
 
 from bob_quality.adapters.mutmut import suite_failed
 from bob_quality.messages import msg
-from bob_quality.tools import SuiteRun, ToolError, clean_env, output_tail
+from bob_quality.tools import SuiteRun, ToolError, output_tail, run_suite, suite_env
 
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+)")
 _SPINNER_CHAR = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -27,15 +27,11 @@ def pytest_exit_code(cwd: Path) -> SuiteRun:
     """Roda a suíte uma vez. Devolve o exit code e o fim da saída, sem transformar falha em erro."""
     env = _clean_env()
     try:
-        completed = subprocess.run(
+        completed = run_suite(
             [sys.executable, "-m", "pytest", "-q"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            env=env,
+            cwd,
+            env,
             timeout=_BASELINE_TIMEOUT_SECONDS,
-            check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise ToolError(msg("mutmut.baseline_timeout", seconds=_BASELINE_TIMEOUT_SECONDS)) from exc
@@ -68,22 +64,13 @@ def mutmut_show(cwd: Path, mutant_id: str) -> str:
 def _clean_env() -> dict[str, str]:
     # A suíte deste repo inclui um teste que dispara o mutmut. Sem esta marca,
     # a baseline e a coleta reentram nele.
-    return clean_env(drop={"MUTANT_UNDER_TEST"}, extra={"BOB_SKIP_MUTMUT_DOGFOOD": "1"})
+    return suite_env(extra={"BOB_SKIP_MUTMUT_DOGFOOD": "1"})
 
 
 def _invoke(args: list[str], cwd: Path | None, timeout: int = _QUERY_TIMEOUT_SECONDS) -> str:
     env = _clean_env()
     try:
-        completed = subprocess.run(
-            args,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            env=env,
-            timeout=timeout,
-            check=False,
-        )
+        completed = run_suite(args, cwd, env, timeout=timeout)
     except FileNotFoundError as exc:
         raise ToolError(msg("tool.missing", tool=args[0])) from exc
     except subprocess.TimeoutExpired as exc:

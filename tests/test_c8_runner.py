@@ -12,7 +12,7 @@ import pytest
 from bob_quality.adapters.istanbul import parse_coverage_final
 from bob_quality.npm_tools import _coverage_report_exists, run_vitest_under_c8, vitest_run_under_c8
 from bob_quality.tools import SuiteRun, ToolError
-from helpers import in_both
+from helpers import in_both, suite_runner
 
 FIXTURE_TS = Path(__file__).parent / "fixtures" / "ts_app"
 _EXCLUDE = ["tests", "node_modules", "dist"]
@@ -298,7 +298,7 @@ def test_failed_vitest_returns_its_code_and_the_output_tail(
         (reports / "coverage-final.json").write_text("{}")
         return subprocess.CompletedProcess(args, 1, stdout="Tests 1 failed\n", stderr="FAIL a.test.ts\n")
 
-    monkeypatch.setattr("bob_quality.npm_tools.subprocess.run", fake_run)
+    monkeypatch.setattr("bob_quality.npm_tools.run_suite", suite_runner(fake_run))
 
     run = vitest_run_under_c8(FIXTURE_TS, ["src"], reports, _EXCLUDE)
 
@@ -308,10 +308,10 @@ def test_failed_vitest_returns_its_code_and_the_output_tail(
 def test_c8_failure_without_output_uses_the_fallback_message(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_run(args: list[str], *_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args, 1, stdout="", stderr="")
 
-    monkeypatch.setattr("bob_quality.npm_tools.subprocess.run", fake_run)
+    monkeypatch.setattr("bob_quality.npm_tools.run_suite", fake_run)
 
     with pytest.raises(ToolError) as caught:
         run_vitest_under_c8(FIXTURE_TS, ["src"], tmp_path / "coverage", _EXCLUDE)
@@ -319,10 +319,8 @@ def test_c8_failure_without_output_uses_the_fallback_message(
     assert in_both(caught.value) == ("c8/vitest failed", "c8/vitest falhou")
 
 
-def _assert_captured_pinned_call(args: list[str], kwargs: dict[str, object]) -> None:
-    assert kwargs.get("capture_output") is True
-    assert kwargs.get("text") is True
-    assert kwargs.get("stdin") is subprocess.DEVNULL
+def _assert_captured_pinned_call(args: list[str], env: dict[str, str]) -> None:
+    assert "GITHUB_ENV" not in env
     prefix = Path(args[args.index("--prefix") + 1])
     package = json.loads((prefix / "package.json").read_text())
     assert package["name"] == "bob-quality-tools"
@@ -333,11 +331,14 @@ def _assert_captured_pinned_call(args: list[str], kwargs: dict[str, object]) -> 
 def test_c8_failure_without_a_coverage_file_reports_stderr(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        _assert_captured_pinned_call(args, kwargs)
+    def fake_run(
+        args: list[str], _cwd: Path, env: dict[str, str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        _assert_captured_pinned_call(args, env)
         return subprocess.CompletedProcess(args, 1, stdout="", stderr="C8_STDERR_UNIQUE")
 
-    monkeypatch.setattr("bob_quality.npm_tools.subprocess.run", fake_run)
+    monkeypatch.setenv("GITHUB_ENV", "/tmp/github-env")
+    monkeypatch.setattr("bob_quality.npm_tools.run_suite", fake_run)
 
     with pytest.raises(ToolError) as caught:
         run_vitest_under_c8(FIXTURE_TS, ["src"], tmp_path / "coverage", _EXCLUDE)
@@ -348,11 +349,14 @@ def test_c8_failure_without_a_coverage_file_reports_stderr(
 def test_c8_failure_without_stderr_reports_stdout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        _assert_captured_pinned_call(args, kwargs)
+    def fake_run(
+        args: list[str], _cwd: Path, env: dict[str, str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        _assert_captured_pinned_call(args, env)
         return subprocess.CompletedProcess(args, 1, stdout="C8_STDOUT_UNIQUE", stderr="")
 
-    monkeypatch.setattr("bob_quality.npm_tools.subprocess.run", fake_run)
+    monkeypatch.setenv("GITHUB_ENV", "/tmp/github-env")
+    monkeypatch.setattr("bob_quality.npm_tools.run_suite", fake_run)
 
     with pytest.raises(ToolError) as caught:
         run_vitest_under_c8(FIXTURE_TS, ["src"], tmp_path / "coverage", _EXCLUDE)
