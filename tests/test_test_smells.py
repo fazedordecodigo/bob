@@ -94,6 +94,21 @@ def test_fold_joins_every_broken_detail() -> None:
     assert rows == ()
 
 
+def test_fold_warns_when_no_changed_python_test_parses_beside_a_clean_typescript() -> None:
+    skipped = (smells.SkippedTest("tests/test_a.py", "syntax_error"),)
+    unparsed = msg("test_smells.python_unparsed", count=1, files="tests/test_a.py (syntax_error)")
+
+    result, rows = smells.fold_outcomes(
+        (
+            smells.LanguageBroken("python", unparsed, skipped=skipped),
+            smells.LanguageMeasured("typescript", ()),
+        )
+    )
+
+    assert result == models.GateResult("test_smells", "warn", unparsed)
+    assert rows == ()
+
+
 def test_fold_keeps_the_measured_status_when_a_sibling_breaks() -> None:
     detail = msg("dry.node_missing")
 
@@ -268,6 +283,7 @@ def test_a_non_utf8_test_file_alone_breaks_python(tmp_path: Path) -> None:
     assert smells.measure_python(tmp_path, {"test_gap.py": {1, 2}}) == smells.LanguageBroken(
         "python",
         msg("test_smells.python_unparsed", count=1, files="test_gap.py (unreadable)"),
+        skipped=(smells.SkippedTest("test_gap.py", "unreadable"),),
     )
 
 
@@ -277,6 +293,7 @@ def test_a_syntax_error_alone_breaks_python(tmp_path: Path) -> None:
     assert smells.measure_python(tmp_path, {"test_gap.py": {1}}) == smells.LanguageBroken(
         "python",
         msg("test_smells.python_unparsed", count=1, files="test_gap.py (syntax_error)"),
+        skipped=(smells.SkippedTest("test_gap.py", "syntax_error"),),
     )
 
 

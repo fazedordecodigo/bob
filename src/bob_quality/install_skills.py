@@ -16,9 +16,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-try:
+if __package__:
     from bob_quality.messages import LANGUAGES, Language, Text, msg, reason, render
-except ImportError:  # script direto do clone: sys.path[0] é esta pasta
+else:  # script direto do clone: sys.path[0] é esta pasta, mesmo com outro bob instalado
     from messages import LANGUAGES, Language, Text, msg, reason, render  # type: ignore[no-redef]
 
 # Pasta de skills, relativa ao projeto, que cada alvo lê. `.agents/skills` é lida
