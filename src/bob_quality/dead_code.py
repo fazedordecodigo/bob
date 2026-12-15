@@ -27,6 +27,8 @@ from bob_quality.waivers import Waiver, load_waivers
 
 DeadStatus = Literal["passed", "warn", "not_run"]
 
+_STDERR_LIMIT = 300
+
 
 @dataclass(frozen=True)
 class MeasuredPython:
@@ -184,8 +186,16 @@ def _vulture_half(
     if completed.returncode == 0 and completed.stdout.strip() == "":
         return MeasuredPython((), version)
     if completed.returncode != 3:
-        return Dark(msg("dead.unreadable", tool="vulture"))
+        return Dark(_tool_exit("vulture", completed))
     return _parsed_vulture(completed.stdout, cwd, version)
+
+
+def _tool_exit(tool: str, completed: subprocess.CompletedProcess[str]) -> Text:
+    detail = f"exit {completed.returncode}"
+    lines = (completed.stderr or "").strip().splitlines()
+    if lines:
+        detail = f"{detail}: {lines[0].strip()[:_STDERR_LIMIT]}"
+    return msg("tool.detail", tool=tool, detail=detail)
 
 
 def _parsed_vulture(stdout: str, cwd: Path, version: str) -> MeasuredPython | Dark:
@@ -212,7 +222,7 @@ def _knip_half(
     completed: subprocess.CompletedProcess[str], cwd: Path, prefix: Path
 ) -> MeasuredTypeScript | Dark:
     if completed.returncode not in {0, 1} or completed.stdout.strip() == "":
-        return Dark(msg("dead.unreadable", tool="knip"))
+        return Dark(_tool_exit("knip", completed))
     parsed = _parsed_knip(completed.stdout, cwd)
     if isinstance(parsed, Dark):
         return parsed

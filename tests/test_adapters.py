@@ -6,6 +6,7 @@ from pathlib import Path
 from bob_quality.adapters.coverage import parse_coverage_json
 from bob_quality.adapters.jscpd import parse_jscpd_json
 from bob_quality.adapters.lizard import parse_lizard_csv
+from bob_quality.adapters.paths import resolved_repo_relative
 from bob_quality.core import coverage_for, line_coverage, to_metric
 from bob_quality.crap import calculate_crap
 from bob_quality.models import Clone, CyclomaticFunction, FileCoverage
@@ -99,3 +100,14 @@ def test_jscpd_adapter_reads_similarity_and_drops_a_kind_that_is_not_text() -> N
     clones = parse_jscpd_json(json.dumps({"duplicates": [duplicate]}))
 
     assert clones == [Clone("a.py", 1, 4, "b.py", 5, 8, 4, 30, similarity=0.75, kind="")]
+
+
+def test_resolved_repo_relative_keeps_only_paths_inside_the_repo(tmp_path: Path) -> None:
+    inside = tmp_path / "pkg" / "mod.py"
+
+    assert resolved_repo_relative(tmp_path, "./pkg/mod.py") == "pkg/mod.py"
+    assert resolved_repo_relative(tmp_path, str(inside)) == "pkg/mod.py"
+    assert resolved_repo_relative(tmp_path, "pkg/../mod.py") == "mod.py"
+    assert resolved_repo_relative(tmp_path, "../outside.py") is None
+    assert resolved_repo_relative(tmp_path, "./") is None
+    assert resolved_repo_relative(tmp_path, "") is None

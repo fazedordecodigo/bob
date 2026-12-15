@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Literal, Mapping, Sequence
 
 from bob_quality.adapters.eslint_tests import EslintHit, EslintParseError, parse_eslint_json
+from bob_quality.adapters.paths import resolved_repo_relative
 from bob_quality.config import Config, SourceLanguage
 from bob_quality.messages import Text, msg
 from bob_quality.models import GateResult, TestSmell
@@ -390,7 +391,7 @@ def _smell_on_diff(
     diff_lines: Mapping[str, set[int]],
     hit: EslintHit,
 ) -> TestSmell | None:
-    relative = _repo_relative(cwd, hit.file)
+    relative = resolved_repo_relative(cwd, hit.file)
     if relative is None:
         return None
     changed = frozenset(diff_lines.get(relative, ()))
@@ -510,22 +511,6 @@ def _package_mentions_plugin(path: Path) -> bool:
         return False
     blob = json.dumps(loaded["eslintConfig"])
     return any(marker in blob for marker in _PLUGIN_MARKERS)
-
-
-def _repo_relative(cwd: Path, raw: str) -> str | None:
-    root = cwd.resolve()
-    path = Path(raw)
-    if path.is_absolute():
-        candidate = path
-    else:
-        candidate = root / path
-    try:
-        relative = candidate.resolve().relative_to(root)
-    except ValueError:
-        return None
-    if not relative.parts:
-        return None
-    return relative.as_posix()
 
 
 def _is_test_function(node: ast.AST) -> bool:

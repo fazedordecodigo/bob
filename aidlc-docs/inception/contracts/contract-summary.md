@@ -130,7 +130,7 @@ class StepResult:
 Step = Callable[[SetupContext], StepResult]
 STEPS: tuple[tuple[str, Step], ...]       # ordem abaixo
 ```
-- Um passo **não** imprime nada nem chama `sys.exit`. Exceção não tratada num passo é bug: vira `failed` com `error = "<passo>: erro interno (<tipo>). Abra uma issue."`.
+- Um passo **não** imprime nada nem chama `sys.exit`. Exceção não tratada num passo é bug: vira `failed` com `error = "<passo>: erro interno (<tipo>: <mensagem>). Abra uma issue."`, sem `: <mensagem>` quando a exceção não tem texto.
 - O `bob setup` para no primeiro `failed`, imprime o erro (CT1) e o resumo parcial, sai `4`.
 
 | Ordem | Id | Dona do passo | Faz |

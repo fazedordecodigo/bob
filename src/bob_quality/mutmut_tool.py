@@ -17,6 +17,11 @@ _SPINNER_LINE = re.compile(rf"^[{_SPINNER_CHAR}]\s")
 _TRACEBACK = "Traceback (most recent call last):\n"
 _EXCEPTION_LINE = re.compile(r"^\S.*", re.MULTILINE)
 
+_BASELINE_TIMEOUT_SECONDS = 900
+_QUERY_TIMEOUT_SECONDS = 180
+# A coleta de stats neste repo sozinha passa de 180s. O limite continua existindo.
+_RUN_TIMEOUT_SECONDS = 1800
+
 
 _BASELINE_TIMEOUT_SECONDS = 900
 
@@ -44,10 +49,6 @@ def mutmut_version() -> str:
     return match.group(1)
 
 
-# A coleta de stats neste repo sozinha passa de 180s. O limite continua existindo.
-_RUN_TIMEOUT_SECONDS = 1800
-
-
 def run_mutmut(cwd: Path, patterns: list[str], max_workers: int | None) -> None:
     args = [sys.executable, "-m", "mutmut", "run", *patterns]
     if max_workers is not None:
@@ -71,7 +72,7 @@ def _clean_env() -> dict[str, str]:
     return env
 
 
-def _invoke(args: list[str], cwd: Path | None, timeout: int = 180) -> str:
+def _invoke(args: list[str], cwd: Path | None, timeout: int = _QUERY_TIMEOUT_SECONDS) -> str:
     env = _clean_env()
     try:
         completed = run_suite(args, cwd, env, timeout=timeout)

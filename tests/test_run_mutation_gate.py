@@ -17,7 +17,7 @@ from bob_quality.messages import msg, render
 from bob_quality.models import GateResult
 from bob_quality.mutate import CACHE_NAME, run_mutation_gate
 from bob_quality.tools import ToolError
-from helpers import commit_on_branch, commit_on_main, init_python_repo
+from helpers import commit_on_branch, commit_on_main, in_both, init_python_repo
 
 FIXTURE = Path(__file__).parent / "fixtures" / "python_app"
 CLASSIFY = (FIXTURE / "cases" / "survive_classify.py").read_text()
@@ -448,6 +448,49 @@ def test_a_mutmut_failure_keeps_versions_and_waivers(
     assert [row["id"] for row in outcome.waivers] == [WAIVER["id"]]
 
 
+def test_a_missing_mutmut_exits_4_without_versions(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> str:
+        raise ToolError("mutmut not found")
+
+    monkeypatch.setattr(mutate, "mutmut_version", broken)
+
+    outcome = _gate(repo)
+
+    assert outcome.exit_code == 4
+    assert outcome.result.name == "mutate"
+    assert outcome.result.status == "not_run"
+    assert in_both(outcome.result.reason) == (
+        "missing tool: mutmut not found",
+        "ferramenta ausente: mutmut not found",
+    )
+    assert outcome.versions == {}
+    assert outcome.waivers == []
+    assert outcome.survivors == []
+    assert outcome.summary == {"remutated": [], "reused": []}
+
+
+def test_invalid_waivers_exit_4_and_keep_the_mutmut_version(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / ".bob" / "waivers.yaml").write_text("waivers: 1\n")
+
+    outcome = _gate(repo)
+
+    assert outcome.exit_code == 4
+    assert outcome.result.name == "mutate"
+    assert outcome.result.status == "not_run"
+    assert in_both(outcome.result.reason) == (
+        ".bob/waivers.yaml: waivers must be a list",
+        ".bob/waivers.yaml: waivers deve ser uma lista",
+    )
+    assert outcome.versions == VERSIONS
+    assert outcome.waivers == []
+    assert outcome.survivors == []
+    assert outcome.summary == {"remutated": [], "reused": []}
+
+
 def test_a_waived_function_that_no_longer_exists_leaves_the_cache(
     repo: Path, runs: list[tuple[Path, list[str], int | None]]
 ) -> None:
@@ -551,3 +594,42 @@ def test_a_lizard_failure_keeps_versions_and_waivers(
     assert outcome.versions == VERSIONS
     assert outcome.waivers == [WAIVER]
     assert runs == []
+
+
+def test_a_failed_show_is_counted_in_the_reason(
+    repo: Path, runs: list[tuple[Path, list[str], int | None]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_show(_cwd: Path, mutant_id: str) -> str:
+        raise ToolError(f"mutmut show {mutant_id} failed")
+
+    monkeypatch.setattr(mutate, "mutmut_show", broken_show)
+
+    outcome = _gate(repo)
+
+    assert outcome.exit_code == 3
+    assert outcome.result.status == "failed"
+    first = "app.weak.x_classify__mutmut_1"
+    assert in_both(outcome.result.reason or "") == (
+        "survivor without waiver: classify@:0; "
+        f"mutmut show failed for 1 mutant (first: {first}); file, line and operator unavailable",
+        "sobrevivente sem waiver: classify@:0; "
+        f"mutmut show falhou para 1 mutante (primeiro: {first}); "
+        "arquivo, linha e operador indisponíveis",
+    )
+    assert outcome.notes == (msg("mutate.show_failed_one", count=1, first=first),)
+    assert [(row["file"], row["line"], row["operator"]) for row in outcome.survivors] == [
+        ("", 0, "")
+    ]
+
+
+def test_a_failed_show_on_a_passing_run_keeps_the_note() -> None:
+    from bob_quality.models import Mutant
+
+    killed = Mutant("app.weak.x_classify__mutmut_2", "classify", "src/app/weak.py", 2, "", "killed")
+
+    outcome = mutate.finish_outcome([killed], {}, [], [], VERSIONS, [], ["app.weak.x_classify__mutmut_1"])
+
+    note = msg("mutate.show_failed_one", count=1, first="app.weak.x_classify__mutmut_1")
+    assert outcome.exit_code == 0
+    assert outcome.result == GateResult("mutate", "passed", note)
+    assert outcome.notes == (note,)

@@ -10,6 +10,19 @@ When the action finds no `bob-mutation-cache` to restore, `restore_cache.py` pri
 
 Quando a action não encontra `bob-mutation-cache` para restaurar, o `restore_cache.py` imprime uma linha com o motivo, como `cache de mutação: miss (nenhum artefato elegível entre 5; expirado: 1, fork: 1, branch: 3)` ou `cache de mutação: miss (artefato 42 sem mutation-cache.json/stryker-incremental.json)`. O exit continua `0`, e a linha não traz token nem URL.
 
+When `mutmut show` fails for a surviving or timed-out mutant, the mutate gate reason now says how many shows failed and names the first mutant; that mutant's file, line and operator are unavailable. A measured Python file that is not UTF-8 is named in the error.
+
+Quando o `mutmut show` falha para um mutante sobrevivente ou com timeout, o motivo do gate mutate agora diz quantos shows falharam e cita o primeiro mutante; o arquivo, a linha e o operador desse mutante ficam indisponíveis. Um arquivo Python medido que não é UTF-8 é citado no erro.
+
+When Semgrep or Bandit exits with an unexpected code, the `security` gate reason now carries the
+scanner's first JSON error, or the last stderr line, after the code (`semgrep: exit 7: Invalid YAML
+file .semgrep/rules.yml: ...`). The scan root is stripped and the text is capped at 400 characters.
+
+Quando o Semgrep ou o Bandit saem com um código inesperado, o motivo do gate `security` agora traz,
+depois do código, o primeiro erro do JSON do scanner ou a última linha do stderr
+(`semgrep: exit 7: Invalid YAML file .semgrep/rules.yml: ...`). A raiz do scan sai do texto, que
+fica limitado a 400 caracteres.
+
 The GitHub Action restores the `bob-mutation-cache` artifact only from `push` runs on the pull request's base branch, never from a `pull_request` run, and refuses a cache file above 32 MiB. `propagate_exit.sh` reads the fixed path `.bob/exit-code` and exits `4` for anything other than `0` to `4`, so `256` no longer turns into a green check. The suite that `bob` runs for coverage and mutation no longer sees `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, or `GITHUB_STEP_SUMMARY`, and runs in its own process group, which `bob` kills when the suite ends.
 
 A GitHub Action só restaura o artefato `bob-mutation-cache` de execuções de `push` na branch base do pull request, nunca de uma execução de `pull_request`, e recusa um arquivo de cache acima de 32 MiB. O `propagate_exit.sh` lê o caminho fixo `.bob/exit-code` e sai com `4` para qualquer valor fora de `0` a `4`, então `256` não vira mais um check verde. A suíte que o `bob` roda para cobertura e mutação não vê mais `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE` nem `GITHUB_STEP_SUMMARY`, e roda num grupo de processos próprio, que o `bob` mata quando a suíte termina.

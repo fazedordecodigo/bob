@@ -85,7 +85,7 @@ def base_url(env: Mapping[str, str] = os.environ) -> str:
     if value == "":
         return DEFAULT_BASE_URL
     trimmed = value[:-1] if value.endswith("/") else value
-    if _allowed(trimmed):
+    if url_allowed(trimmed):
         return trimmed
     raise GitleaksError(msg("gitleaks.url_not_allowed", value=trimmed))
 
@@ -135,7 +135,8 @@ def ensure_gitleaks(home: BobHome) -> Path:
         return _install(home, binary.read_bytes())
 
 
-def _allowed(value: str) -> bool:
+def url_allowed(value: str) -> bool:
+    """https, ou http só em 127.0.0.1 e localhost."""
     return _ALLOWED_URL.fullmatch(value) is not None
 
 
@@ -143,12 +144,14 @@ def _client_error(exc: BaseException) -> bool:
     return isinstance(exc, urllib.error.HTTPError) and exc.code < 500
 
 
-def _read_url(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=_TIMEOUT_S) as response:
+def _read_url(url: str, headers: Mapping[str, str]) -> bytes:
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as response:
         return response.read()
 
 
-def _status(exc: BaseException) -> str:
+def status(exc: BaseException) -> str:
+    """`HTTP <código>`, senão o nome do tipo do `reason` ou da exceção."""
     if isinstance(exc, urllib.error.HTTPError):
         return f"HTTP {exc.code}"
     if isinstance(exc, urllib.error.URLError):
@@ -157,13 +160,14 @@ def _status(exc: BaseException) -> str:
 
 
 def _failure(url: str, exc: BaseException) -> GitleaksError:
-    return GitleaksError(msg("gitleaks.download", url=url, status=_status(exc)))
+    return GitleaksError(msg("gitleaks.download", url=url, status=status(exc)))
 
 
-def _fetch(url: str) -> bytes | BaseException:
+def fetch(url: str, headers: Mapping[str, str]) -> bytes | BaseException:
+    """Bytes da URL ou o último erro; repete só erro de rede, timeout ou 5xx."""
     for attempt in range(_ATTEMPTS):
         try:
-            return _read_url(url)
+            return _read_url(url, headers)
         except _RETRYABLE as exc:
             failure = exc
         if _client_error(failure) or attempt + 1 == _ATTEMPTS:
@@ -172,7 +176,7 @@ def _fetch(url: str) -> bytes | BaseException:
 
 
 def _download(url: str) -> bytes:
-    fetched = _fetch(url)
+    fetched = fetch(url, {})
     if isinstance(fetched, bytes):
         return fetched
     raise _failure(url, fetched) from fetched

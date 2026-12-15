@@ -255,6 +255,19 @@ def test_waive_rejects_a_reason_that_is_missing_blank_or_multiline(tmp_path: Pat
     assert not (repo / ".bob" / "waivers.yaml").exists()
 
 
+def test_waive_reports_a_corrupt_mutation_cache_instead_of_an_unknown_target(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    (repo / ".bob").mkdir()
+    (repo / ".bob" / "mutation-cache.json").write_text("{not json")
+
+    result = run_bob(repo, "waive", "src/app/gauge.py::classify", "--reason", "uma linha")
+
+    assert result.returncode == 4
+    assert result.stderr.startswith("invalid mutation cache: mutation-cache.json: ")
+    assert "no survivor matches" not in result.stderr
+    assert not (repo / ".bob" / "waivers.yaml").exists()
+
+
 def _survivors(repo: Path) -> list[dict[str, object]]:
     return json.loads((repo / ".bob" / "report.json").read_text())["survivors"]
 

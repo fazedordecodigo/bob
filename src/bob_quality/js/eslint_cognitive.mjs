@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const require = createRequire(import.meta.url);
 const MESSAGE =
@@ -342,7 +343,12 @@ async function main() {
       },
     ],
   });
-  const results = await eslint.lintFiles(files);
+  const targets = await changedTargets(eslint, input.cwd, input.files ?? []);
+  if (targets.length === 0) {
+    process.stdout.write("[]\n");
+    return;
+  }
+  const results = await eslint.lintFiles(targets);
   const fatal = results.filter(isFatal);
   if (results.length > 0 && fatal.length === results.length) {
     throw new Error("every file failed to parse");
@@ -353,6 +359,19 @@ async function main() {
     input.limit,
   );
   process.stdout.write(`${JSON.stringify(rows)}\n`);
+}
+
+// Lint only the diff's files that the include globs would have matched.
+async function changedTargets(eslint, cwd, changed) {
+  const targets = [];
+  for (const file of changed) {
+    if (!existsSync(resolve(cwd, file))) continue;
+    // ESLint has a default config for any .js, so only our own block counts.
+    const config = await eslint.calculateConfigForFile(file);
+    if (config?.rules?.["sonarjs/cognitive-complexity"] === undefined) continue;
+    targets.push(file);
+  }
+  return targets;
 }
 
 function readStdin() {
