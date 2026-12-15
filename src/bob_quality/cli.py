@@ -15,6 +15,7 @@ from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.messages import DEFAULT_LANGUAGE, Language, reason, render, t
 from bob_quality.mutate import since_last_run, untested_targets, waivable_targets
 from bob_quality.report import write_saved_markdown
+from bob_quality.secrets_gate import secret_waiver_id
 from bob_quality.setup_cmd import run_setup
 from bob_quality.update import run_update, version_lines
 from bob_quality.waivers import WaiverError, add_waiver, reject_waiver_syntax
@@ -334,7 +335,7 @@ def _waive_command(cwd: Path, args: argparse.Namespace, lang: Language) -> int:
         out = cwd / ".bob"
         add_waiver(
             cwd,
-            args.target,
+            secret_waiver_id(cwd, out, args.target),
             args.reason,
             waivable_targets(out),
             untested_targets(out),

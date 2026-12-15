@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
@@ -12,9 +13,10 @@ from jsonschema.exceptions import ValidationError
 
 from bob_quality.config import Config, ConfigError, load_config
 from bob_quality.messages import msg, reason, render
-from bob_quality.models import GateResult, Report, SecretLedger, SecretRow
+from bob_quality.models import GateResult, Report, SecretLedger, SecretRow, WaivedSecret
 from bob_quality.report import to_json, to_markdown
-from bob_quality.secrets_gate import judge_secrets
+from bob_quality.secrets_gate import judge_secrets, secret_digest, secret_waiver_id
+from bob_quality.waivers import WaiverError
 from helpers import commit_on_branch, in_both, init_python_repo, run_bob
 
 SCHEMA = json.loads(
@@ -24,15 +26,17 @@ _SENTINEL = "super-secret-value"
 _PATH_SENTINEL = "path-only-sentinel"
 _FAKE_KEY = "AKIABOBFAKEKEY2W3X4Y"
 
+_DIGEST = "0123456789ab"
+
 
 def test_judge_secrets_blocks_only_the_changed_unwaived_line() -> None:
     judgment = judge_secrets(
         (
-            SecretRow("src/old.py", 2, "generic-api-key"),
-            SecretRow("src/app.py", 12, "aws-access-token"),
+            SecretRow("src/old.py", 2, "generic-api-key", _DIGEST),
+            SecretRow("src/app.py", 12, "aws-access-token", _DIGEST),
         ),
         {"src/app.py": {12}},
-        frozenset(),
+        {},
     )
 
     assert judgment.exit_code == 1
@@ -42,15 +46,15 @@ def test_judge_secrets_blocks_only_the_changed_unwaived_line() -> None:
         "1 new secret in the diff; 1 secret outside the diff",
         "1 segredo novo no diff; 1 segredo fora do diff",
     )
-    assert judgment.ledger.blocking == (SecretRow("src/app.py", 12, "aws-access-token"),)
-    assert judgment.ledger.outside_diff == (SecretRow("src/old.py", 2, "generic-api-key"),)
+    assert judgment.ledger.blocking == (SecretRow("src/app.py", 12, "aws-access-token", _DIGEST),)
+    assert judgment.ledger.outside_diff == (SecretRow("src/old.py", 2, "generic-api-key", _DIGEST),)
 
 
 def test_judge_secrets_keeps_an_outside_row_without_failing() -> None:
     judgment = judge_secrets(
-        (SecretRow("src/old.py", 2, "generic-api-key"),),
+        (SecretRow("src/old.py", 2, "generic-api-key", _DIGEST),),
         {"src/app.py": {12}},
-        frozenset(),
+        {},
     )
 
     assert judgment.exit_code == 0
@@ -61,23 +65,23 @@ def test_judge_secrets_keeps_an_outside_row_without_failing() -> None:
         "1 segredo fora do diff",
     )
     assert judgment.ledger.blocking == ()
-    assert judgment.ledger.outside_diff == (SecretRow("src/old.py", 2, "generic-api-key"),)
+    assert judgment.ledger.outside_diff == (SecretRow("src/old.py", 2, "generic-api-key", _DIGEST),)
 
 
 def test_judge_secrets_drops_only_a_whole_secret_waiver_id() -> None:
-    row = SecretRow("src/app.py", 12, "aws-access-token")
+    row = SecretRow("src/app.py", 12, "aws-access-token", _DIGEST)
     diff = {"src/app.py": {12}}
 
     waived = judge_secrets(
         (row,),
         diff,
-        frozenset({"secret:aws-access-token:src/app.py:12"}),
+        {"secret:aws-access-token:src/app.py:12:0123456789ab": "fixture key"},
     )
-    mutant = judge_secrets((row,), diff, frozenset({"app.billing.x_charge__mutmut_2"}))
+    mutant = judge_secrets((row,), diff, {"app.billing.x_charge__mutmut_2": "x"})
     sast = judge_secrets(
         (row,),
         diff,
-        frozenset({"sast:bandit:hardcoded-password:src/app.py:12"}),
+        {"sast:bandit:hardcoded-password:src/app.py:12": "x"},
     )
 
     assert waived.exit_code == 0
@@ -85,6 +89,7 @@ def test_judge_secrets_drops_only_a_whole_secret_waiver_id() -> None:
     assert waived.result.reason is None
     assert waived.ledger.blocking == ()
     assert waived.ledger.outside_diff == ()
+    assert waived.ledger.waived == (WaivedSecret(row, "fixture key", True),)
     assert mutant.exit_code == 1
     assert mutant.result.status == "failed"
     assert mutant.ledger.blocking == (row,)
@@ -93,14 +98,60 @@ def test_judge_secrets_drops_only_a_whole_secret_waiver_id() -> None:
     assert sast.ledger.blocking == (row,)
 
 
+@pytest.mark.parametrize(
+    "waiver_id",
+    [
+        "secret:aws-access-token:src/app.py:12",
+        "secret:aws-access-token:src/app.py:12:ba9876543210",
+    ],
+    ids=["no digest", "other content"],
+)
+def test_judge_secrets_blocks_new_content_under_an_old_waiver(waiver_id: str) -> None:
+    row = SecretRow("src/app.py", 12, "aws-access-token", _DIGEST)
+
+    judgment = judge_secrets((row,), {"src/app.py": {12}}, {waiver_id: "placeholder"})
+
+    assert judgment.exit_code == 1
+    assert judgment.result.status == "failed"
+    assert judgment.ledger.blocking == (row,)
+    assert judgment.ledger.waived == ()
+
+
+def test_judge_secrets_records_a_waived_row_outside_the_diff() -> None:
+    row = SecretRow("src/old.py", 2, "generic-api-key", _DIGEST)
+
+    judgment = judge_secrets((row,), {"src/app.py": {12}}, {row.waiver_id(): "old fixture"})
+
+    assert judgment.exit_code == 0
+    assert judgment.ledger.outside_diff == ()
+    assert judgment.ledger.waived == (WaivedSecret(row, "old fixture", False),)
+
+
+def test_secret_digest_follows_the_line_text() -> None:
+    content = b"a = 1\r\ntoken = 'x'\nb = 2\n"
+
+    first = secret_digest(content, 2, 2)
+
+    assert first is not None
+    assert len(first) == 12
+    assert secret_digest(content.replace(b"'x'", b"'y'"), 2, 2) != first
+    assert secret_digest(b"line\n" + content, 3, 3) == first
+    assert secret_digest(content, 1, 1) == secret_digest(b"a = 1\n", 1, 1)
+    assert secret_digest(content, 2, 3) != first
+    assert secret_digest(content, 2, 3) == hashlib.sha256(b"token = 'x'\nb = 2").hexdigest()[:12]
+    assert secret_digest(content, 0, 1) is None
+    assert secret_digest(content, 2, 1) is None
+    assert secret_digest(content, 5, 5) is None
+
+
 def test_judge_secrets_keeps_a_later_row_when_the_first_is_waived() -> None:
-    waived = SecretRow("src/app.py", 1, "aws-access-token")
-    later = SecretRow("src/app.py", 2, "aws-access-token")
+    waived = SecretRow("src/app.py", 1, "aws-access-token", _DIGEST)
+    later = SecretRow("src/app.py", 2, "aws-access-token", _DIGEST)
 
     judgment = judge_secrets(
         (waived, later),
         {"src/app.py": {1, 2}},
-        frozenset({waived.waiver_id()}),
+        {waived.waiver_id(): "fixture key"},
     )
 
     assert judgment.exit_code == 1
@@ -110,15 +161,15 @@ def test_judge_secrets_keeps_a_later_row_when_the_first_is_waived() -> None:
 
 def test_judge_secrets_counts_every_new_and_outside_row() -> None:
     blocking = (
-        SecretRow("src/a.py", 1, "aws-access-token"),
-        SecretRow("src/a.py", 2, "aws-access-token"),
+        SecretRow("src/a.py", 1, "aws-access-token", _DIGEST),
+        SecretRow("src/a.py", 2, "aws-access-token", _DIGEST),
     )
     outside = (
-        SecretRow("src/b.py", 1, "generic-api-key"),
-        SecretRow("src/b.py", 2, "generic-api-key"),
+        SecretRow("src/b.py", 1, "generic-api-key", _DIGEST),
+        SecretRow("src/b.py", 2, "generic-api-key", _DIGEST),
     )
 
-    judgment = judge_secrets((*blocking, *outside), {"src/a.py": {1, 2}}, frozenset())
+    judgment = judge_secrets((*blocking, *outside), {"src/a.py": {1, 2}}, {})
 
     assert judgment.exit_code == 1
     assert judgment.ledger.blocking == blocking
@@ -133,8 +184,8 @@ def test_secret_ledger_rejects_unsorted_rows() -> None:
     with pytest.raises(ValueError, match="^secret rows are unsorted$"):
         SecretLedger(
             blocking=(
-                SecretRow("src/b.py", 1, "aws-access-token"),
-                SecretRow("src/a.py", 1, "aws-access-token"),
+                SecretRow("src/b.py", 1, "aws-access-token", _DIGEST),
+                SecretRow("src/a.py", 1, "aws-access-token", _DIGEST),
             )
         )
 
@@ -203,8 +254,15 @@ def test_report_omits_the_secret_text(tmp_path: Path, monkeypatch: pytest.Monkey
     assert _PATH_SENTINEL not in report_md
     assert sorted(path.name for path in (repo / ".bob").iterdir()) == ["report.json", "report.md"]
     assert payload["secrets"] == [
-        {"file": "src/app/added.py", "line": 1, "rule_id": "aws-access-token"}
+        {
+            "file": "src/app/added.py",
+            "line": 1,
+            "end_line": 1,
+            "rule_id": "aws-access-token",
+            "waiver_id": _target("src/app/added.py"),
+        }
     ]
+    assert payload["secrets_waived"] == []
     assert payload["gates"] == [
         {"name": "secrets", "status": "failed", "reason": "1 new secret in the diff"}
     ]
@@ -214,11 +272,29 @@ def test_json_secrets_array_is_the_blocking_rows_only() -> None:
     payload = to_json(_secrets_report())
 
     assert payload["secrets"] == [
-        {"file": "src/app.py", "line": 12, "rule_id": "aws-access-token"}
+        {
+            "file": "src/app.py",
+            "line": 12,
+            "end_line": 12,
+            "rule_id": "aws-access-token",
+            "waiver_id": "secret:aws-access-token:src/app.py:12",
+        }
+    ]
+    assert payload["secrets_waived"] == [
+        {
+            "file": "src/app.py",
+            "line": 13,
+            "end_line": 13,
+            "rule_id": "aws-access-token",
+            "waiver_id": "secret:aws-access-token:src/app.py:13",
+            "in_diff": True,
+            "reason": "placeholder | test",
+        }
     ]
     keys = list(payload)
     assert keys[keys.index("mutation") + 1] == "secrets"
-    assert keys[keys.index("secrets") + 1] == "churn"
+    assert keys[keys.index("secrets") + 1] == "secrets_waived"
+    assert keys[keys.index("secrets_waived") + 1] == "churn"
     assert keys[keys.index("churn") + 1] == "reproduce"
     Draft202012Validator(SCHEMA).validate(payload)
     leaked = {
@@ -227,19 +303,43 @@ def test_json_secrets_array_is_the_blocking_rows_only() -> None:
             {
                 "file": "src/app.py",
                 "line": 12,
+                "end_line": 12,
                 "rule_id": "aws-access-token",
+                "waiver_id": "secret:aws-access-token:src/app.py:12",
                 "secret": _SENTINEL,
             }
         ],
     }
     zero = {
         **payload,
-        "secrets": [{"file": "src/app.py", "line": 0, "rule_id": "aws-access-token"}],
+        "secrets": [
+            {
+                "file": "src/app.py",
+                "line": 0,
+                "end_line": 0,
+                "rule_id": "aws-access-token",
+                "waiver_id": "secret:aws-access-token:src/app.py:0",
+            }
+        ],
+    }
+    digested = {
+        **payload,
+        "secrets": [
+            {
+                "file": "src/app.py",
+                "line": 12,
+                "end_line": 12,
+                "rule_id": "aws-access-token",
+                "waiver_id": "secret:aws-access-token:src/app.py:12:0123456789ab",
+            }
+        ],
     }
     with pytest.raises(ValidationError):
         Draft202012Validator(SCHEMA).validate(leaked)
     with pytest.raises(ValidationError):
         Draft202012Validator(SCHEMA).validate(zero)
+    with pytest.raises(ValidationError):
+        Draft202012Validator(SCHEMA).validate(digested)
 
 
 def test_markdown_puts_segredos_between_uncovered_mutants_and_reproduce() -> None:
@@ -253,8 +353,24 @@ def test_markdown_puts_segredos_between_uncovered_mutants_and_reproduce() -> Non
     assert uncovered < secrets < outside < old < reproduce
     assert "\n\n## Segredos\n\n| Alvo | Arquivo | Linha | Regra |\n|---|---|---:|---|\n" in markdown
     assert "\n\nFora do diff; não bloqueia.\n\n| Alvo | Arquivo | Linha | Regra |\n|---|---|---:|---|\n" in markdown
-    assert "| `secret:aws-access-token:src/app.py:12` | src/app.py | 12 | aws-access-token |" in markdown
-    assert "| `secret:generic-api-key:src/old.py:2` | src/old.py | 2 | generic-api-key |" in markdown
+    assert (
+        "| `secret:aws-access-token:src/app.py:12` | src/app.py | 12 | aws-access-token |"
+        in markdown
+    )
+    assert (
+        "| `secret:generic-api-key:src/old.py:2` | src/old.py | 2 | generic-api-key |"
+        in markdown
+    )
+    waived = markdown.index("Dispensados; não bloqueiam.")
+    assert old < waived < reproduce
+    assert (
+        "\n\nDispensados; não bloqueiam.\n\n"
+        "| Alvo | Arquivo | Linha | Regra | Diff | Waiver |\n|---|---|---:|---|---|---|\n"
+        "| `secret:aws-access-token:src/app.py:13` | src/app.py | 13 "
+        "| aws-access-token | linha alterada | placeholder \\| test |\n"
+    ) in markdown
+    english = to_markdown(_secrets_report(), "en")
+    assert "| aws-access-token | changed line | placeholder \\| test |" in english
 
     empty = to_markdown(_outside_only_report(), "en")
     assert "\n\n## Secrets\n\nNo new secret in the diff.\n" in empty
@@ -337,7 +453,15 @@ def test_a_directory_named_b_stays_in_the_file(
     payload = json.loads((repo / ".bob" / "report.json").read_text())
 
     assert result.returncode == 1
-    assert payload["secrets"] == [{"file": "b/added.py", "line": 1, "rule_id": "aws-access-token"}]
+    assert payload["secrets"] == [
+        {
+            "file": "b/added.py",
+            "line": 1,
+            "end_line": 1,
+            "rule_id": "aws-access-token",
+            "waiver_id": _target("b/added.py"),
+        }
+    ]
 
 
 def test_one_bad_include_discards_partial_rows(
@@ -384,7 +508,13 @@ def test_real_gitleaks_fails_a_new_synthetic_key_and_hides_it(tmp_path: Path, pa
     assert result.returncode == 1
     assert payload["tool_versions"]["gitleaks"] == "8.30.1"
     assert payload["secrets"] == [
-        {"file": "src/app/leak.py", "line": 1, "rule_id": "aws-access-token"}
+        {
+            "file": "src/app/leak.py",
+            "line": 1,
+            "end_line": 1,
+            "rule_id": "aws-access-token",
+            "waiver_id": _target("src/app/leak.py"),
+        }
     ]
     assert payload["gates"][0]["name"] == "secrets"
     assert payload["gates"][0]["status"] == "failed"
@@ -425,7 +555,7 @@ def _outside_only_report() -> Report:
         reproduce=report.reproduce,
         exit_code=0,
         mutation=report.mutation,
-        secrets=SecretLedger(outside_diff=(SecretRow("src/old.py", 2, "generic-api-key"),)),
+        secrets=SecretLedger(outside_diff=(SecretRow("src/old.py", 2, "generic-api-key", _DIGEST),)),
     )
 
 
@@ -443,10 +573,21 @@ def _secrets_report() -> Report:
         exit_code=1,
         mutation={"no_coverage": {"total": 0, "functions": []}},
         secrets=SecretLedger(
-            blocking=(SecretRow("src/app.py", 12, "aws-access-token"),),
-            outside_diff=(SecretRow("src/old.py", 2, "generic-api-key"),),
+            blocking=(SecretRow("src/app.py", 12, "aws-access-token", _DIGEST),),
+            outside_diff=(SecretRow("src/old.py", 2, "generic-api-key", _DIGEST),),
+            waived=(
+                WaivedSecret(
+                    SecretRow("src/app.py", 13, "aws-access-token", _DIGEST),
+                    "placeholder | test",
+                    True,
+                ),
+            ),
         ),
     )
+
+
+def _target(file: str) -> str:
+    return f"secret:aws-access-token:{file}:1"
 
 
 def _use_stub(
@@ -489,3 +630,99 @@ raise SystemExit(chosen["code"])
     path = bin_dir / "gitleaks"
     path.write_text(script)
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+
+def _saved(tmp_path: Path, payload: object) -> Path:
+    out = tmp_path / ".bob"
+    out.mkdir(exist_ok=True)
+    (out / "report.json").write_text(json.dumps(payload))
+    return out
+
+
+def test_secret_waiver_id_adds_the_digest_of_the_reported_lines(tmp_path: Path) -> None:
+    content = b"a = 1\ntoken = 'x'\nb = 2\nc = 3\n"
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_bytes(content)
+    row = {"file": "src/app.py", "line": 2, "rule_id": "aws-access-token"}
+    out = _saved(
+        tmp_path,
+        {
+            "secrets": [{**row, "end_line": 3, "waiver_id": "secret:aws-access-token:src/app.py:2"}],
+            "secrets_waived": [{**row, "line": 4, "waiver_id": "secret:aws-access-token:src/app.py:4"}],
+        },
+    )
+
+    blocking = secret_waiver_id(tmp_path, out, " secret:aws-access-token:src/app.py:2 ")
+    waived = secret_waiver_id(tmp_path, out, "secret:aws-access-token:src/app.py:4")
+
+    assert blocking == f"secret:aws-access-token:src/app.py:2:{secret_digest(content, 2, 3)}"
+    assert waived == f"secret:aws-access-token:src/app.py:4:{secret_digest(content, 4, 4)}"
+
+
+def test_secret_waiver_id_refuses_a_reported_row_it_cannot_read(tmp_path: Path) -> None:
+    target = "secret:aws-access-token:src/gone.py:2"
+    out = _saved(tmp_path, {"secrets": [{"file": "src/gone.py", "line": 2, "waiver_id": target}]})
+
+    with pytest.raises(WaiverError) as raised:
+        secret_waiver_id(tmp_path, out, target)
+
+    assert render(reason(raised.value), "en") == (
+        f"cannot read the lines of {target}: run bob check again"
+    )
+
+
+def test_secret_waiver_id_refuses_a_file_written_after_the_report(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    source = tmp_path / "src" / "app.py"
+    source.write_text("a = 1\ntoken = 'x'\n")
+    target = "secret:aws-access-token:src/app.py:2"
+    out = _saved(tmp_path, {"secrets": [{"file": "src/app.py", "line": 2, "waiver_id": target}]})
+    written = (out / "report.json").stat().st_mtime_ns
+    source.write_text("a = 1\ntoken = 'y'\n")
+    os.utime(source, ns=(written + 1, written + 1))
+
+    with pytest.raises(WaiverError) as raised:
+        secret_waiver_id(tmp_path, out, target)
+
+    assert render(reason(raised.value), "en") == (
+        f"the file of {target} changed after the last report: run bob check again"
+    )
+    os.utime(source, ns=(written, written))
+    assert secret_waiver_id(tmp_path, out, target).startswith(f"{target}:")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        [],
+        {"secrets": "nope"},
+        {"secrets": ["nope"]},
+        {"secrets": [{"file": "src/app.py", "line": 2, "waiver_id": "secret:other:src/app.py:2"}]},
+        {"secrets": [{"file": 1, "line": 2, "waiver_id": "secret:x:src/app.py:2"}]},
+        {"secrets": [{"file": "src/app.py", "line": "2", "waiver_id": "secret:x:src/app.py:2"}]},
+        {"secrets": [{"file": "src/app.py", "line": True, "waiver_id": "secret:x:src/app.py:2"}]},
+        {
+            "secrets": [
+                {"file": "src/app.py", "line": 2, "end_line": "3", "waiver_id": "secret:x:src/app.py:2"}
+            ]
+        },
+    ],
+)
+def test_secret_waiver_id_keeps_a_target_the_report_does_not_list(
+    tmp_path: Path, payload: object
+) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("a = 1\ntoken = 'x'\nb = 2\n")
+    out = _saved(tmp_path, payload)
+
+    assert secret_waiver_id(tmp_path, out, "secret:x:src/app.py:2") == "secret:x:src/app.py:2"
+
+
+def test_secret_waiver_id_keeps_the_target_without_a_readable_report(tmp_path: Path) -> None:
+    out = tmp_path / ".bob"
+    out.mkdir()
+    (out / "report.json").write_bytes(b"\xff{")
+
+    assert secret_waiver_id(tmp_path, out, "secret:x:src/app.py:2") == "secret:x:src/app.py:2"
+    assert secret_waiver_id(tmp_path, tmp_path / "none", "secret:x:a:1") == "secret:x:a:1"

@@ -30,25 +30,48 @@ class SecretRow:
     file: str
     line: int
     rule_id: str
+    digest: str = ""
+    end_line: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.end_line is None:
+            object.__setattr__(self, "end_line", self.line)
+
+    def target(self) -> str:
+        return f"{SECRET_PREFIX}{self.rule_id}:{self.file}:{self.line}"
+
+    def last_line(self) -> int:
+        return self.end_line or self.line
 
     def waiver_id(self) -> str:
-        return f"{SECRET_PREFIX}{self.rule_id}:{self.file}:{self.line}"
+        """The report shows `target()`; only `.bob/waivers.yaml` holds the digest."""
+        return f"{self.target()}:{self.digest}"
+
+
+@dataclass(frozen=True)
+class WaivedSecret:
+    row: SecretRow
+    reason: str
+    in_diff: bool
 
 
 @dataclass(frozen=True)
 class SecretLedger:
     blocking: tuple[SecretRow, ...] = ()
     outside_diff: tuple[SecretRow, ...] = ()
+    waived: tuple[WaivedSecret, ...] = ()
 
     def __post_init__(self) -> None:
-        rows = (*self.blocking, *self.outside_diff)
-        ids = [row.waiver_id() for row in rows]
+        dropped = tuple(item.row for item in self.waived)
+        rows = (*self.blocking, *self.outside_diff, *dropped)
+        ids = [row.target() for row in rows]
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate secret row")
         _require_sorted(self.blocking)
         _require_sorted(self.outside_diff)
+        _require_sorted(dropped)
         for row in rows:
-            if row.line < 1:
+            if row.line < 1 or row.last_line() < row.line:
                 raise ValueError("secret line")
 
 
