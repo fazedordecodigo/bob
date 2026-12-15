@@ -341,7 +341,26 @@
         "properties": {
           "file": { "type": "string" },
           "line": { "type": "integer", "minimum": 1 },
-          "rule_id": { "type": "string" }
+          "end_line": { "type": "integer", "minimum": 1 },
+          "rule_id": { "type": "string" },
+          "waiver_id": { "type": "string", "pattern": "^secret:.+:[1-9][0-9]*$" }
+        }
+      }
+    },
+    "secrets_waived": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "end_line", "rule_id", "waiver_id", "in_diff", "reason"],
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "end_line": { "type": "integer", "minimum": 1 },
+          "rule_id": { "type": "string" },
+          "waiver_id": { "type": "string", "pattern": "^secret:.+:[1-9][0-9]*$" },
+          "in_diff": { "type": "boolean" },
+          "reason": { "type": "string" }
         }
       }
     },

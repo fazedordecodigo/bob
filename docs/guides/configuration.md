@@ -67,7 +67,7 @@ The command writes these fields:
 
 A missing `--reason`, an empty reason, or a reason with a newline exits `4`. That message follows the output language. An id that already appears once is replaced and the command exits `0`. A file that already contains two rows with one id exits `4` and the bytes stay.
 
-For other gates, pass the complete id as described in [Gates and waivers](gates-and-waivers.md). The supported prefixes are `cognitive:`, `coverage:`, `tests:`, `supply:`, `sast:`, `typing:`, `secret:`, and `dead:`. The command checks the prefix, not whether the id matches a finding; these ids do not need a mutation run. An id that matches nothing leaves the finding unwaived.
+For other gates, pass the complete id as described in [Gates and waivers](gates-and-waivers.md). The supported prefixes are `cognitive:`, `coverage:`, `tests:`, `supply:`, `sast:`, `typing:`, `secret:`, and `dead:`. The command checks the prefix, not whether the id matches a finding; these ids do not need a mutation run. An id that matches nothing leaves the finding unwaived. A `secret:` target listed in `.bob/report.json` gets the content digest appended, as described in [Gates and waivers](gates-and-waivers.md).
 
 A `waivers.yaml` that is valid YAML with the wrong shape exits `4`. English stderr names `.bob/waivers.yaml` and the field, as in `.bob/waivers.yaml: waivers[0].reason must be a string`. A YAML syntax error names the file and the parser error. A repeated key names the key and the line, as in `invalid YAML in .bob/waivers.yaml: found duplicate key 'id' on line 3`. The run writes no `report.md` and no `report.json`, and the file stays as it is. `check`, `doctor`, `waive`, and `report` share this preflight, including when `--lang` is `pt-BR`.
 
