@@ -518,6 +518,27 @@ def test_the_gate_lizards_only_the_diff_and_then_the_cached_files(
     assert seen == [["src/app/weak.py"], ["src/app/weak.py"]]
 
 
+def test_the_gate_lizards_a_large_diff_in_batches(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, runs: list[tuple[Path, list[str], int | None]]
+) -> None:
+    seen: list[list[str]] = []
+    real = mutate.run_lizard_csv
+
+    def spy(cwd: Path, include: list[str], exclude: tuple[str, ...]) -> str:
+        seen.append(list(include))
+        return real(cwd, include, exclude)
+
+    monkeypatch.setattr(mutate, "run_lizard_csv", spy)
+    monkeypatch.setattr(mutate, "_LIZARD_BATCH", 1)
+    wanted = frozenset({"src/app/weak.py", "src/app/other.py"})
+    (repo / "src" / "app" / "other.py").write_text("def elsewhere(n):\n    return n\n")
+
+    functions = mutate._measured_functions(repo, CONFIG, wanted)
+
+    assert sorted(seen) == [["src/app/other.py"], ["src/app/weak.py"]]
+    assert {item.file for item in functions} == wanted
+
+
 def test_a_suite_fingerprint_failure_keeps_versions_and_waivers(
     repo: Path, monkeypatch: pytest.MonkeyPatch, runs: list[tuple[Path, list[str], int | None]]
 ) -> None:
