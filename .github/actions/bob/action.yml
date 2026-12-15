@@ -52,10 +52,8 @@ runs:
         GITHUB_ACTION_REF: ${{ github.action_ref }}
       run: bash "$GITHUB_ACTION_PATH/install.sh"
 
-    - name: Instalar jscpd 5.4.1
+    - name: Instalar jscpd
       shell: bash
-      env:
-        JSCPD_VERSION: "5.4.1"
       run: bash "$GITHUB_ACTION_PATH/install_jscpd.sh"
 
     - name: Restaurar cache de mutação

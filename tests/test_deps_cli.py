@@ -10,6 +10,7 @@ import re
 import shutil
 from pathlib import Path
 
+from bob_quality.npm_tools import pinned_npm_versions
 from helpers import (
     SAFE_CHANGE,
     TS_SAFE_CHANGE,
@@ -282,7 +283,7 @@ def test_typescript_cycle_fails_without_cruiser_config(tmp_path: Path) -> None:
     assert deps["status"] == "failed"
     assert "`src/left.ts → src/right.ts`" in markdown
     assert "`src/right.ts → src/left.ts`" in markdown
-    assert payload["tool_versions"]["dependency-cruiser"] == "18.6.0"
+    assert payload["tool_versions"]["dependency-cruiser"] == pinned_npm_versions()["dependency-cruiser"]
 
 
 A_TS = 'import { b } from "./b";\nexport const a = b;\n'

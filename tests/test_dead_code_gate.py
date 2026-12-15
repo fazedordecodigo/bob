@@ -10,7 +10,7 @@ import pytest
 from vulture.config import DEFAULTS
 
 from bob_quality.check import DEFAULT_GATES, run_check
-from bob_quality.npm_tools import npm_prefix
+from bob_quality.npm_tools import npm_prefix, pinned_npm_versions
 from helpers import git, run_bob
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -361,7 +361,7 @@ def test_knip_exit_1_with_json_is_a_measurement(
         "status": "warn",
         "reason": "1 unused symbol in the diff",
     }
-    assert payload["tool_versions"] == {"knip": "6.41.0"}
+    assert payload["tool_versions"] == {"knip": pinned_npm_versions()["knip"]}
     assert payload["dead_code"]["symbols"] == [
         {
             "file": "src/app/orphan.ts",

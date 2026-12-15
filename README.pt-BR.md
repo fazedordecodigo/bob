@@ -167,10 +167,10 @@ O bob encapsula cada ferramenta num adaptador próprio e não copia código dela
 
 | Gate | Python | TypeScript |
 |---|---|---|
-| CRAP | `lizard` 1.24.1 para complexidade, `coverage` 7.16.2 rodando o pytest | `lizard` 1.24.1 para complexidade, `c8` 12.0.0 rodando o `vitest` 5.0.5 |
-| Duplicação | `jscpd` 5.4.1 | `jscpd` 5.4.1 |
-| Mutação | `mutmut` 3.8.0 | `@stryker-mutator/core` 10.0.0 e `@stryker-mutator/vitest-runner` 10.0.0 |
-| Dependências | `import-linter` 2.15, `grimp` 3.17 | `dependency-cruiser` 18.6.0 |
+| CRAP | `lizard` 1.24.1 para complexidade, `coverage` 7.16.2 rodando o pytest | `lizard` 1.24.1 para complexidade, `c8` 12.0.0 rodando o `vitest` 5.1.2 |
+| Duplicação | `jscpd` 5.4.3 | `jscpd` 5.4.3 |
+| Mutação | `mutmut` 3.8.0 | `@stryker-mutator/core` 10.1.1 e `@stryker-mutator/vitest-runner` 10.1.1 |
+| Dependências | `import-linter` 2.15, `grimp` 3.17 | `dependency-cruiser` 18.9.1 |
 | Cobertura do diff | `diff-cover` 10.6.0 sobre `coverage.xml` | `diff-cover` 10.6.0 sobre o lcov do c8 |
 
 As ferramentas npm precisam do Node, e o jscpd precisa dele também num repositório só Python. Num repositório com Python e TypeScript, a falta do Node não é exit `4`. O bob continua medindo o Python e mostra o TypeScript como pulado, com aviso. O exit `4` continua quando a ferramenta ausente impede a medição pedida, como num repositório só TypeScript sem Node.
@@ -332,7 +332,7 @@ O CI (`.github/workflows/ci.yml`) roda essa suíte em Python 3.10 e 3.12 com Nod
 
 ## GitHub Action
 
-A action composta em `.github/actions/bob` instala o `bob` e roda `bob check` com `crap,dry,deps,mutate`. Ela instala o Node 22.18.0 e o jscpd 5.4.1 antes, para o gate dry rodar quando quem chama a action não instalou os dois. Ela restaura o artefato `bob-mutation-cache` só de execuções de `push` na branch base e o publica (`.bob/mutation-cache.json` e `.bob/stryker-incremental.json`, guardado por 7 dias) e cria ou atualiza um único comentário no pull request com `.bob/report.md`. O exit code do job é o do `bob`, incluindo `4` para um uso inválido da linha de comando.
+A action composta em `.github/actions/bob` instala o `bob` e roda `bob check` com `crap,dry,deps,mutate`. Ela instala o Node 22.18.0 e o jscpd 5.4.3 antes, para o gate dry rodar quando quem chama a action não instalou os dois. Ela restaura o artefato `bob-mutation-cache` só de execuções de `push` na branch base e o publica (`.bob/mutation-cache.json` e `.bob/stryker-incremental.json`, guardado por 7 dias) e cria ou atualiza um único comentário no pull request com `.bob/report.md`. O exit code do job é o do `bob`, incluindo `4` para um uso inválido da linha de comando.
 
 A action aceita os inputs `base`, `gates`, `pip-spec`, `token` e `language`. Este repositório a usa em `.github/workflows/bob.yml`. O `bob-quality` ainda não está no PyPI, então no checkout deste repositório a action roda `pip install -e ".[dev]"`, e em outro repositório instala o código-fonte git da action. Publicação no GitHub Marketplace não faz parte desta fatia.
 
