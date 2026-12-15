@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+When mypy, pyright, or tsc cannot start for a reason other than a missing file, the typing gate now shows the operating system error, as in `mypy crashed: Permission denied`. The `unmeasured` checker row in `report.json` carries it in the optional `detail` field.
+
+Quando o mypy, o pyright ou o tsc não iniciam por um motivo que não seja arquivo ausente, o gate de tipagem agora mostra o erro do sistema operacional, como em `mypy quebrou: Permission denied`. A linha `unmeasured` do checker no `report.json` traz esse erro no campo opcional `detail`.
+
+When the action finds no `bob-mutation-cache` to restore, `restore_cache.py` prints one line with the reason, as in `cache de mutação: miss (nenhum artefato elegível entre 5; expirado: 1, fork: 1, branch: 3)` or `cache de mutação: miss (artefato 42 sem mutation-cache.json/stryker-incremental.json)`. The exit stays `0`, and the line has no token or URL.
+
+Quando a action não encontra `bob-mutation-cache` para restaurar, o `restore_cache.py` imprime uma linha com o motivo, como `cache de mutação: miss (nenhum artefato elegível entre 5; expirado: 1, fork: 1, branch: 3)` ou `cache de mutação: miss (artefato 42 sem mutation-cache.json/stryker-incremental.json)`. O exit continua `0`, e a linha não traz token nem URL.
+
 The GitHub Action restores the `bob-mutation-cache` artifact only from `push` runs on the pull request's base branch, never from a `pull_request` run, and refuses a cache file above 32 MiB. `propagate_exit.sh` reads the fixed path `.bob/exit-code` and exits `4` for anything other than `0` to `4`, so `256` no longer turns into a green check. The suite that `bob` runs for coverage and mutation no longer sees `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, or `GITHUB_STEP_SUMMARY`, and runs in its own process group, which `bob` kills when the suite ends.
 
 A GitHub Action só restaura o artefato `bob-mutation-cache` de execuções de `push` na branch base do pull request, nunca de uma execução de `pull_request`, e recusa um arquivo de cache acima de 32 MiB. O `propagate_exit.sh` lê o caminho fixo `.bob/exit-code` e sai com `4` para qualquer valor fora de `0` a `4`, então `256` não vira mais um check verde. A suíte que o `bob` roda para cobertura e mutação não vê mais `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE` nem `GITHUB_STEP_SUMMARY`, e roda num grupo de processos próprio, que o `bob` mata quando a suíte termina.

@@ -71,8 +71,8 @@ def test_baseline_timeout_is_a_tool_error(tmp_path: Path, monkeypatch: pytest.Mo
     with pytest.raises(ToolError) as caught:
         mutmut_tool.pytest_exit_code(tmp_path)
     assert in_both(caught.value) == (
-        "baseline pytest timed out",
-        "pytest da baseline excedeu o tempo limite",
+        "baseline pytest timed out after 900s",
+        "pytest da baseline excedeu o tempo limite de 900s",
     )
 
 

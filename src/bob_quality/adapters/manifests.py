@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from bob_quality.models import SupplyIndex
@@ -42,6 +42,12 @@ class _Decl:
     line: int
 
 
+@dataclass
+class _Locks:
+    npm: dict[Path, dict[str, object] | None] = field(default_factory=dict)
+    toml: dict[Path, dict[str, str | None]] = field(default_factory=dict)
+
+
 def added_packages(
     cwd: Path,
     base: str,
@@ -52,9 +58,10 @@ def added_packages(
 ) -> tuple[AddedPackage, ...]:
     found: list[AddedPackage] = []
     seen: set[tuple[str, str]] = set()
+    locks = _Locks()
     for path in _manifests(cwd, index, include, exclude):
         relative = path.relative_to(cwd).as_posix()
-        found.extend(_from_manifest(cwd, base, diff_lines, index, path, relative, seen))
+        found.extend(_from_manifest(cwd, base, diff_lines, index, path, relative, seen, locks))
     return tuple(found)
 
 
@@ -70,6 +77,7 @@ def _from_manifest(
     path: Path,
     relative: str,
     seen: set[tuple[str, str]],
+    locks: _Locks,
 ) -> list[AddedPackage]:
     text = path.read_text()
     head = _declarations(text, index, path.name)
@@ -83,7 +91,7 @@ def _from_manifest(
         if stored in base_names or decl.line not in lines or (relative, stored) in seen:
             continue
         seen.add((relative, stored))
-        version = decl.version or _locked(cwd, path, index, stored)
+        version = decl.version or _locked(cwd, path, index, stored, locks)
         rows.append(AddedPackage(index, stored, version, relative, decl.line))
     return rows
 
@@ -122,13 +130,15 @@ def _missing_blob(stderr: str) -> bool:
     return "does not exist" in stderr or "exists on disk" in stderr
 
 
-def _locked(cwd: Path, manifest: Path, index: SupplyIndex, name: str) -> str | None:
+def _locked(
+    cwd: Path, manifest: Path, index: SupplyIndex, name: str, locks: _Locks
+) -> str | None:
     if index == "npm":
-        return _npm_locked(manifest, name)
-    return _python_locked(cwd, manifest, name)
+        return _npm_locked(manifest, name, locks)
+    return _python_locked(cwd, manifest, name, locks)
 
 
-def _python_locked(cwd: Path, manifest: Path, name: str) -> str | None:
+def _python_locked(cwd: Path, manifest: Path, name: str, locks: _Locks) -> str | None:
     candidates = (
         manifest.parent / "poetry.lock",
         manifest.parent / "uv.lock",
@@ -136,15 +146,22 @@ def _python_locked(cwd: Path, manifest: Path, name: str) -> str | None:
         cwd / "uv.lock",
     )
     for path in candidates:
-        found = _toml_lock(path, name)
+        found = _toml_lock(path, name, locks)
         if found is not None:
             return found
     return None
 
 
-def _toml_lock(path: Path, name: str) -> str | None:
+def _toml_lock(path: Path, name: str, locks: _Locks) -> str | None:
+    if path not in locks.toml:
+        locks.toml[path] = _toml_versions(path)
+    return locks.toml[path].get(name)
+
+
+def _toml_versions(path: Path) -> dict[str, str | None]:
+    versions: dict[str, str | None] = {}
     if not path.is_file():
-        return None
+        return versions
     current: str | None = None
     for line in path.read_text().splitlines():
         stripped = line.strip()
@@ -155,26 +172,39 @@ def _toml_lock(path: Path, name: str) -> str | None:
         if separator and key.strip() == "name":
             current = _quoted_value(value.strip())
             continue
-        if _is_locked_version(current, name, separator, key):
-            return _quoted_value(value.strip())
-    return None
+        owner = _version_owner(current, separator, key)
+        if owner is not None:
+            versions.setdefault(owner, _quoted_value(value.strip()))
+    return versions
 
 
-def _is_locked_version(current: str | None, wanted: str, separator: str, key: str) -> bool:
-    if current is None or not separator:
-        return False
-    return pep503(current) == wanted and key.strip() == "version"
+def _version_owner(current: str | None, separator: str, key: str) -> str | None:
+    if current is None or not separator or key.strip() != "version":
+        return None
+    return pep503(current)
 
 
-def _npm_locked(manifest: Path, name: str) -> str | None:
+def _npm_locked(manifest: Path, name: str, locks: _Locks) -> str | None:
     for filename in ("package-lock.json", "npm-shrinkwrap.json"):
-        found = _npm_lock_file(manifest.parent / filename, name)
+        found = _npm_lock_file(manifest.parent / filename, name, locks)
         if found is not None:
             return found
     return None
 
 
-def _npm_lock_file(path: Path, name: str) -> str | None:
+def _npm_lock_file(path: Path, name: str, locks: _Locks) -> str | None:
+    if path not in locks.npm:
+        locks.npm[path] = _npm_payload(path)
+    payload = locks.npm[path]
+    if payload is None:
+        return None
+    packaged = _lock_field(payload.get("packages"), f"node_modules/{name}")
+    if packaged is not None:
+        return packaged
+    return _lock_field(payload.get("dependencies"), name)
+
+
+def _npm_payload(path: Path) -> dict[str, object] | None:
     if not path.is_file():
         return None
     try:
@@ -183,10 +213,7 @@ def _npm_lock_file(path: Path, name: str) -> str | None:
         return None
     if not isinstance(payload, dict):
         return None
-    packaged = _lock_field(payload.get("packages"), f"node_modules/{name}")
-    if packaged is not None:
-        return packaged
-    return _lock_field(payload.get("dependencies"), name)
+    return payload
 
 
 def _lock_field(table: object, key: str) -> str | None:

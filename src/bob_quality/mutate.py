@@ -41,7 +41,7 @@ from bob_quality.mutmut_tool import (
 )
 from bob_quality.probe import relative_path
 from bob_quality.suite_fingerprint import source_fingerprint, suite_fingerprint
-from bob_quality.tools import ToolError, run_lizard_csv
+from bob_quality.tools import ToolError, lizard_source_files, run_lizard_csv
 from bob_quality.waivers import (
     SurvivorTargets,
     Waiver,
@@ -92,7 +92,19 @@ def run_mutation_gate(
     baseline: int | None = None,
 ) -> MutationOutcome:
     """`baseline` é o exit do pytest que o gate crap já rodou. Sem ele, o gate roda o pytest."""
-    diff_lines = _local_diff(cwd, diff_lines)
+    diff_lines, projection = _local_diff(cwd, diff_lines)
+    outcome = _measure(cwd, config, diff_lines, out_dir, max_workers, baseline)
+    return outcome if projection is None else _with_projection_note(outcome, projection)
+
+
+def _measure(
+    cwd: Path,
+    config: Config,
+    diff_lines: dict[str, set[int]],
+    out_dir: Path,
+    max_workers: int | None,
+    baseline: int | None,
+) -> MutationOutcome:
     prepared = _prepare_mutation(cwd, config, diff_lines, out_dir)
     if isinstance(prepared, MutationOutcome):
         return prepared
@@ -154,11 +166,28 @@ class _Plan:
     source: str | None = None
 
 
-def _local_diff(cwd: Path, diff_lines: dict[str, set[int]]) -> dict[str, set[int]]:
+def _local_diff(
+    cwd: Path, diff_lines: dict[str, set[int]]
+) -> tuple[dict[str, set[int]], Text | None]:
     try:
-        return worktree_lines(cwd, diff_lines)
-    except GitError:
-        return diff_lines
+        return worktree_lines(cwd, diff_lines), None
+    except GitError as exc:
+        return diff_lines, reason(exc)
+
+
+def _with_projection_note(outcome: MutationOutcome, failure: Text) -> MutationOutcome:
+    """Sem a projeção na worktree, o gate mede as linhas do commit e avisa por quê."""
+    note = msg("mutate.projection_failed", reason=failure)
+    result = outcome.result
+    if result.status == "passed":
+        noted = GateResult("mutate", "warn", note)
+    elif result.reason is None:
+        noted = GateResult("mutate", result.status, note)
+    else:
+        noted = GateResult(
+            "mutate", result.status, msg("probe.joined", first=result.reason, second=note)
+        )
+    return replace(outcome, result=noted)
 
 
 def _source_or_none(cwd: Path) -> str | None:
@@ -182,19 +211,32 @@ def _prepare_mutation(
     if invalid is not None:
         return invalid
     waiver_rows = [item.as_dict() for item in waivers]
-    measured, failed = _safe_measured(cwd, config, versions, waiver_rows)
+    cache, cached = _readable_cache(out_dir, cwd, versions, waiver_rows)
+    wanted = _wanted_files(diff_lines, cached)
+    measured, failed = _safe_measured(cwd, config, wanted, versions, waiver_rows)
     if failed is not None:
         return failed
-    suite = _safe_fingerprint(cwd, versions, waiver_rows)
-    if isinstance(suite, MutationOutcome):
-        return suite
-    cache = _Cache(out_dir / CACHE_NAME, {"mutmut": versions["mutmut"], "suite": suite})
-    cached, broken = _safe_cache(cache, versions, waiver_rows)
-    if broken is not None:
-        return broken
+    if isinstance(cache, MutationOutcome):
+        return cache
     return versions, waivers, waiver_rows, cache, _plan_functions(
         measured, diff_lines, cached, cwd, waivers
     )
+
+
+def _readable_cache(
+    out_dir: Path, cwd: Path, versions: dict[str, str], waiver_rows: list[WaiverRow]
+) -> tuple[_Cache | MutationOutcome, _CacheView]:
+    suite = _safe_fingerprint(cwd, versions, waiver_rows)
+    if isinstance(suite, MutationOutcome):
+        return suite, _CacheView({}, False)
+    cache = _Cache(out_dir / CACHE_NAME, {"mutmut": versions["mutmut"], "suite": suite})
+    cached, broken = _safe_cache(cache, versions, waiver_rows)
+    return (cache if broken is None else broken), cached
+
+
+def _wanted_files(diff_lines: dict[str, set[int]], view: _CacheView) -> frozenset[str]:
+    """Só funções desses arquivos viram candidatas ou saem do cache: o resto não é medido."""
+    return frozenset(diff_lines) | {key.rpartition("::")[0] for key in view.held}
 
 
 def _mutmut_versions() -> tuple[dict[str, str], MutationOutcome | None]:
@@ -222,11 +264,12 @@ def _loaded_waivers(
 def _safe_measured(
     cwd: Path,
     config: Config,
+    wanted: frozenset[str],
     versions: dict[str, str],
     waiver_rows: list[WaiverRow],
 ) -> tuple[list[CyclomaticFunction], MutationOutcome | None]:
     try:
-        return _measured_functions(cwd, config), None
+        return _measured_functions(cwd, config, wanted), None
     except (ToolError, OSError, LizardParseError) as exc:
         return [], _tool_outcome(reason(exc), versions, waiver_rows)
 
@@ -687,9 +730,33 @@ def focus_with_survivors(
     return rows
 
 
-def _measured_functions(cwd: Path, config: Config) -> list[CyclomaticFunction]:
-    raw = run_lizard_csv(cwd, config.include, config.exclude)
-    functions = parse_lizard_csv(raw)
+_LIZARD_BATCH = 200
+"""Um diff grande vai ao lizard em lotes para não estourar o limite de argumentos do sistema."""
+
+
+def _lizard_functions(
+    cwd: Path, paths: list[str], exclude: tuple[str, ...]
+) -> list[CyclomaticFunction]:
+    batches = [
+        paths[start : start + _LIZARD_BATCH] for start in range(0, len(paths), _LIZARD_BATCH)
+    ] or [paths]
+    return [item for batch in batches for item in parse_lizard_csv(run_lizard_csv(cwd, batch, exclude))]
+
+
+def _measured_functions(
+    cwd: Path, config: Config, wanted: frozenset[str] | None = None
+) -> list[CyclomaticFunction]:
+    """Com `wanted`, o lizard e o parse só leem esses arquivos do `include`."""
+    paths = list(config.include)
+    if wanted is not None:
+        paths = [
+            path
+            for path in lizard_source_files(cwd, config.include, config.exclude)
+            if relative_path(cwd, path) in wanted
+        ]
+        if not paths:
+            return []
+    functions = _lizard_functions(cwd, paths, config.exclude)
     measured: list[CyclomaticFunction] = []
     for item in functions:
         measured.append(

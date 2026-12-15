@@ -95,11 +95,14 @@ _EN: dict[str, str] = {
     "check.gate_not_implemented": "gate not implemented in this slice",
     "check.no_code": "no code to measure",
     "tool.missing": "missing tool: {tool}",
+    "tool.failed": "{tool} exited {code}: {detail}",
+    "tool.no_output": "no output",
     "tool.detail": "{tool}: {detail}",
     "git.ls_files_failed": "git ls-files failed: {detail}",
     "git.command_failed": "git {command} failed: {detail}",
     "git.base_option": "base must not start with -: {base}",
     "git.base_not_commit": "base is not a commit: {base}",
+    "git.exit_detail": "{detail} (exit {code})",
     "suite.pyproject_unreadable": "unreadable pyproject.toml: {detail}",
     "suite.setup_cfg_unreadable": "unreadable setup.cfg: {detail}",
     "probe.baseline_failed": "baseline tests failed before measuring",
@@ -156,6 +159,7 @@ _EN: dict[str, str] = {
     "cognitive.overs": "{count} functions at or above the cognitive limit",
     "cognitive.tool_missing": "{tool} is not installed",
     "cognitive.tool_bad": "{tool} failed: {detail}",
+    "cognitive.language_skipped": "language skipped: {reason}",
     "deps.node_missing": (
         "Node missing: install Node.js for the dependency gate (dependency-cruiser via npx)"
     ),
@@ -172,9 +176,10 @@ _EN: dict[str, str] = {
     "mutate.unwaived": "survivor without waiver: {mutants}",
     "mutate.uncovered_one": "{count} mutant without a test",
     "mutate.uncovered_many": "{count} mutants without a test",
-    "mutmut.baseline_timeout": "baseline pytest timed out",
+    "mutate.projection_failed": "worktree projection skipped, measuring the committed lines: {reason}",
+    "mutmut.baseline_timeout": "baseline pytest timed out after {seconds}s",
     "mutmut.unreadable_version": "unreadable mutmut version: {raw}",
-    "mutmut.timeout": "mutmut timed out",
+    "mutmut.timeout": "{command} timed out after {seconds}s",
     "mutmut.unknown_status": "unknown mutmut status: {label!r}",
     "stryker.unknown_status": "unknown Stryker status: {label!r}",
     "stryker.bad_report": "invalid Stryker report: {detail}",
@@ -290,7 +295,6 @@ _EN: dict[str, str] = {
     "report.cognitive_not_run": "Not run ({reason}).",
     "report.cognitive_header": "| Function | File | Score | Language | Waiver |",
     "report.cognitive_row": "| `{name}` | `{loc}` | {score} | {language} | `{waiver}` |",
-    "report.survivor_row": "| `{id}` | {function} | {location} | {operator} | {waiver} |",
     "report.survivor_outside_diff": "{location} (outside the diff; does not block)",
     "report.no_coverage": "## Mutants without tests",
     "report.test_smells": "## Diff tests",
@@ -382,6 +386,7 @@ _EN: dict[str, str] = {
     "report.diff_coverage": "## Diff coverage",
     "report.diff_header": "| Language | Percent |",
     "typing.crashed": "{tool} crashed",
+    "typing.crashed_detail": "{tool} crashed: {detail}",
     "typing.exited": "{tool} exited {code}",
     "typing.missing_executable": "{tool} missing from PATH",
     "typing.no_config": "no checker config",
@@ -390,6 +395,13 @@ _EN: dict[str, str] = {
     "action.required": "repo, pr, and token are required",
     "action.report_missing": "`{path}` was not generated.",
     "action.comments_invalid": "invalid comment list",
+    "action.comment_forbidden": (
+        "GitHub API {status} on {method} {path}: could not comment on PR #{pr} in {repo}."
+        " Grant the token `pull-requests: write`. The report went to the job summary."
+    ),
+    "action.summary_missing": (
+        "GITHUB_STEP_SUMMARY is not set: the bob report was not published anywhere."
+    ),
     "supply.block_missing": "missing {index} package {name} at {file}:{line}",
     "supply.block_undeclared": "undeclared import {module} at {file}:{line}",
     "supply.block_advisory": "{severity} advisory {advisory} on {name} at {file}:{line}",
@@ -575,11 +587,14 @@ _PT_BR: dict[str, str] = {
     "check.gate_not_implemented": "gate não implementado nesta fatia",
     "check.no_code": "nenhum código a medir",
     "tool.missing": "ferramenta ausente: {tool}",
+    "tool.failed": "{tool} saiu com código {code}: {detail}",
+    "tool.no_output": "sem saída",
     "tool.detail": "{tool}: {detail}",
     "git.ls_files_failed": "git ls-files falhou: {detail}",
     "git.command_failed": "git {command} falhou: {detail}",
     "git.base_option": "base não pode começar com -: {base}",
     "git.base_not_commit": "base não é um commit: {base}",
+    "git.exit_detail": "{detail} (saída {code})",
     "suite.pyproject_unreadable": "pyproject.toml ilegível: {detail}",
     "suite.setup_cfg_unreadable": "setup.cfg ilegível: {detail}",
     "probe.baseline_failed": "testes da baseline falharam antes de medir",
@@ -637,6 +652,7 @@ _PT_BR: dict[str, str] = {
     "cognitive.overs": "{count} funções no limite de complexidade cognitiva ou acima",
     "cognitive.tool_missing": "{tool} não está instalado",
     "cognitive.tool_bad": "{tool} falhou: {detail}",
+    "cognitive.language_skipped": "linguagem pulada: {reason}",
     "deps.node_missing": (
         "Node ausente: instale Node.js para o gate de dependências (dependency-cruiser via npx)"
     ),
@@ -653,9 +669,10 @@ _PT_BR: dict[str, str] = {
     "mutate.unwaived": "sobrevivente sem waiver: {mutants}",
     "mutate.uncovered_one": "{count} mutante sem teste",
     "mutate.uncovered_many": "{count} mutantes sem teste",
-    "mutmut.baseline_timeout": "pytest da baseline excedeu o tempo limite",
+    "mutate.projection_failed": "projeção na worktree ignorada, medindo as linhas do commit: {reason}",
+    "mutmut.baseline_timeout": "pytest da baseline excedeu o tempo limite de {seconds}s",
     "mutmut.unreadable_version": "versão do mutmut ilegível: {raw}",
-    "mutmut.timeout": "mutmut excedeu o tempo limite",
+    "mutmut.timeout": "{command} excedeu o tempo limite de {seconds}s",
     "mutmut.unknown_status": "status desconhecido do mutmut: {label!r}",
     "stryker.unknown_status": "status desconhecido do Stryker: {label!r}",
     "stryker.bad_report": "relatório do Stryker inválido: {detail}",
@@ -770,7 +787,6 @@ _PT_BR: dict[str, str] = {
     "report.cognitive_not_run": "Não executado ({reason}).",
     "report.cognitive_header": "| Função | Arquivo | Score | Idioma | Waiver |",
     "report.cognitive_row": "| `{name}` | `{loc}` | {score} | {language} | `{waiver}` |",
-    "report.survivor_row": "| `{id}` | {function} | {location} | {operator} | {waiver} |",
     "report.survivor_outside_diff": "{location} (fora do diff; não bloqueia)",
     "report.no_coverage": "## Mutantes sem teste",
     "report.test_smells": "## Testes do diff",
@@ -862,6 +878,7 @@ _PT_BR: dict[str, str] = {
     "report.diff_coverage": "## Cobertura do diff",
     "report.diff_header": "| Linguagem | Percentual |",
     "typing.crashed": "{tool} quebrou",
+    "typing.crashed_detail": "{tool} quebrou: {detail}",
     "typing.exited": "{tool} saiu com {code}",
     "typing.missing_executable": "{tool} ausente no PATH",
     "typing.no_config": "sem configuração de checker",
@@ -870,6 +887,15 @@ _PT_BR: dict[str, str] = {
     "action.required": "repo, pr e token são obrigatórios",
     "action.report_missing": "`{path}` não foi gerado.",
     "action.comments_invalid": "lista de comentários inválida",
+    "action.comment_forbidden": (
+        "GitHub API {status} em {method} {path}: não foi possível comentar no PR #{pr}"
+        " de {repo}. Dê ao token a permissão `pull-requests: write`. O relatório foi"
+        " para o resumo do job."
+    ),
+    "action.summary_missing": (
+        "GITHUB_STEP_SUMMARY não está definido: o relatório do bob não foi publicado"
+        " em lugar nenhum."
+    ),
     "supply.block_missing": "pacote {name} ausente no {index} em {file}:{line}",
     "supply.block_undeclared": "import não declarado {module} em {file}:{line}",
     "supply.block_advisory": "advisory {severity} {advisory} em {name} em {file}:{line}",

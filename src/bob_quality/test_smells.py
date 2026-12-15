@@ -64,7 +64,7 @@ _ESLINT_CONFIG_NAMES = frozenset(
         ".eslintrc.yaml",
     }
 )
-_WALK_SKIP = frozenset({"node_modules", "dist", ".git", ".bob"})
+_WALK_SKIP = frozenset({"node_modules", "dist", ".git", ".bob", ".venv", "venv", "mutants"})
 _MEASURED_EXITS = frozenset({0, 1})
 _NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _TEST_FN = (ast.FunctionDef, ast.AsyncFunctionDef)

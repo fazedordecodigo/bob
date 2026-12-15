@@ -69,7 +69,7 @@ Sem Node, ou sem jscpd, o status é `not_run` e o exit permanece `0`, também no
 
 O id do waiver é `cognitive:<file>:<name>`. O complexipy nomeia um método Python `Class::method`. TypeScript usa o mesmo `::`. Uma função sem nome é `anonymous@<line>`. O waiver `save` não cobre `Foo::save`.
 
-Python mede com complexipy 8.0.1. TypeScript mede com ESLint 9.39.5 e eslint-plugin-sonarjs 2.0.4, regra `sonarjs/cognitive-complexity`. O número passado à regra é `limit - 1`, porque a regra só reporta acima do limiar dela. O bob fica com a função quando o score que lê ainda é `>= limit`. Se toda linguagem configurada falha, o status é `not_run` e o exit é `0`.
+Python mede com complexipy 8.0.1. TypeScript mede com ESLint 9.39.5 e eslint-plugin-sonarjs 2.0.4, regra `sonarjs/cognitive-complexity`. O número passado à regra é `limit - 1`, porque a regra só reporta acima do limiar dela. O bob fica com a função quando o score que lê ainda é `>= limit`. Se toda linguagem configurada falha, o status é `not_run` e o exit é `0`. Se uma linguagem falha e outra mede, o motivo ganha `linguagem pulada: <motivo>`, um `passed` vira `warn`, e o exit permanece `0`.
 
 ## Mutação
 
@@ -141,7 +141,7 @@ Um arquivo que não faz parse não produz linha. Python permanece medido.
 
 TypeScript roda quando `typescript` está em `languages`. O nome termina em `.test.ts`, `.test.tsx`, `.test.js`, `.test.jsx`, `.test.mjs`, `.test.cjs`, ou o mesmo com `.spec` no lugar de `.test`. Um arquivo sob `__tests__` também conta para esses sufixos. `*.d.ts` fica de fora.
 
-O gate procura `eslint-plugin-jest`, `eslint-plugin-vitest`, `plugin:jest/` ou `plugin:vitest/` no texto da configuração. A busca pula `node_modules`, `dist`, `.git` e `.bob`. Em `package.json` só o valor de `eslintConfig` conta. Sem um marcador, TypeScript é pulado e o eslint não inicia. O binário é `node_modules/.bin/eslint`, com `--format json` e os caminhos alterados. Exit `0` ou `1` com uma lista JSON é uma medição. Qualquer outro exit, ou uma saída que não é essa lista, deixa TypeScript sem medição. Se nenhuma linguagem mediu, o status é `not_run` e o exit do processo permanece `0`. Uma metade TypeScript quebrada não muda o status do que já foi medido. O `bob doctor` não pina esse eslint.
+O gate procura `eslint-plugin-jest`, `eslint-plugin-vitest`, `plugin:jest/` ou `plugin:vitest/` no texto da configuração. A busca pula `node_modules`, `dist`, `.git`, `.bob`, `.venv`, `venv` e `mutants`. Em `package.json` só o valor de `eslintConfig` conta. Sem um marcador, TypeScript é pulado e o eslint não inicia. O binário é `node_modules/.bin/eslint`, com `--format json` e os caminhos alterados. Exit `0` ou `1` com uma lista JSON é uma medição. Qualquer outro exit, ou uma saída que não é essa lista, deixa TypeScript sem medição. Se nenhuma linguagem mediu, o status é `not_run` e o exit do processo permanece `0`. Uma metade TypeScript quebrada não muda o status do que já foi medido. O `bob doctor` não pina esse eslint.
 
 O id do waiver é `tests:<file>:<line>:<rule>`. Uma linha com waiver mantém a linha na tabela e copia o motivo. O status é passed quando não resta linha sem waiver.
 
