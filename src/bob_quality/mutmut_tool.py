@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 import sys
@@ -10,7 +9,7 @@ from pathlib import Path
 
 from bob_quality.adapters.mutmut import suite_failed
 from bob_quality.messages import msg
-from bob_quality.tools import ToolError
+from bob_quality.tools import ToolError, run_suite, suite_env
 
 _VERSION_RE = re.compile(r"(\d+\.\d+\.\d+)")
 _SPINNER_CHAR = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -23,15 +22,11 @@ def pytest_exit_code(cwd: Path) -> int:
     """Roda a suíte uma vez. Devolve o exit code do pytest, sem transformar falha em erro de ferramenta."""
     env = _clean_env()
     try:
-        completed = subprocess.run(
+        completed = run_suite(
             [sys.executable, "-m", "pytest", "-q"],
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            env=env,
+            cwd,
+            env,
             timeout=900,
-            check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise ToolError(msg("mutmut.baseline_timeout")) from exc
@@ -66,11 +61,7 @@ def mutmut_show(cwd: Path, mutant_id: str) -> str:
 
 
 def _clean_env() -> dict[str, str]:
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith("PYTEST_") and key != "MUTANT_UNDER_TEST"
-    }
+    env = suite_env()
     # A suíte deste repo inclui um teste que dispara o mutmut. Sem esta marca,
     # a baseline e a coleta reentram nele.
     env["BOB_SKIP_MUTMUT_DOGFOOD"] = "1"
@@ -80,16 +71,7 @@ def _clean_env() -> dict[str, str]:
 def _invoke(args: list[str], cwd: Path | None, timeout: int = 180) -> str:
     env = _clean_env()
     try:
-        completed = subprocess.run(
-            args,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            env=env,
-            timeout=timeout,
-            check=False,
-        )
+        completed = run_suite(args, cwd, env, timeout=timeout)
     except FileNotFoundError as exc:
         raise ToolError(msg("tool.missing", tool=args[0])) from exc
     except subprocess.TimeoutExpired as exc:

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The GitHub Action restores the `bob-mutation-cache` artifact only from `push` runs on the pull request's base branch, never from a `pull_request` run, and refuses a cache file above 32 MiB. `propagate_exit.sh` reads the fixed path `.bob/exit-code` and exits `4` for anything other than `0` to `4`, so `256` no longer turns into a green check. The suite that `bob` runs for coverage and mutation no longer sees `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, or `GITHUB_STEP_SUMMARY`, and runs in its own process group, which `bob` kills when the suite ends.
+
+A GitHub Action só restaura o artefato `bob-mutation-cache` de execuções de `push` na branch base do pull request, nunca de uma execução de `pull_request`, e recusa um arquivo de cache acima de 32 MiB. O `propagate_exit.sh` lê o caminho fixo `.bob/exit-code` e sai com `4` para qualquer valor fora de `0` a `4`, então `256` não vira mais um check verde. A suíte que o `bob` roda para cobertura e mutação não vê mais `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE` nem `GITHUB_STEP_SUMMARY`, e roda num grupo de processos próprio, que o `bob` mata quando a suíte termina.
+
 Python mutation skips annotation-only edits and typing-only `TYPE_CHECKING` imports. Runtime changes, including body deletions and annotations on decorated signatures, stay in scope. Use `mutation.runtime_annotation_globs` in `bob.yaml` for other modules that read annotations at runtime. An annotation-only edit still remutates a function with an unwaived cached survivor, even with `--since-last-run`.
 
 A mutação Python ignora edições só de anotação e imports de `TYPE_CHECKING` usados só para tipagem. Mudanças de comportamento, incluindo remoções no corpo e anotações de assinatura em funções decoradas, continuam no escopo. Use `mutation.runtime_annotation_globs` no `bob.yaml` para outros módulos que leem anotações em execução. Uma edição só de anotação ainda remuta funções com sobrevivente sem waiver no cache, mesmo com `--since-last-run`.

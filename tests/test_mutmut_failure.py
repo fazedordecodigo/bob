@@ -9,7 +9,7 @@ import pytest
 from bob_quality import mutmut_tool
 from bob_quality.mutmut_tool import failure_text
 from bob_quality.tools import ToolError
-from helpers import in_both
+from helpers import in_both, suite_runner
 
 SPINNER = "⠋ Generating mutants\r⠙ Generating mutants\r⠹ Generating mutants\r"
 # Fim da saída de `mutmut run` 3.8 quando o pytest recusa o addopts.
@@ -61,7 +61,7 @@ def _failing_mutmut(monkeypatch: pytest.MonkeyPatch, stdout: str, stderr: str) -
     def failed(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args, 1, stdout=stdout, stderr=stderr)
 
-    monkeypatch.setattr(mutmut_tool.subprocess, "run", failed)
+    monkeypatch.setattr(mutmut_tool, "run_suite", suite_runner(failed))
 
 
 def test_a_mutmut_crash_reports_only_the_final_exception_line(
@@ -127,7 +127,7 @@ def test_missing_mutmut_is_a_missing_tool(monkeypatch: pytest.MonkeyPatch, tmp_p
     def missing(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         raise FileNotFoundError(2, "No such file", "python")
 
-    monkeypatch.setattr(mutmut_tool.subprocess, "run", missing)
+    monkeypatch.setattr(mutmut_tool, "run_suite", suite_runner(missing))
 
     with pytest.raises(ToolError) as caught:
         mutmut_tool.mutmut_results(tmp_path)
@@ -144,7 +144,7 @@ def test_mutmut_subprocess_timeout_is_a_tool_error(
     def expired(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(cmd="mutmut", timeout=180)
 
-    monkeypatch.setattr(mutmut_tool.subprocess, "run", expired)
+    monkeypatch.setattr(mutmut_tool, "run_suite", suite_runner(expired))
 
     with pytest.raises(ToolError) as caught:
         mutmut_tool.run_mutmut(tmp_path, ["app.weak.x_classify__mutmut*"], 1)
@@ -163,7 +163,7 @@ def test_nonzero_mutmut_keeps_the_error_after_the_spinner(
             stderr="failed to collect stats. runner returned 1\n",
         )
 
-    monkeypatch.setattr(mutmut_tool.subprocess, "run", failed)
+    monkeypatch.setattr(mutmut_tool, "run_suite", suite_runner(failed))
 
     with pytest.raises(ToolError) as caught:
         mutmut_tool.mutmut_show(tmp_path, "app.weak.x_classify__mutmut_1")
@@ -185,7 +185,7 @@ def test_nothing_matches_is_its_own_tool_error(
             args, 2, stdout="", stderr="error: nothing matches app.x*\n"
         )
 
-    monkeypatch.setattr(mutmut_tool.subprocess, "run", failed)
+    monkeypatch.setattr(mutmut_tool, "run_suite", suite_runner(failed))
 
     with pytest.raises(ToolError) as caught:
         mutmut_tool.mutmut_results(tmp_path)
@@ -199,7 +199,7 @@ def test_empty_mutmut_failure_names_the_exit_code(
     def failed(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args, 7, stdout="", stderr="")
 
-    monkeypatch.setattr(mutmut_tool.subprocess, "run", failed)
+    monkeypatch.setattr(mutmut_tool, "run_suite", suite_runner(failed))
 
     with pytest.raises(ToolError) as caught:
         mutmut_tool.mutmut_results(tmp_path)
@@ -219,7 +219,7 @@ def test_mutmut_runs_in_the_repo_with_a_clean_env_and_returns_both_streams(
         seen.update(kwargs)
         return subprocess.CompletedProcess(args, 0, stdout="out\n", stderr="err\n")
 
-    monkeypatch.setattr(mutmut_tool.subprocess, "run", fake_run)
+    monkeypatch.setattr(mutmut_tool, "run_suite", suite_runner(fake_run))
 
     assert mutmut_tool.mutmut_results(tmp_path) == "out\nerr\n"
 
@@ -227,11 +227,7 @@ def test_mutmut_runs_in_the_repo_with_a_clean_env_and_returns_both_streams(
     assert seen == {
         "args": [sys.executable, "-m", "mutmut", "results", "--all", "true"],
         "cwd": tmp_path,
-        "capture_output": True,
-        "text": True,
-        "stdin": subprocess.DEVNULL,
         "timeout": 180,
-        "check": False,
     }
     assert isinstance(env, dict)
     assert env["KEEP_ME"] == "yes"

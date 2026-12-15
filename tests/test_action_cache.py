@@ -29,8 +29,11 @@ def _artifact(
     head_branch: str | None = None,
     repository_id: int | None = None,
     head_repository_id: int | None = None,
+    event: str | None = "push",
 ) -> dict[str, object]:
     run: dict[str, object] = {"id": run_id}
+    if event is not None:
+        run["event"] = event
     if head_branch is not None:
         run["head_branch"] = head_branch
     if repository_id is not None:
@@ -51,7 +54,6 @@ def _restore(
     api_base: str,
     run_id: str,
     base_branch: str | None = None,
-    head_branch: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     command = [
         sys.executable,
@@ -69,8 +71,6 @@ def _restore(
     ]
     if base_branch is not None:
         command.extend(["--base-branch", base_branch])
-    if head_branch is not None:
-        command.extend(["--head-branch", head_branch])
     return subprocess.run(command, capture_output=True, text=True, check=False)
 
 
@@ -92,7 +92,7 @@ def test_restores_the_newest_mutation_cache_from_a_previous_run(tmp_path: Path) 
     dest = tmp_path / ".bob" / "mutation-cache.json"
     server, base = serve(api)
     try:
-        result = _restore(dest, base, "99", base_branch="main", head_branch="feature")
+        result = _restore(dest, base, "99", base_branch="main")
     finally:
         server.shutdown()
 
@@ -102,7 +102,7 @@ def test_restores_the_newest_mutation_cache_from_a_previous_run(tmp_path: Path) 
     assert not (dest.parent / "stryker-incremental.json").exists()
 
 
-def test_restore_keeps_only_same_repo_base_or_head_branch_caches(tmp_path: Path) -> None:
+def test_restore_keeps_only_same_repo_base_branch_caches(tmp_path: Path) -> None:
     api = GitHubApi()
     api.artifacts = [
         _artifact(1, 10, "2026-10-01T00:00:00Z", head_branch="main", repository_id=1, head_repository_id=1),
@@ -121,13 +121,84 @@ def test_restore_keeps_only_same_repo_base_or_head_branch_caches(tmp_path: Path)
     dest = tmp_path / ".bob" / "mutation-cache.json"
     server, base = serve(api)
     try:
-        result = _restore(dest, base, "99", base_branch="main", head_branch="feature")
+        result = _restore(dest, base, "99", base_branch="main")
     finally:
         server.shutdown()
 
     assert result.returncode == 0, result.stderr
     assert result.stdout == "restored mutmut\n"
-    assert json.loads(dest.read_text()) == {"generation": 2}
+    assert json.loads(dest.read_text()) == {"generation": 1}
+
+
+def test_pull_request_artifact_on_the_pr_head_is_ignored(tmp_path: Path) -> None:
+    api = GitHubApi()
+    api.artifacts = [
+        _artifact(1, 10, "2026-10-01T00:00:00Z", head_branch="main", repository_id=1, head_repository_id=1),
+        _artifact(
+            2, 11, "2026-10-10T00:00:00Z", head_branch="feature", repository_id=1, head_repository_id=1,
+            event="pull_request",
+        ),
+        _artifact(
+            3, 12, "2026-10-11T00:00:00Z", head_branch="main", repository_id=1, head_repository_id=1,
+            event="pull_request",
+        ),
+        _artifact(4, 13, "2026-10-12T00:00:00Z", head_branch="main", repository_id=1, head_repository_id=1, event=None),
+    ]
+    api.zips = {
+        1: _zip_bytes(("mutation-cache.json", '{"generation":1}\n')),
+        2: _zip_bytes(("mutation-cache.json", '{"forged":true}\n')),
+        3: _zip_bytes(("mutation-cache.json", '{"forged":true}\n')),
+        4: _zip_bytes(("mutation-cache.json", '{"forged":true}\n')),
+    }
+    dest = tmp_path / ".bob" / "mutation-cache.json"
+    server, base = serve(api)
+    try:
+        result = _restore(dest, base, "99", base_branch="main")
+    finally:
+        server.shutdown()
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "restored mutmut\n"
+    assert json.loads(dest.read_text()) == {"generation": 1}
+
+
+def test_without_a_base_branch_nothing_is_restored(tmp_path: Path) -> None:
+    api = GitHubApi()
+    api.artifacts = [
+        _artifact(1, 10, "2026-10-01T00:00:00Z", head_branch="main", repository_id=1, head_repository_id=1),
+    ]
+    api.zips = {1: _zip_bytes(("mutation-cache.json", '{"generation":1}\n'))}
+    dest = tmp_path / ".bob" / "mutation-cache.json"
+    server, base = serve(api)
+    try:
+        result = _restore(dest, base, "99", base_branch="")
+    finally:
+        server.shutdown()
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    assert not dest.exists()
+
+
+def test_oversized_cache_member_is_refused(tmp_path: Path) -> None:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("mutation-cache.json", b"0" * (32 * 1024 * 1024 + 1))
+    api = GitHubApi()
+    api.artifacts = [
+        _artifact(1, 10, "2026-10-01T00:00:00Z", head_branch="main", repository_id=1, head_repository_id=1),
+    ]
+    api.zips = {1: buffer.getvalue()}
+    dest = tmp_path / ".bob" / "mutation-cache.json"
+    server, base = serve(api)
+    try:
+        result = _restore(dest, base, "99", base_branch="main")
+    finally:
+        server.shutdown()
+
+    assert result.returncode == 1
+    assert "mutation-cache.json" in result.stderr
+    assert not dest.exists()
 
 
 def test_missing_previous_cache_is_not_an_error(tmp_path: Path) -> None:
@@ -158,7 +229,7 @@ def test_restore_ignores_zip_entries_that_escape_the_cache_file(tmp_path: Path) 
     dest = tmp_path / ".bob" / "mutation-cache.json"
     server, base = serve(api)
     try:
-        result = _restore(dest, base, "99", base_branch="main", head_branch="feature")
+        result = _restore(dest, base, "99", base_branch="main")
     finally:
         server.shutdown()
 
@@ -184,7 +255,7 @@ def test_restore_writes_the_stryker_incremental_file_beside_the_cache(tmp_path: 
     dest = tmp_path / ".bob" / "mutation-cache.json"
     server, base = serve(api)
     try:
-        result = _restore(dest, base, "99", base_branch="main", head_branch="feature")
+        result = _restore(dest, base, "99", base_branch="main")
     finally:
         server.shutdown()
 
@@ -205,7 +276,7 @@ def test_restore_writes_incremental_when_the_mutmut_cache_is_absent(tmp_path: Pa
     dest = tmp_path / ".bob" / "mutation-cache.json"
     server, base = serve(api)
     try:
-        result = _restore(dest, base, "99", base_branch="main", head_branch="feature")
+        result = _restore(dest, base, "99", base_branch="main")
     finally:
         server.shutdown()
 

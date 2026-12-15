@@ -27,7 +27,7 @@ def _fake_bob(bin_dir: Path, code: int) -> None:
 def _env(bin_dir: Path, work: Path, **extra: str) -> dict[str, str]:
     env = os.environ.copy()
     env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
-    env["BOB_EXIT_FILE"] = str(work / "exit-code")
+    env.pop("BOB_EXIT_FILE", None)
     env.pop("GITHUB_OUTPUT", None)
     env.pop("GITHUB_BASE_REF", None)
     env.pop("BOB_BASE", None)
@@ -128,3 +128,56 @@ def test_missing_exit_file_is_a_config_error(tmp_path: Path) -> None:
         check=False,
     )
     assert propagated.returncode == 4
+
+
+def _propagate(work: Path, content: str, **extra: str) -> subprocess.CompletedProcess[str]:
+    (work / ".bob").mkdir(exist_ok=True)
+    (work / ".bob" / "exit-code").write_text(content)
+    env = _env(work / "bin", work, **extra)
+    return subprocess.run(
+        ["bash", str(PROPAGATE)],
+        cwd=work,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_exit_code_outside_zero_to_four_is_a_config_error(tmp_path: Path) -> None:
+    for content in ("256\n", "abc\n", "5\n", "-1\n", "03\n", "\n"):
+        propagated = _propagate(tmp_path, content)
+        assert propagated.returncode == 4, content
+
+
+def test_each_bob_exit_code_is_propagated(tmp_path: Path) -> None:
+    for code in range(5):
+        assert _propagate(tmp_path, f"{code}\n").returncode == code
+
+
+def test_bob_exit_file_from_the_environment_is_ignored(tmp_path: Path) -> None:
+    forged = tmp_path / "forged-exit-code"
+    forged.write_text("0\n")
+
+    propagated = _propagate(tmp_path, "3\n", BOB_EXIT_FILE=str(forged))
+
+    assert propagated.returncode == 3
+
+
+def test_run_check_writes_the_fixed_exit_file_even_with_bob_exit_file_set(tmp_path: Path) -> None:
+    _fake_bob(tmp_path / "bin", 1)
+    forged = tmp_path / "forged-exit-code"
+    env = _env(tmp_path / "bin", tmp_path, BOB_EXIT_FILE=str(forged))
+
+    ran = subprocess.run(
+        ["bash", str(RUN_CHECK)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert ran.returncode == 0, ran.stderr
+    assert (tmp_path / ".bob" / "exit-code").read_text() == "1\n"
+    assert not forged.exists()

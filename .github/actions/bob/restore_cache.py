@@ -15,15 +15,20 @@ from github_http import GitHubStatus, next_link, raise_for_status, request
 CACHE_NAME = "mutation-cache.json"
 INCREMENTAL_NAME = "stryker-incremental.json"
 ARTIFACT_NAME = "bob-mutation-cache"
+# Um cache legítimo tem poucos MiB. O limite barra um ZIP que descompacta demais.
+MAX_MEMBER_BYTES = 32 * 1024 * 1024
+# Só execuções de push rodam código que já entrou na base. Uma execução de
+# pull_request roda o código do PR, que pode reescrever o cache antes do upload.
+TRUSTED_EVENT = "push"
 
 
 def select_artifact(
     artifacts: list[dict[str, object]],
     current_run_id: str,
     base_branch: str,
-    head_branch: str,
 ) -> dict[str, object] | None:
-    allowed = {branch for branch in (base_branch, head_branch) if branch}
+    if not base_branch:
+        return None
     candidates: list[tuple[datetime, dict[str, object]]] = []
     for artifact in artifacts:
         if artifact.get("expired") is True:
@@ -37,7 +42,9 @@ def select_artifact(
             continue
         if not _same_repository(run):
             continue
-        if str(run.get("head_branch") or "") not in allowed:
+        if str(run.get("event") or "") != TRUSTED_EVENT:
+            continue
+        if str(run.get("head_branch") or "") != base_branch:
             continue
         created = _created_at(artifact)
         if created is None:
@@ -68,8 +75,14 @@ def _write_named(archive: zipfile.ZipFile, name: str, dest: Path) -> bool:
     member = _named_member(archive, name)
     if member is None:
         return False
+    if member.file_size > MAX_MEMBER_BYTES:
+        raise ValueError(f"{name} passa de {MAX_MEMBER_BYTES} bytes")
+    with archive.open(member) as source:
+        content = source.read(MAX_MEMBER_BYTES + 1)
+    if len(content) > MAX_MEMBER_BYTES:
+        raise ValueError(f"{name} passa de {MAX_MEMBER_BYTES} bytes")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(archive.read(member))
+    dest.write_bytes(content)
     return True
 
 
@@ -89,10 +102,9 @@ def restore_cache(
     run_id: str,
     dest: Path,
     base_branch: str,
-    head_branch: str,
 ) -> bool:
     artifacts = _list_artifacts(api_base, repo, token)
-    chosen = select_artifact(artifacts, run_id, base_branch, head_branch)
+    chosen = select_artifact(artifacts, run_id, base_branch)
     if chosen is None:
         return False
     payload = _download_zip(api_base, repo, token, int(chosen["id"]))
@@ -153,7 +165,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--token", default=os.environ.get("GITHUB_TOKEN", ""))
     parser.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
     parser.add_argument("--base-branch", default=os.environ.get("GITHUB_BASE_REF", ""))
-    parser.add_argument("--head-branch", default=os.environ.get("GITHUB_HEAD_REF", ""))
     parser.add_argument("--dest", default=".bob/mutation-cache.json")
     args = parser.parse_args(argv)
     if not args.repo or not args.token:
@@ -167,7 +178,6 @@ def main(argv: list[str] | None = None) -> int:
             run_id=str(args.run_id),
             dest=Path(args.dest),
             base_branch=str(args.base_branch),
-            head_branch=str(args.head_branch),
         )
     except (
         OSError,
