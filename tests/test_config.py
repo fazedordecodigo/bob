@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from yaml.constructor import ConstructorError
 
 from bob_quality.config import (
     Config,
@@ -13,6 +14,7 @@ from bob_quality.config import (
     resolve_language,
 )
 from bob_quality.messages import reason, render
+from bob_quality.yaml_text import parse_yaml
 
 FULL_YAML = """\
 base: origin/develop
@@ -755,14 +757,29 @@ def test_load_config_preserves_overrides_inside_merged_aliases(tmp_path: Path) -
     assert loaded.crap_scope == "all"
 
 
-@pytest.mark.parametrize("source", ["42", "[{}, 42]"])
-def test_load_config_rejects_a_non_mapping_merge_source(tmp_path: Path, source: str) -> None:
+@pytest.mark.parametrize(
+    ("source", "problem", "column"),
+    [
+        ("42", "expected a mapping or list of mappings for merging, but found scalar", 6),
+        ("[{}, 42]", "expected a mapping for merging, but found scalar", 11),
+    ],
+)
+def test_load_config_rejects_a_non_mapping_merge_source(
+    tmp_path: Path, source: str, problem: str, column: int
+) -> None:
     (tmp_path / "bob.yaml").write_text(f"crap:\n  <<: {source}\n")
 
     assert _config_error(tmp_path) == (
         "invalid YAML in bob.yaml: while constructing a mapping",
         "YAML inválido em bob.yaml: while constructing a mapping",
     )
+
+    with pytest.raises(ConstructorError) as error:
+        parse_yaml(f"crap:\n  <<: {source}\n")
+
+    assert error.value.problem == problem
+    assert (error.value.context_mark.line, error.value.context_mark.column) == (1, 2)
+    assert (error.value.problem_mark.line, error.value.problem_mark.column) == (1, column)
 
 
 def test_load_config_rejects_an_unhashable_key_with_exit_4_text(tmp_path: Path) -> None:
