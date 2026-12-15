@@ -948,3 +948,14 @@ def _merge(repo: Path, *args: str, when: str) -> None:
         _git(repo, *args, when=when)
     except RuntimeError:
         _git(repo, "merge", "--abort")
+
+
+def test_git_runs_with_literal_pathspecs_under_a_glob_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, tip, _changed = _random_history(tmp_path, 0)
+    monkeypatch.setenv("GIT_GLOB_PATHSPECS", "1")
+
+    out = churn._run(repo, ("log", "-1", "--format=%H", tip, "--", "."))
+
+    assert out.decode().strip() == tip
