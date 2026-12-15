@@ -5,9 +5,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 RESOLVE = ROOT / ".github" / "actions" / "bob" / "resolve_install.py"
 INSTALL = ROOT / ".github" / "actions" / "bob" / "install.sh"
+INSTALL_JSCPD = INSTALL.with_name("install_jscpd.sh")
 
 
 def _resolve(cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
@@ -67,6 +70,44 @@ def test_git_install_is_not_editable(tmp_path: Path) -> None:
 
     assert f"-m pip install --disable-pip-version-check {spec}" in recorded
     assert " -e " not in recorded
+
+
+@pytest.mark.parametrize("has_pin_helper", [True, False])
+def test_jscpd_installs_the_selected_bob_version(tmp_path: Path, has_pin_helper: bool) -> None:
+    expected = "5.4.3" if has_pin_helper else "5.4.1"
+    package = tmp_path / "bob_quality"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    (package / "tools.py").write_text("class ToolError(Exception): pass\n")
+    (package / "package.json").write_text('{"dependencies": {"jscpd": "5.4.1"}}')
+    (tmp_path / "package.json").write_text('{"dependencies": {"jscpd": "0.0.0"}}')
+    (package / "npm_tools.py").write_text(
+        "from pathlib import Path\n"
+        "from .tools import ToolError\n"
+        "def npm_prefix():\n"
+        "    return Path(__file__).parent\n"
+        "def installed_npm_version(prefix, package):\n"
+        "    version = prefix / 'installed-version'\n"
+        "    if not version.exists():\n"
+        "        raise ToolError()\n"
+        "    return version.read_text()\n"
+        "def install_npm_dependencies(lang):\n"
+        f"    (npm_prefix() / 'installed-version').write_text({expected!r})\n"
+        "    return 0\n"
+        + ("def pinned_npm_versions(): return {'jscpd': '5.4.3'}\n" if has_pin_helper else "")
+    )
+
+    result = subprocess.run(
+        ["bash", str(INSTALL_JSCPD)],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (package / "installed-version").read_text() == expected
 
 
 def test_bob_checkout_installs_the_local_project_with_dev_extras(tmp_path: Path) -> None:
