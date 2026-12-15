@@ -196,6 +196,7 @@ def test_secret_row_rejects_an_end_line_before_its_line(end_line: int) -> None:
         SecretRow("src/a.py", 12, "aws-access-token", _DIGEST, end_line)
 
     assert SecretRow("src/a.py", 12, "aws-access-token", _DIGEST, 12).last_line() == 12
+    assert SecretRow("src/a.py", 12, "aws-access-token", _DIGEST, 14).last_line() == 14
 
 
 def test_load_config_accepts_an_empty_secrets_mapping(tmp_path: Path) -> None:
