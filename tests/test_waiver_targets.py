@@ -29,7 +29,7 @@ from bob_quality.waivers import (
     waivers_path,
     write_waivers,
 )
-from helpers import in_both
+from helpers import in_both, run_bob
 
 FILE = "src/app/m.py"
 UNKNOWN = (
@@ -501,3 +501,13 @@ def test_an_unreadable_cache_is_reported(tmp_path: Path) -> None:
         untested_targets(out)
 
     assert in_both(caught.value)[0].startswith(f"invalid mutation cache: {CACHE_NAME}: ")
+
+
+def test_a_gate_waiver_does_not_read_an_invalid_mutation_cache(tmp_path: Path) -> None:
+    (tmp_path / ".bob").mkdir()
+    (tmp_path / ".bob" / CACHE_NAME).write_text("{not json")
+
+    result = run_bob(tmp_path, "waive", "typing:src/a.py:3", "--reason", "stub sem tipos")
+
+    assert result.returncode == 0, result.stderr
+    assert "typing:src/a.py:3" in (tmp_path / ".bob" / "waivers.yaml").read_text()
