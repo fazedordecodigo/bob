@@ -35,6 +35,20 @@ def test_check_fails_when_changed_function_exceeds_crap_10(tmp_path: Path) -> No
     assert (repo / ".bob" / "report.json").is_file()
 
 
+def test_check_uses_the_first_crap_limit_in_a_yaml_merge_sequence(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    commit_on_branch(repo, "risky", "src/app/risky.py", RISKY_SOURCE, "add untested messy function")
+    (repo / "bob.yaml").write_text(
+        "crap:\n  <<: [{max_per_function: 25}, {max_per_function: 15}]\n"
+    )
+
+    result = run_bob(repo, "check", "--base", "main", "--gates", "crap")
+    payload = json.loads((repo / ".bob" / "report.json").read_text())
+
+    assert result.returncode == 0, payload["gates"]
+    assert payload["top_crap"][0]["crap"] == 20.0
+
+
 def test_check_passes_when_changed_function_stays_under_crap_10(tmp_path: Path) -> None:
     repo = init_python_repo(tmp_path / "repo")
     commit_on_branch(
