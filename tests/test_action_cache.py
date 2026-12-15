@@ -176,7 +176,7 @@ def test_without_a_base_branch_nothing_is_restored(tmp_path: Path) -> None:
         server.shutdown()
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout == ""
+    assert result.stdout == "cache de mutação: miss (sem branch base)\n"
     assert not dest.exists()
 
 
@@ -206,7 +206,7 @@ def test_missing_previous_cache_is_not_an_error(tmp_path: Path) -> None:
     dest = tmp_path / ".bob" / "mutation-cache.json"
     server, base = serve(api)
     try:
-        result = _restore(dest, base, "99")
+        result = _restore(dest, base, "99", base_branch="main")
     finally:
         server.shutdown()
 
@@ -228,7 +228,7 @@ def test_restore_reports_why_every_artifact_was_rejected(tmp_path: Path) -> None
     dest = tmp_path / ".bob" / "mutation-cache.json"
     server, base = serve(api)
     try:
-        result = _restore(dest, base, "99", base_branch="main", head_branch="feature")
+        result = _restore(dest, base, "99", base_branch="main")
     finally:
         server.shutdown()
 
@@ -251,7 +251,7 @@ def test_restore_reports_an_artifact_without_cache_files(tmp_path: Path) -> None
     dest = tmp_path / ".bob" / "mutation-cache.json"
     server, base = serve(api)
     try:
-        result = _restore(dest, base, "99", base_branch="main", head_branch="feature")
+        result = _restore(dest, base, "99", base_branch="main")
     finally:
         server.shutdown()
 

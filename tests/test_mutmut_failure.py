@@ -161,7 +161,7 @@ def test_mutmut_results_timeout_names_the_subcommand_and_limit(
     def expired(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(cmd="mutmut", timeout=180)
 
-    monkeypatch.setattr(mutmut_tool.subprocess, "run", expired)
+    monkeypatch.setattr(mutmut_tool, "run_suite", suite_runner(expired))
 
     with pytest.raises(ToolError) as caught:
         mutmut_tool.mutmut_results(tmp_path)
