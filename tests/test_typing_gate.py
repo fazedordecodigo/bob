@@ -48,8 +48,6 @@ from bob_quality.typing_gate import (
     Waived,
     _checker_rows,
     _diagnostic as parse_diagnostic,
-    _CHECKERS,
-    _diagnostic as parse_diagnostic,
     _heading,
     _miss_text,
     _os_error_detail,

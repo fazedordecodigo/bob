@@ -13,6 +13,8 @@ from bob_quality.diff import (
     _pathspec_batches,
     changed_lines,
     current_commit,
+    git_literal,
+   
     verify_base,
     worktree_lines,
 )
@@ -436,7 +438,7 @@ def test_changed_lines_puts_the_base_after_end_of_options(
         calls.append(args)
         return b""
 
-    monkeypatch.setattr(diff, "_git", spy_git)
+    monkeypatch.setattr(diff, "git_text", spy_git)
     monkeypatch.setattr(diff, "_git_raw", spy_git_raw)
 
     assert changed_lines(tmp_path, "main") == {}
@@ -517,3 +519,18 @@ def test_a_file_added_locally_is_read_from_its_new_side(tmp_path: Path) -> None:
     subprocess.run(["git", "add", FILE], cwd=repo, check=True)
 
     assert worktree_lines(repo, {FILE: {1}}) == {FILE: {3}}
+
+
+
+def test_git_literal_ignores_pathspec_modes_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    commit_on_main(repo, "[a].txt", "glob\n", "glob")
+    commit_on_main(repo, "a.txt", "plain\n", "plain")
+    monkeypatch.setenv("GIT_GLOB_PATHSPECS", "1")
+    monkeypatch.setenv("GIT_ICASE_PATHSPECS", "1")
+
+    assert git_literal(repo, "log", "--format=%s", "--", "[a].txt") == "glob\n"
+    with pytest.raises(GitError):
+        git_literal(repo, "log", "no-such-ref")

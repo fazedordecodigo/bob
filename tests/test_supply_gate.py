@@ -78,6 +78,7 @@ def test_run_supply_gate_blocks_a_missing_package(tmp_path: Path) -> None:
     )
 
 
+
 def test_run_supply_gate_warns_when_the_registry_and_osv_time_out(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     _pyproject(repo, 'dependencies = [\n]\n')

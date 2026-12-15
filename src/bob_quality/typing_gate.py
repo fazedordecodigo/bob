@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import ModuleType
-from typing import ClassVar, Literal, NewType, TypedDict
+from typing import ClassVar, Literal, NewType
 
 def _unreachable(value: object) -> None:
     text = repr(value)
@@ -24,10 +24,22 @@ try:
 except ImportError:
     assert_never = _unreachable
 
-from bob_quality.config import Config, SourceLanguage
+from bob_quality.config import Config
 from bob_quality.diff import repo_relative
 from bob_quality.messages import Message, msg
-from bob_quality.models import GateResult
+from bob_quality.models import (
+    CheckerName,
+    DiagnosticFindingJson,
+    EscapeCode,
+    EscapeFindingJson,
+    GateResult,
+    MeasuredCheckerJson,
+    MissReason,
+    ScanMissReason,
+    SourceLanguage,
+    TypingJson,
+    UnmeasuredCheckerJson,
+)
 from bob_quality.waivers import load_waivers
 
 _toml: ModuleType | None
@@ -43,15 +55,6 @@ else:
     except ImportError:
         _toml = None
 
-CheckerName = Literal["mypy", "pyright", "tsc"]
-EscapeCode = Literal["Any", "type: ignore", "as any", "@ts-ignore", "@ts-expect-error"]
-MissReason = Literal[
-    "missing_executable",
-    "unparseable_output",
-    "exit_outside_measurement",
-    "crashed",
-]
-ScanMissReason = Literal["unreadable", "tokenize_error"]
 DiagnosticCode = NewType("DiagnosticCode", str)
 WaiverId = NewType("WaiverId", str)
 _Presence = Literal["absent", "spawn", "unreadable"]
@@ -216,57 +219,6 @@ class NothingMeasured:
 
 
 TypingVerdict = NoConfig | Clear | Blocked | NothingMeasured
-
-
-class MeasuredCheckerJson(TypedDict):
-    language: SourceLanguage
-    tool: CheckerName
-    outcome: Literal["measured"]
-
-
-class _UnmeasuredCheckerRequired(TypedDict):
-    language: SourceLanguage
-    tool: CheckerName
-    outcome: Literal["unmeasured"]
-    reason: MissReason
-
-
-class UnmeasuredCheckerJson(_UnmeasuredCheckerRequired, total=False):
-    detail: str
-
-
-class DiagnosticFindingJson(TypedDict):
-    kind: Literal["diagnostic"]
-    disposition: Literal["blocking", "waived", "off_diff"]
-    file: str
-    line: int
-    code: str
-    tool: CheckerName
-    waiver_id: str
-
-
-class EscapeFindingJson(TypedDict):
-    kind: Literal["escape"]
-    disposition: Literal["blocking", "waived"]
-    file: str
-    line: int
-    code: EscapeCode
-    waiver_id: str
-
-
-class UnscannedFileJson(TypedDict):
-    file: str
-    reason: ScanMissReason
-
-
-class _TypingJsonRequired(TypedDict):
-    absent: list[SourceLanguage]
-    checkers: list[MeasuredCheckerJson | UnmeasuredCheckerJson]
-    findings: list[DiagnosticFindingJson | EscapeFindingJson]
-
-
-class TypingJson(_TypingJsonRequired, total=False):
-    unscanned: list[UnscannedFileJson]
 
 
 @dataclass(frozen=True)

@@ -47,7 +47,7 @@ class GitError(Exception):
 
 
 def current_commit(cwd: Path) -> str:
-    return _git(cwd, "rev-parse", "HEAD").strip()
+    return git_text(cwd, "rev-parse", "HEAD").strip()
 
 
 def is_option_like(revision: str) -> bool:
@@ -71,7 +71,7 @@ def verify_base(cwd: Path, base: str) -> str:
 
 
 def _rev_parse(cwd: Path, revision: str) -> str:
-    return _git(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", revision).strip()
+    return git_text(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", revision).strip()
 
 
 def changed_lines(cwd: Path, base: str) -> dict[str, set[int]]:
@@ -202,15 +202,24 @@ def _gained_newline(index: int, hunk: _Hunk) -> bool:
     )
 
 
+def git_literal(cwd: Path, *args: str) -> str:
+    """`git --literal-pathspecs`: um glob no caminho não amplia a seleção."""
+    return os.fsdecode(_git_raw(cwd, *args))
+
+
+def literal_git_env() -> dict[str, str]:
+    """O ambiente sem as variáveis que mudam o modo das pathspecs."""
+    return {key: value for key, value in os.environ.items() if key not in _PATHSPEC_MODES}
+
+
 def _git_raw(cwd: Path, *args: str) -> bytes:
-    env = {key: value for key, value in os.environ.items() if key not in _PATHSPEC_MODES}
     try:
         return subprocess.run(
             ["git", "--literal-pathspecs", *args],
             cwd=cwd,
             check=True,
             capture_output=True,
-            env=env,
+            env=literal_git_env(),
         ).stdout
     except subprocess.CalledProcessError as exc:
         raise _command_failed(args, exc) from exc
@@ -369,7 +378,7 @@ def _resolved_relative(cwd: Path, raw: str) -> Path | None:
         return None
 
 
-def _git(cwd: Path, *args: str) -> str:
+def git_text(cwd: Path, *args: str) -> str:
     try:
         completed = subprocess.run(
             ["git", *args],

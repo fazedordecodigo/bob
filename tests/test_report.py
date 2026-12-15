@@ -5,9 +5,8 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-from bob_quality.models import DiffCoverage, DiffLine, GateResult, LanguageDiff, Report
+from bob_quality.models import DiffCoverage, DiffLine, LanguageDiff
 from bob_quality.models import flatten_uncovered
-from bob_quality.report import to_json, to_markdown
 from helpers import RISKY_SOURCE, commit_on_branch, init_python_repo, run_bob
 from bob_quality.messages import msg
 from bob_quality.models import (

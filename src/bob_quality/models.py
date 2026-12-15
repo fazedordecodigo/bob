@@ -11,6 +11,16 @@ from bob_quality.messages import Text
 
 GateStatus = Literal["passed", "warn", "failed", "not_run"]
 CognitiveLanguage = Literal["python", "typescript"]
+SourceLanguage = Literal["python", "typescript"]
+CheckerName = Literal["mypy", "pyright", "tsc"]
+EscapeCode = Literal["Any", "type: ignore", "as any", "@ts-ignore", "@ts-expect-error"]
+MissReason = Literal[
+    "missing_executable",
+    "unparseable_output",
+    "exit_outside_measurement",
+    "crashed",
+]
+ScanMissReason = Literal["unreadable", "tokenize_error"]
 
 SECRET_PREFIX = "secret:"
 
@@ -26,6 +36,8 @@ class SecretRow:
     def __post_init__(self) -> None:
         if self.end_line is None:
             object.__setattr__(self, "end_line", self.line)
+        elif self.end_line < self.line:
+            raise ValueError("secret end line")
 
     def target(self) -> str:
         return f"{SECRET_PREFIX}{self.rule_id}:{self.file}:{self.line}"
@@ -61,7 +73,7 @@ class SecretLedger:
         _require_sorted(self.outside_diff)
         _require_sorted(dropped)
         for row in rows:
-            if row.line < 1 or row.last_line() < row.line:
+            if row.line < 1:
                 raise ValueError("secret line")
 
 
@@ -323,7 +335,7 @@ class GateResult:
 
 class _FocusRequired(TypedDict):
     file: str
-    risk: float
+    risk: float | str
 
 
 class FocusRow(_FocusRequired, total=False):
@@ -346,12 +358,12 @@ class _MetricDetails(_MetricLocation, total=False):
 
 
 class MetricRow(_MetricDetails):
-    cc: int
+    cc: float
     coverage: float
 
 
 class _LegacyDebtRow(_MetricDetails, total=False):
-    cc: int
+    cc: float
     coverage: float
 
 
@@ -363,6 +375,103 @@ class WaiverRow(TypedDict):
     reason: str
     author: str
     date: str
+
+
+class _SurvivorLocation(TypedDict):
+    id: str
+    function: str
+    file: str
+    line: int
+
+
+class SurvivorRow(_SurvivorLocation, total=False):
+    operator: str | None
+    status: MutantStatus
+    waiver: str | None
+    blocking: bool
+    target: str | None
+
+
+class UncoveredFunction(TypedDict):
+    file: str
+    function: str
+    count: int
+
+
+class NoCoverage(TypedDict):
+    total: int
+    functions: list[UncoveredFunction]
+
+
+class MutationSummary(TypedDict, total=False):
+    remutated: list[str]
+    reused: list[str]
+    no_coverage: NoCoverage
+
+
+class MeasuredCheckerJson(TypedDict):
+    language: SourceLanguage
+    tool: CheckerName
+    outcome: Literal["measured"]
+
+
+class _UnmeasuredCheckerRequired(TypedDict):
+    language: SourceLanguage
+    tool: CheckerName
+    outcome: Literal["unmeasured"]
+    reason: MissReason
+
+
+class UnmeasuredCheckerJson(_UnmeasuredCheckerRequired, total=False):
+    detail: str
+
+
+class DiagnosticFindingJson(TypedDict):
+    kind: Literal["diagnostic"]
+    disposition: Literal["blocking", "waived", "off_diff"]
+    file: str
+    line: int
+    code: str
+    tool: CheckerName
+    waiver_id: str
+
+
+class EscapeFindingJson(TypedDict):
+    kind: Literal["escape"]
+    disposition: Literal["blocking", "waived"]
+    file: str
+    line: int
+    code: EscapeCode
+    waiver_id: str
+
+
+class UnscannedFileJson(TypedDict):
+    file: str
+    reason: ScanMissReason
+
+
+class _TypingJsonRequired(TypedDict):
+    absent: list[SourceLanguage]
+    checkers: list[MeasuredCheckerJson | UnmeasuredCheckerJson]
+    findings: list[DiagnosticFindingJson | EscapeFindingJson]
+
+
+class TypingJson(_TypingJsonRequired, total=False):
+    unscanned: list[UnscannedFileJson]
+
+
+class TypingFindingRow(TypedDict):
+    file: str
+    line: int
+    code: str
+    disposition: str
+    waiver_id: str
+
+
+class SavedTyping(TypedDict):
+    """Seção `typing` lida de um report.json, inteira; o tipo nomeia só as colunas que o Markdown usa."""
+
+    findings: list[TypingFindingRow]
 
 
 @dataclass
@@ -382,15 +491,15 @@ class Report:
     reproduce: str = ""
     exit_code: int = 0
     waivers: list[WaiverRow] = field(default_factory=list)
-    survivors: list[dict[str, object]] = field(default_factory=list)
-    mutation: dict[str, object] | None = None
+    survivors: list[SurvivorRow] = field(default_factory=list)
+    mutation: MutationSummary | None = None
     diff_coverage: DiffCoverage | None = None
     test_smells: tuple[TestSmell, ...] | None = None
     cognitive: list[CognitiveFunction] = field(default_factory=list)
     churn: ChurnSection = field(default_factory=ChurnUnavailable)
     supply: SupplyReport | None = None
     security: SecurityReport | None = None
-    typing: dict[str, object] | None = None
+    typing: TypingJson | SavedTyping | None = None
     secrets: SecretLedger | None = None
     dead_code: DeadSection | None = None
 

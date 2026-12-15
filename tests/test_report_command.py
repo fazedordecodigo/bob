@@ -407,6 +407,51 @@ def test_report_renders_an_exact_clone_and_old_debt(tmp_path: Path) -> None:
     assert "| add | app.py | 1 |" in markdown
 
 
+def test_report_reloads_the_typed_sections_without_changing_the_json(tmp_path: Path) -> None:
+    sections = {
+        "focus": [{"file": "app.py", "risk": 12.5, "clone": False}, {"file": "old.py", "risk": "high"}],
+        "top_crap": [
+            _metric(lang="python", module="app", end_line=9, changed=True, delta=None),
+            _metric(name="sub", cc=3.0, delta=-1),
+        ],
+        "old_debt": [
+            {"name": "legacy", "file": "old.py", "start_line": 9, "crap": 30},
+            {**_metric(name="older", lang="typescript", module="old", end_line=20, changed=False)},
+        ],
+        "waivers": [{"id": "fn", "reason": "because", "author": "ada", "date": "2026-10-11"}],
+        "survivors": [
+            {
+                "id": "app.add__mutmut_1",
+                "function": "add",
+                "file": "app.py",
+                "line": 4,
+                "operator": None,
+                "status": "survived",
+                "waiver": None,
+                "blocking": True,
+                "target": "app.py::add::ROR",
+            },
+            {"id": "app.sub__mutmut_2", "function": "sub", "file": "app.py", "line": 8, "waiver": "ok", "blocking": False},
+        ],
+        "mutation": {
+            "remutated": ["app.py::add"],
+            "reused": [],
+            "no_coverage": {"total": 1, "functions": [{"file": "app.py", "function": "add", "count": 1}]},
+        },
+        "typing": {
+            "findings": [
+                {"file": "app.py", "line": 3, "code": "arg-type", "disposition": "blocking", "waiver_id": "types:app.py:3"}
+            ]
+        },
+    }
+    _save(tmp_path, {**_MINIMAL, **sections})
+
+    reserialized = to_json(load_saved_report(tmp_path / ".bob"))
+
+    assert {key: reserialized[key] for key in sections} == sections
+    assert json.dumps(reserialized["top_crap"]) == json.dumps(sections["top_crap"])
+
+
 def test_missing_report_exits_4_and_writes_nothing(tmp_path: Path) -> None:
     result = run_bob(tmp_path, "report", "--lang", "pt-BR")
     missing = tmp_path / ".bob" / "report.json"
@@ -755,6 +800,29 @@ def test_report_accepts_saved_typing_without_unscanned(tmp_path: Path) -> None:
 
     assert result.returncode == 0
     assert result.stderr == ""
+
+
+def test_a_saved_typing_section_round_trips_whole(tmp_path: Path) -> None:
+    payload = dict(_MINIMAL)
+    payload["typing"] = {
+        "absent": ["typescript"],
+        "checkers": [{"language": "python", "tool": "mypy", "outcome": "measured"}],
+        "findings": [
+            {
+                "kind": "diagnostic",
+                "disposition": "blocking",
+                "file": "src/app.py",
+                "line": 4,
+                "code": "assignment",
+                "tool": "mypy",
+                "waiver_id": "typing:src/app.py:4:assignment",
+            }
+        ],
+        "unscanned": [{"file": "src/old.py", "reason": "unreadable"}],
+    }
+    saved = _save(tmp_path, payload)
+
+    assert to_json(load_saved_report(saved.parent))["typing"] == payload["typing"]
 
 
 def test_report_renders_an_empty_security_report(tmp_path: Path) -> None:
@@ -1210,10 +1278,11 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
         ({**_MINIMAL, "secrets": [_secret(), _secret()]}, "secrets (duplicate secret row)"),
         ({**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:12:0123456789ab")]}, "waiver_id (must be one of secret:aws-access-token:src/app.py:12)"),
         ({**_MINIMAL, "secrets": [_secret(end_line="12")]}, "end_line (must be an integer)"),
-        ({**_MINIMAL, "secrets": [_secret(end_line=11)]}, "secrets (secret line)"),
+        ({**_MINIMAL, "secrets": [_secret(end_line=11)]}, "secrets (secret end line)"),
+        ({**_MINIMAL, "secrets": [_secret(end_line=0)]}, "secrets (secret end line)"),
         (
             {**_MINIMAL, "secrets": [], "secrets_waived": [{**_secret(end_line=11), "in_diff": True, "reason": "x"}]},
-            "secrets (secret line)",
+            "secrets (secret end line)",
         ),
         ({**_MINIMAL, "secrets": [_secret(waiver_id="secret:aws-access-token:src/app.py:13")]}, "waiver_id (must be one of secret:aws-access-token:src/app.py:12)"),
         ({**_MINIMAL, "secrets": [_secret(waiver_id=1)]}, "waiver_id (must be a string)"),
@@ -1503,6 +1572,29 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
             },
             "churn.hotspots (unexpected value)",
         ),
+        ({**_MINIMAL, "waivers": [{"id": "fn", "author": "ada", "date": "2026-10-11"}]}, "reason (must be a string)"),
+        ({**_MINIMAL, "waivers": [{"id": "fn", "reason": 1, "author": "ada", "date": "2026-10-11"}]}, "reason (must be a string)"),
+        ({**_MINIMAL, "waivers": [{"id": 1, "reason": "because", "author": "ada", "date": "2026-10-11"}]}, "id (must be a string)"),
+        ({**_MINIMAL, "waivers": [{"id": "fn", "reason": "because", "author": None, "date": "2026-10-11"}]}, "author (must be a string)"),
+        ({**_MINIMAL, "waivers": [{"id": "fn", "reason": "because", "author": "ada", "date": 20261011}]}, "date (must be a string)"),
+        ({**_MINIMAL, "focus": [{"file": "app.py", "risk": None}]}, "risk (must be a number)"),
+        ({**_MINIMAL, "focus": [{"file": "app.py", "risk": True}]}, "risk (must be a number)"),
+        ({**_MINIMAL, "top_crap": [_metric(lang=1)]}, "lang (must be a string)"),
+        ({**_MINIMAL, "top_crap": [_metric(module=None)]}, "module (must be a string)"),
+        ({**_MINIMAL, "top_crap": [_metric(end_line="9")]}, "end_line (must be an integer)"),
+        ({**_MINIMAL, "top_crap": [_metric(changed="yes")]}, "changed (must be a boolean)"),
+        ({**_MINIMAL, "old_debt": [{"name": "legacy", "file": "old.py", "start_line": 9, "crap": 30, "cc": "2"}]}, "cc (must be a number)"),
+        ({**_MINIMAL, "old_debt": [{"name": "legacy", "file": "old.py", "start_line": 9, "crap": 30, "coverage": None}]}, "coverage (must be a number)"),
+        ({**_MINIMAL, "old_debt": [{"name": "legacy", "file": "old.py", "start_line": 9, "crap": 30, "changed": 1}]}, "changed (must be a boolean)"),
+        ({**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "operator": 1}]}, "operator (must be a string)"),
+        ({**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "status": "alive"}]}, "status (must be one of killed, survived, timeout, no_coverage)"),
+        ({**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "status": None}]}, "status (must be a string)"),
+        ({**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "waiver": 1}]}, "waiver (must be a string)"),
+        ({**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "target": 1}]}, "target (must be a string)"),
+        ({**_MINIMAL, "survivors": [{"id": "x", "function": "add", "file": "app.py", "line": 4, "blocking": "no"}]}, "blocking (must be a boolean)"),
+        ({**_MINIMAL, "mutation": {"remutated": "app.py::add"}}, "remutated (must be a list)"),
+        ({**_MINIMAL, "mutation": {"reused": [1]}}, "reused[0] (must be a string)"),
+        ({**_MINIMAL, "mutation": {"no_coverage": {"functions": []}}}, "total (must be an integer)"),
     ],
 )
 def test_invalid_saved_report_exits_4(tmp_path: Path, payload: object, problem: str) -> None:
