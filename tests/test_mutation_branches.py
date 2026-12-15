@@ -971,6 +971,7 @@ def test_invoke_drops_pytest_variables_and_captures_text(
     monkeypatch.setattr(stryker_gate, "run_suite", suite_runner(fake))
     monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/test_mutation_branches.py")
     monkeypatch.setenv("BOB_KEEP", "yes")
+    monkeypatch.delenv("NODE_OPTIONS", raising=False)
 
     completed = stryker_gate._invoke(tmp_path, report, ["npx", "stryker"])
 
@@ -980,6 +981,8 @@ def test_invoke_drops_pytest_variables_and_captures_text(
     assert isinstance(env, dict)
     assert "PYTEST_CURRENT_TEST" not in env
     assert env["BOB_KEEP"] == "yes"
+    preload = Path(stryker_gate.__file__).resolve().parent / "js" / "stryker-empty-coverage.mjs"
+    assert env["NODE_OPTIONS"] == f'--import "{preload.as_uri()}"'
 
 
 def test_relative_outside_the_repo_is_absolute(tmp_path: Path) -> None:

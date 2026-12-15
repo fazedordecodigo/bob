@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+YAML merge sequences keep the first mapping's value when several mappings specify the same key. For example, `crap.max_per_function` no longer takes its limit from a later mapping after the PyYAML update.
+
+Sequências de mesclagem YAML mantêm o valor do primeiro mapeamento quando vários mapeamentos especificam a mesma chave. Por exemplo, `crap.max_per_function` não usa mais o limite de um mapeamento posterior após a atualização do PyYAML.
+
+With the updated Python dependencies, the mutation gate still reports TypeScript mutants as uncovered when no test reaches any of the changed functions. Stryker no longer treats that empty coverage as if coverage analysis were off.
+
+Com as dependências Python atualizadas, o gate de mutação continua indicando mutantes TypeScript sem cobertura quando nenhum teste executa as funções alteradas. O Stryker não trata mais essa cobertura vazia como se a análise estivesse desligada.
+
 When mypy, pyright, or tsc cannot start for a reason other than a missing file, the typing gate now shows the operating system error, as in `mypy crashed: Permission denied`. The `unmeasured` checker row in `report.json` carries it in the optional `detail` field.
 
 Quando o mypy, o pyright ou o tsc não iniciam por um motivo que não seja arquivo ausente, o gate de tipagem agora mostra o erro do sistema operacional, como em `mypy quebrou: Permission denied`. A linha `unmeasured` do checker no `report.json` traz esse erro no campo opcional `detail`.

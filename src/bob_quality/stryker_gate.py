@@ -35,6 +35,7 @@ REPORT_NAME = "stryker-report.json"
 CONFIG_NAME = "stryker.config.json"
 TEMP_NAME = "stryker-tmp"
 MUTATE_EXTENSIONS = TS_EXTENSIONS
+_COVERAGE_PRELOAD = Path(__file__).resolve().parent / "js" / "stryker-empty-coverage.mjs"
 # Frase do ConfigError em @stryker-mutator/core (3-dry-run-executor).
 _DRY_RUN_FAILED = "There were failed tests in the initial test run."
 _CORE = "@stryker-mutator/core"
@@ -318,7 +319,10 @@ def _invoke(
     cwd: Path, report_path: Path, argv: list[str]
 ) -> subprocess.CompletedProcess[str]:
     report_path.unlink(missing_ok=True)
-    return run_suite(argv, cwd, suite_env(), timeout=_RUN_TIMEOUT_SECONDS)
+    env = suite_env()
+    options = env.get("NODE_OPTIONS", "")
+    env["NODE_OPTIONS"] = f'{options} --import "{_COVERAGE_PRELOAD.as_uri()}"'.strip()
+    return run_suite(argv, cwd, env, timeout=_RUN_TIMEOUT_SECONDS)
 
 
 def _dry_run_failed(completed: subprocess.CompletedProcess[str]) -> bool:

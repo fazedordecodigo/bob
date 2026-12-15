@@ -13,7 +13,7 @@ from helpers import commit_on_branch, init_ts_repo, run_bob_subprocess
 
 _SAFE = """\
 export function add(left: number, right: number): number {
-  return left + right;
+  return right + left;
 }
 
 export function label(value: number): string {

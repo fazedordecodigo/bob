@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+from yaml.constructor import ConstructorError
 
 from bob_quality.config import (
     Config,
@@ -13,6 +14,7 @@ from bob_quality.config import (
     resolve_language,
 )
 from bob_quality.messages import reason, render
+from bob_quality.yaml_text import parse_yaml
 
 FULL_YAML = """\
 base: origin/develop
@@ -728,6 +730,56 @@ def test_load_config_lets_an_explicit_key_override_a_merged_one(tmp_path: Path) 
 
     assert loaded.max_crap == 15.0
     assert loaded.crap_scope == "all"
+
+
+def test_load_config_prefers_the_first_mapping_in_a_merge_sequence(tmp_path: Path) -> None:
+    (tmp_path / "bob.yaml").write_text(
+        "crap:\n"
+        "  <<: [{max_per_function: 25}, {max_per_function: 15, scope: all}]\n"
+    )
+
+    loaded = load_config(None, tmp_path)
+
+    assert loaded.max_crap == 25.0
+    assert loaded.crap_scope == "all"
+
+
+def test_load_config_preserves_overrides_inside_merged_aliases(tmp_path: Path) -> None:
+    (tmp_path / "bob.yaml").write_text(
+        "<<: {crap: &defaults {max_per_function: 15, scope: all}}\n"
+        "crap:\n"
+        "  <<: [{<<: *defaults, max_per_function: 25}, *defaults, *defaults]\n"
+    )
+
+    loaded = load_config(None, tmp_path)
+
+    assert loaded.max_crap == 25.0
+    assert loaded.crap_scope == "all"
+
+
+@pytest.mark.parametrize(
+    ("source", "problem", "column"),
+    [
+        ("42", "expected a mapping or list of mappings for merging, but found scalar", 6),
+        ("[{}, 42]", "expected a mapping for merging, but found scalar", 11),
+    ],
+)
+def test_load_config_rejects_a_non_mapping_merge_source(
+    tmp_path: Path, source: str, problem: str, column: int
+) -> None:
+    (tmp_path / "bob.yaml").write_text(f"crap:\n  <<: {source}\n")
+
+    assert _config_error(tmp_path) == (
+        "invalid YAML in bob.yaml: while constructing a mapping",
+        "YAML inválido em bob.yaml: while constructing a mapping",
+    )
+
+    with pytest.raises(ConstructorError) as error:
+        parse_yaml(f"crap:\n  <<: {source}\n")
+
+    assert error.value.problem == problem
+    assert (error.value.context_mark.line, error.value.context_mark.column) == (1, 2)
+    assert (error.value.problem_mark.line, error.value.problem_mark.column) == (1, column)
 
 
 def test_load_config_rejects_an_unhashable_key_with_exit_4_text(tmp_path: Path) -> None:

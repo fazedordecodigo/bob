@@ -35,7 +35,7 @@ def _only_stryker(monkeypatch: pytest.MonkeyPatch, fake):
 
 SAFE_TS = """\
 export function add(left: number, right: number): number {
-  return left + right;
+  return right + left;
 }
 
 export function scale(value: number): number {
@@ -119,7 +119,8 @@ def test_incremental_argv_deletes_a_stale_report_and_ignores_exit_1(
         seen.append(report.exists())
         report.write_text(_KILLED)
         assert kwargs["cwd"] == repo
-        assert kwargs["env"]["NODE_OPTIONS"] == "--no-warnings"
+        preload = Path(__file__).resolve().parents[1] / "src/bob_quality/js/stryker-empty-coverage.mjs"
+        assert kwargs["env"]["NODE_OPTIONS"] == f'--no-warnings --import "{preload.as_uri()}"'
         return subprocess.CompletedProcess(args, 1, stdout="", stderr="")
 
     _only_stryker(monkeypatch, fake_run)
@@ -150,7 +151,7 @@ def test_incremental_argv_deletes_a_stale_report_and_ignores_exit_1(
         "--incrementalFile",
         ".bob/stryker-incremental.json",
         "--mutate",
-        "src/safe.ts:1-5,src/safe.ts:5-7",
+        "src/safe.ts:1-3,src/safe.ts:5-7",
         "--concurrency",
         "7",
     ]
