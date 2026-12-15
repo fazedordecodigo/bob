@@ -172,7 +172,7 @@ def test_composite_action_comments_uploads_cache_and_keeps_bob_status() -> None:
     assert node_with["node-version"] == "22.18.0"
     assert "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce" in str(node["uses"])
     jscpd = next(step for step in steps if "install_jscpd.sh" in str(step.get("run", "")))
-    assert jscpd.get("env", {}).get("JSCPD_VERSION") == "5.4.1"
+    assert "JSCPD_VERSION" not in jscpd.get("env", {})
     assert text.index("setup-node") < text.index("install.sh")
     assert text.index("install.sh") < text.index("install_jscpd.sh")
     assert text.index("install_jscpd.sh") < text.index("run_check.sh")
