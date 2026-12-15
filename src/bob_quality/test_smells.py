@@ -105,6 +105,7 @@ class LanguageBroken:
     language: SourceLanguage
     detail: Text
     eslint_version: str | None = None
+    skipped: tuple[SkippedTest, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -149,11 +150,11 @@ def fold_outcomes(
     outcomes: tuple[LanguageOutcome, ...],
 ) -> tuple[GateResult, tuple[TestSmell, ...]]:
     measured, broken = _split_outcomes(outcomes)
-    detail = _join_details(tuple(item.detail for item in broken))
     if not measured:
-        return _unmeasured(detail)
+        return _unmeasured(_join_details(tuple(item.detail for item in broken)))
+    detail = _join_details(tuple(item.detail for item in broken if not item.skipped))
     findings = _sorted_findings(measured)
-    return _verdict(findings, detail, _skipped_detail(measured)), findings
+    return _verdict(findings, detail, _skipped_detail((*measured, *broken))), findings
 
 
 def run_test_smells_gate(
@@ -182,7 +183,7 @@ def measure_python(
         changed = frozenset(diff_lines[relative])
         findings.extend(_tree_smells(tree, relative, changed))
     if paths and len(skipped) == len(paths):
-        return LanguageBroken("python", _unparsed(tuple(skipped)))
+        return LanguageBroken("python", _unparsed(tuple(skipped)), skipped=tuple(skipped))
     return LanguageMeasured("python", tuple(findings), skipped=tuple(skipped))
 
 
@@ -340,7 +341,7 @@ def _skipped_reason(unwaived: int, skipped: Text, detail: Text | None) -> Text:
     return _warn_reason(unwaived, tail)
 
 
-def _skipped_detail(measured: tuple[LanguageMeasured, ...]) -> Text | None:
+def _skipped_detail(measured: tuple[LanguageMeasured | LanguageBroken, ...]) -> Text | None:
     skipped = tuple(item for outcome in measured for item in outcome.skipped)
     if not skipped:
         return None
