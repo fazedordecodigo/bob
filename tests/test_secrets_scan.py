@@ -713,16 +713,29 @@ def test_a_waiver_stops_matching_when_the_line_text_changes(
 
 
 @pytest.mark.parametrize(
-    "item",
+    ("item", "detail"),
     [
-        {"File": "src/missing.py", "StartLine": 1, "RuleID": _AWS},
-        {"File": "src/a.py", "StartLine": 11, "RuleID": _AWS},
-        {"File": "src/a.py", "StartLine": 1, "EndLine": "2", "RuleID": _AWS},
+        (
+            {"File": "src/missing.py", "StartLine": 1, "RuleID": _AWS},
+            ("File is not readable", "File não pode ser lido"),
+        ),
+        (
+            {"File": "src/a.py", "StartLine": 11, "RuleID": _AWS},
+            ("StartLine to EndLine are not lines of File", "StartLine a EndLine não são linhas de File"),
+        ),
+        (
+            {"File": "src/a.py", "StartLine": 1, "EndLine": "2", "RuleID": _AWS},
+            ("invalid EndLine", "EndLine inválido"),
+        ),
     ],
     ids=["missing file", "past the end", "text EndLine"],
 )
 def test_a_row_whose_text_cannot_be_read_is_exit_4(
-    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, item: dict[str, object]
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    item: dict[str, object],
+    detail: tuple[str, str],
 ) -> None:
     _install(tmp_path, monkeypatch, Gitleaks((Detect(json.dumps([item])),)))
 
@@ -732,7 +745,10 @@ def test_a_row_whose_text_cannot_be_read_is_exit_4(
         "exit_code": 4,
         "name": "secrets",
         "status": "not_run",
-        "reason": _UNREADABLE,
+        "reason": (
+            f"gitleaks report is not the JSON list this gate parses: {detail[0]}",
+            f"o relatório do gitleaks não é a lista JSON que este gate lê: {detail[1]}",
+        ),
         "ledger": None,
         "versions": {"gitleaks": "8.30.1"},
     }

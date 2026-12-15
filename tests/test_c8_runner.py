@@ -12,7 +12,7 @@ import pytest
 from bob_quality.adapters.istanbul import parse_coverage_final
 from bob_quality.npm_tools import _coverage_report_exists, run_vitest_under_c8, vitest_run_under_c8
 from bob_quality.tools import SuiteRun, ToolError
-from helpers import in_both
+from helpers import in_both, suite_runner
 
 FIXTURE_TS = Path(__file__).parent / "fixtures" / "ts_app"
 _EXCLUDE = ["tests", "node_modules", "dist"]
@@ -298,7 +298,7 @@ def test_failed_vitest_returns_its_code_and_the_output_tail(
         (reports / "coverage-final.json").write_text("{}")
         return subprocess.CompletedProcess(args, 1, stdout="Tests 1 failed\n", stderr="FAIL a.test.ts\n")
 
-    monkeypatch.setattr("bob_quality.npm_tools.subprocess.run", fake_run)
+    monkeypatch.setattr("bob_quality.npm_tools.run_suite", suite_runner(fake_run))
 
     run = vitest_run_under_c8(FIXTURE_TS, ["src"], reports, _EXCLUDE)
 
