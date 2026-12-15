@@ -538,7 +538,7 @@ def test_measure_python_reports_a_broken_baseline(tmp_path: Path) -> None:
     assert probed.gate is not None
     assert probed.gate.name == "crap"
     assert probed.gate.status == "not_run"
-    assert render(probed.gate.reason, "en") == "baseline tests failed before measuring (pytest exit 4)"
+    assert render(probed.gate.reason, "en") == "baseline tests failed before measuring (pytest exit 4): 1 failed in 0.01s"
 
 
 def test_measure_python_reports_an_unavailable_hold(tmp_path: Path) -> None:
