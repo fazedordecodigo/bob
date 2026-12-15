@@ -37,7 +37,7 @@ from bob_quality.suite_memo import (
     _export_name,
     _write_python_export,
 )
-from bob_quality.tools import PythonStarted, ToolError
+from bob_quality.tools import PythonStarted, SuiteRun, ToolError
 from bob_quality.waivers import Waiver
 from helpers import (
     commit_on_branch,
@@ -526,14 +526,14 @@ def test_measure_python_names_a_missing_tool(monkeypatch: pytest.MonkeyPatch, tm
 
 
 def test_measure_python_reports_a_broken_baseline(tmp_path: Path) -> None:
-    memo = _Memo(HoldBroken(4))
+    memo = _Memo(HoldBroken(4, tail="1 failed in 0.01s"))
 
     probed = measure_python(tmp_path, _probe_config(), {}, None, memo)
 
     assert memo.hold_args == (tmp_path, ("src",), None)
     assert memo.json_args is None
     assert probed.exit_code == BASELINE_BROKEN
-    assert probed.baseline is not None and probed.baseline.code == 4
+    assert probed.baseline == SuiteRun(4, "1 failed in 0.01s")
     assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
     assert probed.gate is not None
     assert probed.gate.name == "crap"
@@ -591,7 +591,7 @@ def test_measure_python_reports_a_bad_lizard_row(
 
 
 def test_measure_python_builds_metrics_from_the_hold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    started = PythonStarted(5, tmp_path / "coverage.rc")
+    started = PythonStarted(5, tmp_path / "coverage.rc", "2 failed in 0.02s")
     raw = json.dumps(
         {"files": {"src/app/safe.py": {"executed_lines": [1], "missing_lines": []}}}
     )
@@ -621,7 +621,7 @@ def test_measure_python_builds_metrics_from_the_hold(tmp_path: Path, monkeypatch
     assert memo.json_args == (tmp_path, ("src",), coverage)
     assert probed.exit_code is None
     assert probed.gate is None
-    assert probed.baseline is not None and probed.baseline.code == 5
+    assert probed.baseline == SuiteRun(5, "2 failed in 0.02s")
     assert probed.versions == {"lizard": "1.24.1", "coverage.py": "7.16.2"}
     assert len(probed.metrics) == 1
     metric = probed.metrics[0]
