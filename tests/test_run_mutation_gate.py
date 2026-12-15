@@ -489,14 +489,18 @@ def test_the_gate_lizards_a_large_diff_in_batches(
         seen.append(list(include))
         return real(cwd, include, exclude)
 
-    monkeypatch.setattr(mutate, "run_lizard_csv", spy)
-    monkeypatch.setattr(mutate, "_LIZARD_BATCH", 1)
-    wanted = frozenset({"src/app/weak.py", "src/app/other.py"})
+    wanted = frozenset({"src/app/weak.py", "src/app/other.py", "src/app/third.py"})
     (repo / "src" / "app" / "other.py").write_text("def elsewhere(n):\n    return n\n")
+    (repo / "src" / "app" / "third.py").write_text("def third(n):\n    return n\n")
+    whole = mutate._measured_functions(repo, CONFIG, wanted)
+    monkeypatch.setattr(mutate, "run_lizard_csv", spy)
+    monkeypatch.setattr(mutate, "_LIZARD_BATCH", 2)
 
     functions = mutate._measured_functions(repo, CONFIG, wanted)
 
-    assert sorted(seen) == [["src/app/other.py"], ["src/app/weak.py"]]
+    assert sorted(len(batch) for batch in seen) == [1, 2]
+    assert sorted(path for batch in seen for path in batch) == sorted(wanted)
+    assert sorted(functions, key=repr) == sorted(whole, key=repr)
     assert {item.file for item in functions} == wanted
 
 
