@@ -162,7 +162,7 @@ def _item_field(index: int, key: str | None = None) -> str:
     return f"{field}.{key}"
 
 
-def _gate_waiver_id(target: str) -> bool:
+def gate_waiver_id(target: str) -> bool:
     namespace, _, detail = target.partition(":")
     return namespace in _GATE_WAIVER_NAMESPACES and bool(detail) and not detail.startswith(":")
 
@@ -184,7 +184,7 @@ def add_waiver(
         raise WaiverError(msg("waiver.no_target"))
     if wanted not in known and wanted in untested:
         raise WaiverError(msg("waiver.not_a_test", target=wanted))
-    if wanted not in known and not _gate_waiver_id(wanted):
+    if wanted not in known and not gate_waiver_id(wanted):
         raise WaiverError(msg("waiver.unknown_target", target=wanted))
     waiver = Waiver(
         id=wanted,

@@ -759,6 +759,10 @@ def focus_with_survivors(
     return rows
 
 
+_LIZARD_BATCH = 200
+"""Um diff grande vai ao lizard em lotes para não estourar o limite de argumentos do sistema."""
+
+
 def _measured_functions(
     cwd: Path, config: Config, wanted: frozenset[str] | None = None
 ) -> list[CyclomaticFunction]:
@@ -772,7 +776,8 @@ def _measured_functions(
         ]
         if not paths:
             return []
-    raw = run_lizard_csv(cwd, paths, config.exclude)
+    batches = [paths[start : start + _LIZARD_BATCH] for start in range(0, len(paths), _LIZARD_BATCH)]
+    raw = "".join(run_lizard_csv(cwd, batch, config.exclude) for batch in batches or [paths])
     functions = parse_lizard_csv(raw)
     measured: list[CyclomaticFunction] = []
     for item in functions:
