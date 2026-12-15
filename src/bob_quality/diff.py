@@ -31,16 +31,6 @@ _LOCAL_DIFF = (
 )
 _DIFF_HEADER_RE = re.compile(r"^diff --git .*$", re.MULTILINE)
 _PATCH_PATH_RE = re.compile(r'(?:---|\+\+\+) "?[ab]/')
-_C_ESCAPE_RE = re.compile(rb"\\([0-7]{3}|.)", re.DOTALL)
-_C_ESCAPES = {
-    b"a": b"\a",
-    b"b": b"\b",
-    b"t": b"\t",
-    b"n": b"\n",
-    b"v": b"\v",
-    b"f": b"\f",
-    b"r": b"\r",
-}
 
 
 class DiffHunk(NamedTuple):
@@ -57,7 +47,7 @@ class GitError(Exception):
 
 
 def current_commit(cwd: Path) -> str:
-    return _git(cwd, "rev-parse", "HEAD").strip()
+    return git_text(cwd, "rev-parse", "HEAD").strip()
 
 
 def is_option_like(revision: str) -> bool:
@@ -81,7 +71,7 @@ def verify_base(cwd: Path, base: str) -> str:
 
 
 def _rev_parse(cwd: Path, revision: str) -> str:
-    return _git(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", revision).strip()
+    return git_text(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", revision).strip()
 
 
 def changed_lines(cwd: Path, base: str) -> dict[str, set[int]]:
@@ -199,13 +189,8 @@ def _patch_path(raw: str) -> str:
     """O caminho sem o prefixo, sem as aspas do git e sem o tab que ele põe quando há espaço."""
     raw = raw.removesuffix("\t")
     if raw.startswith('"'):
-        raw = os.fsdecode(_C_ESCAPE_RE.sub(_unescape, os.fsencode(raw[1:-1])))
+        raw = unquote_c_path(raw)
     return raw[2:]
-
-
-def _unescape(match: re.Match[bytes]) -> bytes:
-    code = match.group(1)
-    return bytes([int(code, 8)]) if len(code) == 3 else _C_ESCAPES.get(code, code)
 
 
 def _gained_newline(index: int, hunk: _Hunk) -> bool:
@@ -215,6 +200,11 @@ def _gained_newline(index: int, hunk: _Hunk) -> bool:
         and index == len(hunk.old_text) - 1
         and hunk.new_text[index : index + 1] == hunk.old_text[index:]
     )
+
+
+def git_literal(cwd: Path, *args: str) -> str:
+    """`git --literal-pathspecs`: um glob no caminho não amplia a seleção."""
+    return os.fsdecode(_git_raw(cwd, *args))
 
 
 def _git_raw(cwd: Path, *args: str) -> bytes:
@@ -384,7 +374,7 @@ def _resolved_relative(cwd: Path, raw: str) -> Path | None:
         return None
 
 
-def _git(cwd: Path, *args: str) -> str:
+def git_text(cwd: Path, *args: str) -> str:
     try:
         completed = subprocess.run(
             ["git", *args],

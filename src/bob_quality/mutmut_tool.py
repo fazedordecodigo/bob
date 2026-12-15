@@ -23,9 +23,6 @@ _QUERY_TIMEOUT_SECONDS = 180
 _RUN_TIMEOUT_SECONDS = 1800
 
 
-_BASELINE_TIMEOUT_SECONDS = 900
-
-
 def pytest_exit_code(cwd: Path) -> SuiteRun:
     """Roda a suíte uma vez. Devolve o exit code e o fim da saída, sem transformar falha em erro."""
     env = _clean_env()
