@@ -1,36 +1,14 @@
 from __future__ import annotations
 
-import io
 import json
 import os
-import subprocess
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import pytest
+from helpers import run_bob
 
 from bob_quality.churn import ChurnUnavailable
-from bob_quality.cli import main
 from bob_quality.report import _os_detail, load_saved_report, to_json
-
-
-def _invoke(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    previous_cwd = Path.cwd()
-    previous_env = os.environ.copy()
-    stdout = io.StringIO()
-    stderr = io.StringIO()
-    try:
-        os.environ.pop("BOB_LANG", None)
-        os.chdir(repo)
-        with redirect_stdout(stdout), redirect_stderr(stderr):
-            code = main(list(args))
-    finally:
-        os.chdir(previous_cwd)
-        os.environ.clear()
-        os.environ.update(previous_env)
-    return subprocess.CompletedProcess(
-        ["bob", *args], code, stdout.getvalue(), stderr.getvalue()
-    )
 
 
 _COGNITIVE = {
@@ -158,7 +136,7 @@ def test_report_renders_the_saved_json_and_keeps_the_exit_code(tmp_path: Path) -
     saved = _save(tmp_path, _MINIMAL)
     before = saved.read_bytes()
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 0
     assert result.stderr == ""
@@ -175,7 +153,7 @@ def test_report_renders_the_saved_json_and_keeps_the_exit_code(tmp_path: Path) -
 def test_report_follows_the_language_flag(tmp_path: Path) -> None:
     _save(tmp_path, _MINIMAL)
 
-    result = _invoke(tmp_path, "report", "--lang", "pt-BR")
+    result = run_bob(tmp_path, "report", "--lang", "pt-BR")
 
     assert result.returncode == 0
     assert (tmp_path / ".bob" / "report.md").read_text() == _PT
@@ -204,7 +182,7 @@ def test_report_restores_diff_coverage_and_test_smells(tmp_path: Path) -> None:
         },
     )
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 0, result.stderr
     markdown = (tmp_path / ".bob" / "report.md").read_text()
@@ -221,7 +199,7 @@ def test_report_restores_diff_coverage_and_test_smells(tmp_path: Path) -> None:
 def test_report_keeps_an_empty_test_smells_section(tmp_path: Path) -> None:
     _save(tmp_path, {**_MINIMAL, "test_smells": []})
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 0, result.stderr
     assert "## Diff tests\n\nNo smells in the changed tests." in (
@@ -232,15 +210,15 @@ def test_report_keeps_an_empty_test_smells_section(tmp_path: Path) -> None:
 def test_report_language_before_the_command(tmp_path: Path) -> None:
     _save(tmp_path, _MINIMAL)
 
-    result = _invoke(tmp_path, "--lang", "pt-BR", "report")
+    result = run_bob(tmp_path, "--lang", "pt-BR", "report")
 
     assert result.returncode == 0
     assert (tmp_path / ".bob" / "report.md").read_text() == _PT
 
 
 def test_report_help_follows_the_language(tmp_path: Path) -> None:
-    english = _invoke(tmp_path, "report", "--help")
-    portuguese = _invoke(tmp_path, "report", "--lang", "pt-BR", "--help")
+    english = run_bob(tmp_path, "report", "--help")
+    portuguese = run_bob(tmp_path, "report", "--lang", "pt-BR", "--help")
 
     assert english.returncode == 0
     assert "Render report.json from a directory as Markdown" in english.stdout
@@ -252,7 +230,7 @@ def test_report_help_follows_the_language(tmp_path: Path) -> None:
 def test_report_reads_another_directory_and_writes_another_file(tmp_path: Path) -> None:
     _save(tmp_path, _MINIMAL, folder="saved")
 
-    result = _invoke(tmp_path, "report", "--in", "saved", "--out", "out/nested/summary.md")
+    result = run_bob(tmp_path, "report", "--in", "saved", "--out", "out/nested/summary.md")
 
     assert result.returncode == 0
     assert (tmp_path / "out" / "nested" / "summary.md").read_text() == _EN
@@ -262,10 +240,10 @@ def test_report_reads_another_directory_and_writes_another_file(tmp_path: Path) 
 
 def test_report_is_idempotent(tmp_path: Path) -> None:
     _save(tmp_path, _MINIMAL)
-    first = _invoke(tmp_path, "report")
+    first = run_bob(tmp_path, "report")
     written = (tmp_path / ".bob" / "report.md").read_bytes()
 
-    second = _invoke(tmp_path, "report")
+    second = run_bob(tmp_path, "report")
 
     assert first.returncode == 0
     assert second.returncode == 0
@@ -278,7 +256,7 @@ def test_report_returns_the_stored_exit_code(tmp_path: Path, code: int) -> None:
     payload["exit_code"] = code
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == code
     assert (tmp_path / ".bob" / "report.md").read_text().startswith("# bob report\n")
@@ -294,7 +272,7 @@ def test_report_renders_legacy_focus_risk_labels(tmp_path: Path) -> None:
     }
     _save(tmp_path, payload)
 
-    assert _invoke(tmp_path, "report").returncode == 0
+    assert run_bob(tmp_path, "report").returncode == 0
 
     markdown = (tmp_path / ".bob" / "report.md").read_text()
     assert "- `first.py` (risk high)\n" in markdown
@@ -352,7 +330,7 @@ def test_report_renders_a_failed_gate_a_clone_and_a_metric(tmp_path: Path) -> No
     ]
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 1
@@ -416,7 +394,7 @@ def test_report_renders_an_exact_clone_and_old_debt(tmp_path: Path) -> None:
     ]
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -430,7 +408,7 @@ def test_report_renders_an_exact_clone_and_old_debt(tmp_path: Path) -> None:
 
 
 def test_missing_report_exits_4_and_writes_nothing(tmp_path: Path) -> None:
-    result = _invoke(tmp_path, "report", "--lang", "pt-BR")
+    result = run_bob(tmp_path, "report", "--lang", "pt-BR")
     missing = tmp_path / ".bob" / "report.json"
 
     assert result.returncode == 4
@@ -446,7 +424,7 @@ def test_invalid_report_does_not_truncate_an_existing_file(tmp_path: Path) -> No
     destination = tmp_path / ".bob" / "report.md"
     destination.write_text("keep\n")
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 4
     assert result.stderr == f"invalid report: {saved} (must be an object)\n"
@@ -561,7 +539,7 @@ def test_report_renders_a_saved_dead_symbol(
     payload["dead_code"] = {"symbols": [_dead(language=language, kind=kind, confidence=confidence)]}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -581,7 +559,7 @@ def test_report_renders_a_waived_dead_symbol(tmp_path: Path) -> None:
     }
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -594,7 +572,7 @@ def test_report_renders_an_empty_dead_section_with_its_reason(tmp_path: Path) ->
     payload["dead_code"] = {"symbols": []}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -608,7 +586,7 @@ def test_report_renders_dead_code_that_did_not_run(tmp_path: Path) -> None:
     payload["dead_code"] = {"symbols": []}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -621,7 +599,7 @@ def test_report_renders_a_dead_symbol_on_the_first_line(tmp_path: Path) -> None:
     payload["dead_code"] = {"symbols": [_dead(line=1)]}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -635,7 +613,7 @@ def test_report_renders_a_dead_symbol_without_a_waiver_key(tmp_path: Path) -> No
     payload["dead_code"] = {"symbols": [symbol]}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -655,7 +633,7 @@ def test_report_renders_saved_secrets(tmp_path: Path) -> None:
     ]
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -685,7 +663,7 @@ def test_report_renders_a_v1_secret_row_without_end_line_or_waiver_id(tmp_path: 
     payload["secrets"] = [{"file": "src/app.py", "line": 12, "rule_id": "aws-access-token"}]
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 1, result.stderr
@@ -757,7 +735,7 @@ def test_report_renders_saved_security_and_types(tmp_path: Path) -> None:
     }
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -773,7 +751,7 @@ def test_report_accepts_saved_typing_without_unscanned(tmp_path: Path) -> None:
     payload["typing"] = {"absent": [], "checkers": [], "findings": []}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 0
     assert result.stderr == ""
@@ -784,7 +762,7 @@ def test_report_renders_an_empty_security_report(tmp_path: Path) -> None:
     payload["security"] = {"findings": [], "unmeasured": []}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -872,7 +850,7 @@ def test_report_renders_saved_supply(tmp_path: Path) -> None:
     }
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -971,7 +949,7 @@ def test_report_renders_an_unmeasured_supply_section(tmp_path: Path) -> None:
     payload["supply"] = {"measured": [], "skipped": [], "findings": []}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -1001,7 +979,7 @@ def test_report_renders_saved_churn(tmp_path: Path) -> None:
     }
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
     loaded = load_saved_report(tmp_path / ".bob")
 
@@ -1023,7 +1001,7 @@ def test_report_renders_saved_churn(tmp_path: Path) -> None:
         "|---|---|---:|---:|---:|\n"
         "| `add` | `src/app.py:4` | 2 | 3 | 6 |\n"
     ) in markdown
-    assert [item.relative for item in loaded.churn.files] == [0.5, None, None]
+    assert [item.changed_ratio for item in loaded.churn.files] == [0.5, None, None]
 
 
 def test_report_renders_saved_cognitive(tmp_path: Path) -> None:
@@ -1045,7 +1023,7 @@ def test_report_renders_saved_cognitive(tmp_path: Path) -> None:
     ]
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
     loaded = load_saved_report(tmp_path / ".bob")
 
@@ -1063,7 +1041,7 @@ def test_report_renders_unavailable_churn(tmp_path: Path) -> None:
     payload["churn"] = {"kind": "unavailable"}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 0
     assert "Churn counts are unavailable. The exit code is unchanged." in (
@@ -1076,7 +1054,7 @@ def test_report_renders_an_empty_secrets_list(tmp_path: Path) -> None:
     payload["secrets"] = []
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -1536,7 +1514,7 @@ def test_invalid_saved_report_exits_4(tmp_path: Path, payload: object, problem: 
     else:
         saved = _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 4
     assert result.stderr == f"invalid report: {saved}: {problem}\n"
@@ -1549,7 +1527,7 @@ def test_invalid_json_cites_the_line_and_column(tmp_path: Path) -> None:
     saved = directory / "report.json"
     saved.write_text('{\n  "commit":\n}\n')
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 4
     assert result.stderr == f"invalid report: {saved}: line 3, column 1 (Expecting value)\n"
@@ -1564,7 +1542,7 @@ def test_unreadable_report_cites_the_os_error(tmp_path: Path) -> None:
     if os.access(saved, os.R_OK):
         pytest.skip("the user reads files without permission")
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 4
     assert result.stderr == f"invalid report: {saved} (Permission denied)\n"
@@ -1581,7 +1559,7 @@ def test_report_accepts_a_null_mutation_and_empty_tools(tmp_path: Path) -> None:
     payload["tool_versions"] = {}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 0
@@ -1595,7 +1573,7 @@ def test_report_rejects_bytes_that_are_not_utf8(tmp_path: Path) -> None:
     saved = directory / "report.json"
     saved.write_bytes(b"\xff")
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 4
     assert result.stderr == f"invalid report: {saved} (not UTF-8)\n"
@@ -1608,7 +1586,7 @@ def test_report_rejects_an_output_parent_that_is_a_file(tmp_path: Path) -> None:
     blocked.write_text("keep\n")
     destination = blocked / "report.md"
 
-    result = _invoke(tmp_path, "report", "--in", "saved", "--out", "out/report.md")
+    result = run_bob(tmp_path, "report", "--in", "saved", "--out", "out/report.md")
 
     assert result.returncode == 4
     assert result.stderr == f"could not write report: {destination} (File exists)\n"
@@ -1622,7 +1600,7 @@ def test_report_does_not_replace_a_directory_at_the_output_path(tmp_path: Path) 
     sentinel = tmp_path / "out.tmp"
     sentinel.write_text("sentinel\n")
 
-    result = _invoke(tmp_path, "report", "--in", "saved", "--out", "out")
+    result = run_bob(tmp_path, "report", "--in", "saved", "--out", "out")
 
     assert result.returncode == 4
     assert result.stderr == f"could not write report: {blocked} (Is a directory)\n"

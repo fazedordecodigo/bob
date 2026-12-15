@@ -10,6 +10,7 @@ import urllib.error
 from pathlib import Path
 
 from bob_quality.config import ConfigError, resolve_language
+from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import DEFAULT_LANGUAGE, Language, reason, render, t
 from github_http import GitHubStatus, next_link, raise_for_status, request
 
@@ -127,10 +128,10 @@ def main(argv: list[str] | None = None) -> int:
         lang = resolve_language(args.lang, None, Path.cwd())
     except ConfigError as exc:
         print(render(reason(exc), DEFAULT_LANGUAGE), file=sys.stderr)
-        return 4
+        return CONFIG_OR_TOOL
     if not args.repo or not args.pr or not args.token:
         print(t(lang, "action.required"), file=sys.stderr)
-        return 4
+        return CONFIG_OR_TOOL
     report_path = Path(args.report)
     report_missing = not report_path.is_file()
     if report_missing:
@@ -151,16 +152,16 @@ def main(argv: list[str] | None = None) -> int:
             _warn_forbidden(exc, args.repo, args.pr, lang)
             if not _write_step_summary(text):
                 _warn(t(lang, "action.summary_missing"))
-            return 0
+            return PASSED
         print(str(exc), file=sys.stderr)
-        return 1
+        return GATE_FAILED
     except (OSError, RuntimeError, urllib.error.URLError, json.JSONDecodeError) as exc:
         print(str(exc), file=sys.stderr)
-        return 1
+        return GATE_FAILED
     if report_missing:
         print(text, file=sys.stderr)
-        return 1
-    return 0
+        return GATE_FAILED
+    return PASSED
 
 
 if __name__ == "__main__":

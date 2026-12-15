@@ -8,7 +8,7 @@ from typing import cast
 import pytest
 
 import bob_quality.check as check
-from bob_quality.check import _Measured, _absorb, _assemble, _measure
+from bob_quality.check import _absorb, _assemble, _CheckContext, _Measured, _measure
 from bob_quality.churn import ChurnUnavailable
 from bob_quality.config import Config
 from bob_quality.coverage_gate import CoverageOutcome
@@ -61,16 +61,18 @@ def test_unknown_gate_is_not_run_and_leaves_the_others_alone(
     _absorb(
         state,
         "nope",
-        tmp_path,
-        Config(),
-        "main",
-        DIFF,
-        10.0,
-        None,
-        tmp_path,
-        None,
-        False,
-        None,
+        _CheckContext(
+            tmp_path,
+            Config(),
+            "main",
+            DIFF,
+            10.0,
+            None,
+            tmp_path,
+            None,
+            False,
+            None,
+        ),
     )
 
     assert state.gates == [
@@ -117,16 +119,18 @@ def test_crap_records_metrics_baseline_and_the_exact_arguments(
         _absorb(
             state,
             "crap",
-            tmp_path,
-            config,
-            "main",
-            DIFF,
-            10.0,
-            coverage,
-            tmp_path,
-            2,
-            False,
-            None,
+            _CheckContext(
+                tmp_path,
+                config,
+                "main",
+                DIFF,
+                10.0,
+                coverage,
+                tmp_path,
+                2,
+                False,
+                None,
+            ),
         )
     finally:
         memo.close()
@@ -158,16 +162,18 @@ def test_dry_records_the_clones(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     _absorb(
         state,
         "dry",
-        tmp_path,
-        config,
-        "main",
-        DIFF,
-        10.0,
-        None,
-        tmp_path,
-        None,
-        False,
-        None,
+        _CheckContext(
+            tmp_path,
+            config,
+            "main",
+            DIFF,
+            10.0,
+            None,
+            tmp_path,
+            None,
+            False,
+            None,
+        ),
     )
 
     assert state.clones == [CLONE]
@@ -191,16 +197,18 @@ def test_deps_records_the_violation_set(monkeypatch: pytest.MonkeyPatch, tmp_pat
     _absorb(
         state,
         "deps",
-        tmp_path,
-        config,
-        "main",
-        DIFF,
-        10.0,
-        None,
-        tmp_path,
-        None,
-        False,
-        None,
+        _CheckContext(
+            tmp_path,
+            config,
+            "main",
+            DIFF,
+            10.0,
+            None,
+            tmp_path,
+            None,
+            False,
+            None,
+        ),
     )
 
     assert state.violations == ["edge"]
@@ -239,16 +247,18 @@ def test_mutate_keeps_the_baseline_and_the_worker_count(
     _absorb(
         state,
         "mutate",
-        tmp_path,
-        config,
-        "main",
-        DIFF,
-        10.0,
-        None,
-        out,
-        2,
-        False,
-        None,
+        _CheckContext(
+            tmp_path,
+            config,
+            "main",
+            DIFF,
+            10.0,
+            None,
+            out,
+            2,
+            False,
+            None,
+        ),
     )
 
     assert state.mutation is outcome
@@ -274,16 +284,18 @@ def test_typing_records_the_json_payload(monkeypatch: pytest.MonkeyPatch, tmp_pa
     _absorb(
         state,
         "typing",
-        tmp_path,
-        config,
-        "main",
-        DIFF,
-        10.0,
-        None,
-        tmp_path,
-        None,
-        False,
-        None,
+        _CheckContext(
+            tmp_path,
+            config,
+            "main",
+            DIFF,
+            10.0,
+            None,
+            tmp_path,
+            None,
+            False,
+            None,
+        ),
     )
 
     assert state.typing == found
@@ -309,16 +321,18 @@ def test_cognitive_records_one_gate(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     _absorb(
         state,
         "cognitive",
-        tmp_path,
-        config,
-        "main",
-        DIFF,
-        10.0,
-        None,
-        tmp_path,
-        None,
-        False,
-        None,
+        _CheckContext(
+            tmp_path,
+            config,
+            "main",
+            DIFF,
+            10.0,
+            None,
+            tmp_path,
+            None,
+            False,
+            None,
+        ),
     )
 
     assert state.cognitive == found
@@ -506,9 +520,9 @@ def test_absorb_records_each_gate_from_the_arguments_it_received(monkeypatch) ->
     state = _Measured()
     memo = SuiteMemo(want_lcov=False)
     state.memo = memo
-    base = "origin/main"
+    context = _CheckContext(cwd, config, "origin/main", diff, 10.0, coverage, out, 2, True, 0)
     try:
-        _absorb(state, "crap", cwd, config, base, diff, 10.0, coverage, out, 2, True, 0)
+        _absorb(state, "crap", context)
     finally:
         memo.close()
     assert seen["crap"] == {
@@ -526,7 +540,7 @@ def test_absorb_records_each_gate_from_the_arguments_it_received(monkeypatch) ->
     assert state.gates == [GateResult("crap", "failed")]
     assert set(seen) == {"crap"}
 
-    _absorb(state, "dry", cwd, config, base, diff, 10.0, coverage, out, 2, True, 0)
+    _absorb(state, "dry", context)
     assert seen["dry"] == {
         "cwd": cwd,
         "config": config,
@@ -538,12 +552,12 @@ def test_absorb_records_each_gate_from_the_arguments_it_received(monkeypatch) ->
     assert state.versions["jscpd"] == "5.4.1"
     assert set(seen) == {"crap", "dry"}
 
-    _absorb(state, "deps", cwd, config, base, diff, 10.0, coverage, out, 2, True, 0)
+    _absorb(state, "deps", context)
     assert seen["deps"] == (cwd, config, {"src/app.py"})
     assert state.violations == [violation]
     assert set(seen) == {"crap", "dry", "deps"}
 
-    _absorb(state, "mutate", cwd, config, base, diff, 10.0, coverage, out, 2, True, 0)
+    _absorb(state, "mutate", context)
     assert seen["mutate"] == {
         "cwd": cwd,
         "config": config,
@@ -556,14 +570,14 @@ def test_absorb_records_each_gate_from_the_arguments_it_received(monkeypatch) ->
     assert state.exit_code == 3
     assert set(seen) == {"crap", "dry", "deps", "mutate"}
 
-    _absorb(state, "secrets", cwd, config, base, diff, 10.0, coverage, out, 2, True, 0)
+    _absorb(state, "secrets", context)
     assert seen["secrets"] == {"cwd": cwd, "config": config, "diff_lines": diff}
     assert state.secrets == ledger
     assert state.versions["gitleaks"] == "8.30.1"
     assert [gate.name for gate in state.gates] == ["crap", "dry", "deps", "mutate", "secrets"]
     assert state.gates[-1].status == "failed"
 
-    _absorb(state, "supply", cwd, config, "origin/main", diff, 10.0, coverage, out, 2, True, 0)
+    _absorb(state, "supply", context)
     assert seen["supply"] == (cwd, config, diff, "origin/main")
     assert state.supply == supply_report
     assert state.versions["deptry"] == "0.25.1"
@@ -584,16 +598,18 @@ def test_absorb_unknown_gate_stays_not_run_and_exit_0() -> None:
     _absorb(
         state,
         "nope",
-        Path("/repo"),
-        Config(),
-        "main",
-        {},
-        10.0,
-        None,
-        Path("/out"),
-        None,
-        False,
-        None,
+        _CheckContext(
+            Path("/repo"),
+            Config(),
+            "main",
+            {},
+            10.0,
+            None,
+            Path("/out"),
+            None,
+            False,
+            None,
+        ),
     )
 
     assert state.exit_code == 0
@@ -702,16 +718,18 @@ def test_dead_code_records_the_warning(monkeypatch: pytest.MonkeyPatch, tmp_path
     _absorb(
         state,
         "dead_code",
-        tmp_path,
-        Config(),
-        "main",
-        DIFF,
-        10.0,
-        None,
-        tmp_path,
-        None,
-        False,
-        None,
+        _CheckContext(
+            tmp_path,
+            Config(),
+            "main",
+            DIFF,
+            10.0,
+            None,
+            tmp_path,
+            None,
+            False,
+            None,
+        ),
     )
 
     assert state.dead_code == section
@@ -739,17 +757,19 @@ def test_measure_skips_crap_and_coverage_without_code(
     monkeypatch.setattr(check, "run_dry_gate", dry)
     monkeypatch.setattr(check, "run_deps_gate", deps)
     state = _measure(
-        tmp_path,
-        config,
-        "main",
-        {},
-        10.0,
-        None,
+        _CheckContext(
+            tmp_path,
+            config,
+            "main",
+            {},
+            10.0,
+            None,
+            tmp_path / "out",
+            None,
+            False,
+            None,
+        ),
         ["crap", "coverage", "dry", "deps"],
-        tmp_path / "out",
-        None,
-        False,
-        None,
     )
 
     assert state.gates == [
@@ -804,17 +824,19 @@ def test_measure_finds_no_code_outside_the_include_rule(
         config = Config(include=("src",))
 
     state = _measure(
-        tmp_path,
-        config,
-        "main",
-        {},
-        10.0,
-        None,
+        _CheckContext(
+            tmp_path,
+            config,
+            "main",
+            {},
+            10.0,
+            None,
+            tmp_path / "out",
+            None,
+            False,
+            None,
+        ),
         ["crap", "coverage"],
-        tmp_path / "out",
-        None,
-        False,
-        None,
     )
 
     assert state.gates == [
@@ -861,17 +883,19 @@ def test_measure_runs_crap_and_coverage_when_there_is_code(
     monkeypatch.setattr(check, "run_crap_gate", crap)
     monkeypatch.setattr(check, "run_coverage_gate", coverage)
     state = _measure(
-        tmp_path,
-        config,
-        "main",
-        {},
-        10.0,
-        None,
+        _CheckContext(
+            tmp_path,
+            config,
+            "main",
+            {},
+            10.0,
+            None,
+            tmp_path / "out",
+            None,
+            False,
+            None,
+        ),
         ["crap", "coverage"],
-        tmp_path / "out",
-        None,
-        False,
-        None,
     )
 
     assert seen == ["crap", "coverage"]
@@ -880,3 +904,51 @@ def test_measure_runs_crap_and_coverage_when_there_is_code(
     assert render(state.gates[0].reason, "en") == "coverage.py: No data to report.\n"
     assert state.versions == {"lizard": "1.24.1", "diff-cover": "10.6.0"}
 
+
+
+def test_handlers_cover_every_gate() -> None:
+    assert set(check._HANDLERS) == {
+        "crap",
+        "dry",
+        "test_smells",
+        "deps",
+        "mutate",
+        "coverage",
+        "cognitive",
+        "supply",
+        "security",
+        "typing",
+        "secrets",
+        "dead_code",
+    }
+
+
+def test_measure_dispatches_in_the_order_of_gates(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[str] = []
+    context = _CheckContext(
+        tmp_path, Config(), "main", DIFF, 10.0, None, tmp_path, None, False, None
+    )
+
+    def handler_for(name: str):
+        def handler(state: _Measured, got: _CheckContext) -> None:
+            assert got is context
+            seen.append(name)
+            state.gates.append(GateResult(name, "passed"))
+
+        return handler
+
+    for name in ("secrets", "dry", "deps"):
+        monkeypatch.setitem(check._HANDLERS, name, handler_for(name))
+
+    state = _measure(context, ["secrets", "dry", "nope", "deps"])
+
+    assert seen == ["secrets", "dry", "deps"]
+    assert state.gates == [
+        GateResult("secrets", "passed"),
+        GateResult("dry", "passed"),
+        GateResult("nope", "not_run", msg("check.gate_not_implemented")),
+        GateResult("deps", "passed"),
+    ]
+    assert state.exit_code == 0

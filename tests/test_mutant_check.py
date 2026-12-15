@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from bob_quality.churn import ChurnUnavailable
-from bob_quality.check import _assemble, _measure, run_check
+from bob_quality.check import _assemble, _CheckContext, _measure, run_check
 from bob_quality.config import Config
 from bob_quality.models import (
     Clone,
@@ -65,17 +65,19 @@ def test_measure_passes_the_base_into_supply(tmp_path: Path) -> None:
     check_mod.run_supply_gate = check_mod_supply
     try:
         state = _measure(
-            tmp_path,
-            Config(),
-            "origin/main",
-            {"pyproject.toml": {4}},
-            10.0,
-            None,
+            _CheckContext(
+                tmp_path,
+                Config(),
+                "origin/main",
+                {"pyproject.toml": {4}},
+                10.0,
+                None,
+                tmp_path / "out",
+                None,
+                False,
+                None,
+            ),
             ["supply"],
-            tmp_path / "out",
-            None,
-            False,
-            None,
         )
     finally:
         check_mod.run_supply_gate = original

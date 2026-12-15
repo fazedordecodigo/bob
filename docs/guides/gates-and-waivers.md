@@ -137,7 +137,7 @@ Python runs when `python` is in `languages`. The file name is `test_*.py` or `*_
 | `disabled-test` | A changed line disables the test with `skip`, `skipif`, `skipIf`, `skipUnless`, `xfail`, or `importorskip`. A skip the diff did not touch does not count. A disabled test does not also emit `empty-test` or `missing-assert` |
 | `sleep` | A call named `sleep` on a changed line inside the test. `time.sleep`, `asyncio.sleep`, and `trio.sleep` count. `sleeping` does not. A function outside the test does not |
 
-A file that does not parse produces no row. Python stays measured.
+A changed test file that cannot be read, is not UTF-8, or does not parse produces no row. The status becomes `warn`, and the reason lists each such file with its relative path and `unreadable` or `syntax_error`. If no changed Python test file could be analyzed, Python is unmeasured, with the same list as the detail.
 
 TypeScript runs when `typescript` is in `languages`. The name ends in `.test.ts`, `.test.tsx`, `.test.js`, `.test.jsx`, `.test.mjs`, `.test.cjs`, or the same with `.spec` instead of `.test`. A file under `__tests__` also counts for those suffixes. `*.d.ts` is left out.
 
@@ -161,6 +161,7 @@ The advisory id comes from `POST https://api.osv.dev/v1/querybatch`. The severit
 - An undeclared import blocks, including when the network is down.
 - An advisory whose severity is in `supply.osv_fail_severities` blocks. The default is `HIGH` and `CRITICAL`. `MODERATE` and `LOW` warn.
 - Timeout, DNS failure, or a response that does not decide warns and stays unverified. That warning is not exit `4`.
+- A manifest whose base copy `git show` cannot read is left out and warns. The reason names the manifest, the `git show` command, and the git error, cut to 200 characters. The exit does not change.
 
 Waiver ids are `supply:missing:<index>:<name>`, `supply:undeclared:<file>:<module>`, and `supply:osv:<advisory>`. The index is `pypi` or `npm`. The id has to be equal. An unverified finding has no waiver.
 

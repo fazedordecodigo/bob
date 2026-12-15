@@ -9,7 +9,7 @@ from bob_quality.messages import reason, render
 from bob_quality.models import TypeScriptDead
 
 _EXPORT = """\
-{"issues":[{"file":"src/app/orphan.ts","exports":[{"name":"orphan","line":3,"col":1,"pos":10}],"dependencies":[{"name":"left-pad"}],"files":["src/gone.ts"]}]}
+{"issues":[{"file":"src/app/orphan.ts","exports":[{"name":"orphan","line":3,"col":1,"pos":10}],"dependencies":[{"name":"left-pad"}],"files":[{"name":"src/gone.ts"}]}]}
 """
 
 _KINDS = """\
@@ -30,7 +30,7 @@ _KINDS = """\
       "binaries": [{"name": "bob"}],
       "unlisted": [{"name": "lodash"}],
       "unresolved": [{"name": "missing"}],
-      "files": ["src/gone.ts"]
+      "files": [{"name": "src/gone.ts"}]
     }
   ]
 }
@@ -100,6 +100,9 @@ def test_an_empty_issue_list_has_no_symbols(tmp_path: Path) -> None:
         '{"issues":[{"file":"src/a.ts","exports":[{"name":"x","line":"3"}]}]}',
         '{"issues":[{"file":"/etc/x.ts","exports":[{"name":"x","line":true}]}]}',
         '{"issues":[{"file":"src/a.ts","types":[{"name":"T","namespace":1,"line":2}]}]}',
+        '{"issues":[{"file":"src/a.ts","exports":[[{"name":"x","line":1}]]}]}',
+        '{"issues":[{"file":"src/a.ts","dependencies":{"name":"left-pad"}}]}',
+        '{"issues":[{"file":"src/a.ts","unlisted":[{"name":"lodash","line":0}]}]}',
     ],
 )
 def test_a_broken_document_rejects_every_symbol(tmp_path: Path, raw: str) -> None:

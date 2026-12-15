@@ -155,6 +155,7 @@ _EN: dict[str, str] = {
     "test_smells.eslint_start": "eslint failed to start",
     "test_smells.eslint_bad_exit": "eslint exited {code}",
     "test_smells.eslint_unparsed": "eslint output is not the JSON list this gate parses",
+    "test_smells.python_unparsed": "{count} changed test file(s) not analyzed: {files}",
     "cognitive.over": "{count} function at or above the cognitive limit",
     "cognitive.overs": "{count} functions at or above the cognitive limit",
     "cognitive.tool_missing": "{tool} is not installed",
@@ -239,6 +240,14 @@ _EN: dict[str, str] = {
     "lizard.invalid_row": "invalid CSV row: {row!r}",
     "doctor.version": "{name} expected {expected} found {found}",
     "doctor.missing": "missing",
+    "doctor.missing_because": "missing ({detail})",
+    "doctor.semgrep_exit": "exit {code}",
+    "doctor.semgrep_exit_stderr": "exit {code}: {stderr}",
+    "doctor.semgrep_timeout": "timed out after {seconds} s",
+    "doctor.semgrep_not_found": "{runner} not found on PATH",
+    "doctor.semgrep_not_utf8": "output is not UTF-8",
+    "doctor.semgrep_empty_output": "empty output",
+    "doctor.semgrep_unexpected_output": "unexpected output: {output}",
     "doctor.install_node": "Install Node.js {version} ({url})",
     "doctor.install_gitleaks": "install gitleaks {version} from {url} (sha256 {sha256})",
     "doctor.install_semgrep": "Install uv if needed (https://docs.astral.sh/uv/getting-started/installation/), then run: {command}",
@@ -435,6 +444,7 @@ _EN: dict[str, str] = {
     "supply.unmeasured": "no configured language produced a measurement",
     "supply.deptry_json": "deptry did not write parseable JSON",
     "supply.knip_json": "knip did not write parseable JSON",
+    "supply.manifest_unread": "manifest {file} not checked: {detail}",
     "report.supply": "## New dependencies",
     "report.supply_none": "No new dependency in the diff.",
     "report.supply_skipped": "{language} did not measure.",
@@ -562,6 +572,23 @@ _EN: dict[str, str] = {
         "Set BOB_HOME to another folder and run the install again."
     ),
     "setup.hook_write": "hook: could not write {path} ({detail}). Check the permissions.",
+    "skills.manifest_missing": (
+        "plugin manifest not found: {path}. Pass --source with the bob plugin root."
+    ),
+    "skills.invalid_json": "invalid JSON in {path}: {detail}",
+    "skills.manifest_not_object": "manifest is not a JSON object: {path}",
+    "skills.manifest_invalid": "invalid manifest (skills must be a list of folders): {path}",
+    "skills.no_skill_md": "skill folder without SKILL.md: {path} (listed in {manifest})",
+    "skills.no_license": (
+        "warning: skill {name} has no LICENSE between its folder and the plugin root "
+        "{source}; installed without a license."
+    ),
+    "skills.kept": "warning: {path} was left in place, because {reason}.",
+    "skills.kept_not_folder": "it is a file or a symbolic link",
+    "skills.kept_other_notice": "its NOTICE is not the one from the old install",
+    "skills.kept_symlink": "it is a symbolic link",
+    "skills.kept_file": "it is a file",
+    "skills.installed": "{count} skills in {dest}",
 }
 
 _PT_BR: dict[str, str] = {
@@ -673,6 +700,7 @@ _PT_BR: dict[str, str] = {
     "test_smells.eslint_start": "eslint não chegou a iniciar",
     "test_smells.eslint_bad_exit": "eslint saiu com {code}",
     "test_smells.eslint_unparsed": "a saída do eslint não é a lista JSON que este gate lê",
+    "test_smells.python_unparsed": "{count} arquivo(s) de teste não analisado(s): {files}",
     "cognitive.over": "{count} função no limite de complexidade cognitiva ou acima",
     "cognitive.overs": "{count} funções no limite de complexidade cognitiva ou acima",
     "cognitive.tool_missing": "{tool} não está instalado",
@@ -759,6 +787,14 @@ _PT_BR: dict[str, str] = {
     "lizard.invalid_row": "linha CSV inválida: {row!r}",
     "doctor.version": "{name} esperada {expected} encontrada {found}",
     "doctor.missing": "ausente",
+    "doctor.missing_because": "ausente ({detail})",
+    "doctor.semgrep_exit": "código de saída {code}",
+    "doctor.semgrep_exit_stderr": "código de saída {code}: {stderr}",
+    "doctor.semgrep_timeout": "tempo esgotado após {seconds} s",
+    "doctor.semgrep_not_found": "{runner} não encontrado no PATH",
+    "doctor.semgrep_not_utf8": "a saída não é UTF-8",
+    "doctor.semgrep_empty_output": "saída vazia",
+    "doctor.semgrep_unexpected_output": "saída inesperada: {output}",
     "doctor.install_node": "Instale Node.js {version} ({url})",
     "doctor.install_gitleaks": "instale o gitleaks {version} em {url} (sha256 {sha256})",
     "doctor.install_semgrep": "Instale o uv se necessário (https://docs.astral.sh/uv/getting-started/installation/), depois rode: {command}",
@@ -954,6 +990,7 @@ _PT_BR: dict[str, str] = {
     "supply.unmeasured": "nenhuma linguagem configurada produziu medição",
     "supply.deptry_json": "deptry não gravou JSON legível",
     "supply.knip_json": "knip não gravou JSON legível",
+    "supply.manifest_unread": "manifesto {file} não verificado: {detail}",
     "report.supply": "## Dependências novas",
     "report.supply_none": "Nenhuma dependência nova no diff.",
     "report.supply_skipped": "{language} não mediu.",
@@ -1086,6 +1123,23 @@ _PT_BR: dict[str, str] = {
     "setup.hook_write": (
         "hook: não consegui gravar {path} ({detail}). Confira as permissões."
     ),
+    "skills.manifest_missing": (
+        "manifesto não encontrado: {path}. Passe --source com a raiz do plugin bob."
+    ),
+    "skills.invalid_json": "JSON inválido em {path}: {detail}",
+    "skills.manifest_not_object": "manifesto não é objeto JSON: {path}",
+    "skills.manifest_invalid": "manifesto inválido (skills deve ser uma lista de pastas): {path}",
+    "skills.no_skill_md": "pasta de skill sem SKILL.md: {path} (listada em {manifest})",
+    "skills.no_license": (
+        "aviso: a skill {name} não tem LICENSE entre a pasta dela e a raiz do plugin "
+        "{source}; instalada sem licença."
+    ),
+    "skills.kept": "aviso: {path} ficou, porque {reason}.",
+    "skills.kept_not_folder": "é um arquivo ou um link simbólico",
+    "skills.kept_other_notice": "o NOTICE não é o da instalação antiga",
+    "skills.kept_symlink": "é um link simbólico",
+    "skills.kept_file": "é um arquivo",
+    "skills.installed": "{count} skills em {dest}",
 }
 
 CATALOG: dict[Language, dict[str, str]] = {"en": _EN, "pt-BR": _PT_BR}

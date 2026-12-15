@@ -23,6 +23,26 @@ depois do código, o primeiro erro do JSON do scanner ou a última linha do stde
 (`semgrep: exit 7: Invalid YAML file .semgrep/rules.yml: ...`). A raiz do scan sai do texto, que
 fica limitado a 400 caracteres.
 
+The `supply` and `dead_code` gates now read knip through one parser, one command and one version source.
+Both run `knip --reporter json --no-progress`, report the version from knip's installed `package.json`,
+and reject the same malformed documents: a non-positive or non-integer `line`, a nested list outside
+`duplicates` and `cycles`, a hit without a string `name`, or a non-string `namespace`.
+
+Os gates `supply` e `dead_code` agora leem o knip por um único parser, um único comando e uma única fonte de versão.
+Os dois rodam `knip --reporter json --no-progress`, informam a versão pelo `package.json` instalado do knip
+e rejeitam os mesmos documentos malformados: `line` não inteiro ou menor que 1, lista aninhada fora de
+`duplicates` e `cycles`, item sem `name` em texto ou `namespace` que não é texto.
+
+`bob setup --lang en` now reports skills manifest errors in English. `python -m bob_quality.install_skills` accepts `--lang en|pt-BR` (default `pt-BR`, the current output) for its errors, warnings and summary.
+
+`bob setup --lang en` agora mostra em inglês os erros do manifesto de skills. `python -m bob_quality.install_skills` aceita `--lang en|pt-BR` (padrão `pt-BR`, a saída atual) nos erros, avisos e no resumo.
+
+The `supply` gate no longer passes in silence when `git show <base>:<manifest>` fails for a reason other than a missing file.
+The manifest is still left out, and the gate warns with the manifest, the command and the git error; the exit does not change.
+
+O gate `supply` não passa mais em silêncio quando `git show <base>:<manifesto>` falha por um motivo que não é arquivo ausente.
+O manifesto continua fora da análise, e o gate avisa com o manifesto, o comando e o erro do git; o exit não muda.
+
 The GitHub Action restores the `bob-mutation-cache` artifact only from `push` runs on the pull request's base branch, never from a `pull_request` run, and refuses a cache file above 32 MiB. `propagate_exit.sh` reads the fixed path `.bob/exit-code` and exits `4` for anything other than `0` to `4`, so `256` no longer turns into a green check. The suite that `bob` runs for coverage and mutation no longer sees `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, or `GITHUB_STEP_SUMMARY`, and runs in its own process group, which `bob` kills when the suite ends.
 
 A GitHub Action só restaura o artefato `bob-mutation-cache` de execuções de `push` na branch base do pull request, nunca de uma execução de `pull_request`, e recusa um arquivo de cache acima de 32 MiB. O `propagate_exit.sh` lê o caminho fixo `.bob/exit-code` e sai com `4` para qualquer valor fora de `0` a `4`, então `256` não vira mais um check verde. A suíte que o `bob` roda para cobertura e mutação não vê mais `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE` nem `GITHUB_STEP_SUMMARY`, e roda num grupo de processos próprio, que o `bob` mata quando a suíte termina.
