@@ -774,6 +774,15 @@ _LIZARD_BATCH = 200
 """Um diff grande vai ao lizard em lotes para não estourar o limite de argumentos do sistema."""
 
 
+def _lizard_functions(
+    cwd: Path, paths: list[str], exclude: tuple[str, ...]
+) -> list[CyclomaticFunction]:
+    batches = [
+        paths[start : start + _LIZARD_BATCH] for start in range(0, len(paths), _LIZARD_BATCH)
+    ] or [paths]
+    return [item for batch in batches for item in parse_lizard_csv(run_lizard_csv(cwd, batch, exclude))]
+
+
 def _measured_functions(
     cwd: Path, config: Config, wanted: frozenset[str] | None = None
 ) -> list[CyclomaticFunction]:
@@ -787,12 +796,7 @@ def _measured_functions(
         ]
         if not paths:
             return []
-    batches = [
-        paths[start : start + _LIZARD_BATCH] for start in range(0, len(paths), _LIZARD_BATCH)
-    ] or [paths]
-    functions = [
-        item for batch in batches for item in parse_lizard_csv(run_lizard_csv(cwd, batch, config.exclude))
-    ]
+    functions = _lizard_functions(cwd, paths, config.exclude)
     measured: list[CyclomaticFunction] = []
     for item in functions:
         measured.append(

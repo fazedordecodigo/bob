@@ -253,6 +253,17 @@ def test_suite_env_drops_the_runner_command_files(monkeypatch: pytest.MonkeyPatc
     assert env["KEEP_ME"] == "yes"
 
 
+def test_suite_env_puts_the_prefix_bin_first_and_applies_extra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "/usr/bin")
+
+    env = suite_env(extra={"NODE_PATH": "fresh"}, prefix=tmp_path)
+
+    assert env["PATH"] == str(tmp_path / "node_modules" / ".bin") + os.pathsep + "/usr/bin"
+    assert env["NODE_PATH"] == "fresh"
+
+
 def _alive(pid: int) -> bool:
     try:
         status = Path(f"/proc/{pid}/status").read_text()
