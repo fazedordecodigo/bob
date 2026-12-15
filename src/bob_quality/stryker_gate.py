@@ -35,8 +35,8 @@ REPORT_NAME = "stryker-report.json"
 CONFIG_NAME = "stryker.config.json"
 TEMP_NAME = "stryker-tmp"
 MUTATE_EXTENSIONS = TS_EXTENSIONS
-_PLUGIN = Path(__file__).resolve().parent / "js" / "stryker-vitest5-plugin.mjs"
-# Frase do ConfigError em @stryker-mutator/core 10.0.0 (3-dry-run-executor).
+_COVERAGE_PRELOAD = Path(__file__).resolve().parent / "js" / "stryker-empty-coverage.mjs"
+# Frase do ConfigError em @stryker-mutator/core (3-dry-run-executor).
 _DRY_RUN_FAILED = "There were failed tests in the initial test run."
 _CORE = "@stryker-mutator/core"
 _RUNNER = "@stryker-mutator/vitest-runner"
@@ -273,7 +273,7 @@ def _write_config(
     if user_config is not None:
         vitest["configFile"] = str(user_config.resolve())
     payload = {
-        "plugins": ["@stryker-mutator/*", str(_PLUGIN)],
+        "plugins": ["@stryker-mutator/*"],
         "testRunner": "vitest",
         "vitest": vitest,
         "coverageAnalysis": "perTest",
@@ -295,7 +295,7 @@ def _argv(
     spans: list[CyclomaticFunction],
     max_workers: int | None,
 ) -> list[str]:
-    # O commander do core 10.0.0 fica só com o último `--mutate` repetido.
+    # O commander do core fica só com o último `--mutate` repetido.
     ranges = ",".join(f"{span.file}:{span.start_line}-{span.end_line}" for span in spans)
     argv = [
         "npx",
@@ -320,16 +320,9 @@ def _invoke(
 ) -> subprocess.CompletedProcess[str]:
     report_path.unlink(missing_ok=True)
     env = suite_env()
-    _preload_vitest_hook(env)
+    options = env.get("NODE_OPTIONS", "")
+    env["NODE_OPTIONS"] = f'{options} --import "{_COVERAGE_PRELOAD.as_uri()}"'.strip()
     return run_suite(argv, cwd, env, timeout=_RUN_TIMEOUT_SECONDS)
-
-
-def _preload_vitest_hook(env: dict[str, str]) -> None:
-    plugin = str(_PLUGIN)
-    current = env.get("NODE_OPTIONS", "")
-    if plugin in current.split():
-        return
-    env["NODE_OPTIONS"] = f"{current} --import {plugin}".strip()
 
 
 def _dry_run_failed(completed: subprocess.CompletedProcess[str]) -> bool:

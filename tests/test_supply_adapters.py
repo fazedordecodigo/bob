@@ -32,7 +32,7 @@ from bob_quality.adapters.registries import (
 from bob_quality.adapters.runner import ProcessExit, ProcessFault
 from bob_quality.diff import changed_lines, normalize_include_root
 from bob_quality.messages import msg, render
-from bob_quality.npm_tools import npm_prefix
+from bob_quality.npm_tools import npm_prefix, pinned_npm_versions
 from bob_quality.tools import ToolError
 
 RAW = Path(__file__).parent / "fixtures" / "raw"
@@ -134,7 +134,7 @@ def test_run_knip_returns_exit_1_without_an_include_filter(tmp_path: Path) -> No
     assert capture.exit_code == 1
     assert capture.parsed is True
     assert capture.document is not None
-    assert capture.document.version == "6.41.0"
+    assert capture.document.version == pinned_npm_versions()["knip"]
     assert capture.document.files[0].by_type["unlisted"] == (KnipHit("left-pad", 4),)
 
 

@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version="${JSCPD_VERSION:-5.4.1}"
-
 if command -v python >/dev/null 2>&1; then
   py=python
 else
   py=python3
 fi
+
+version=$("$py" -c '
+import json
+from bob_quality import npm_tools
+
+if hasattr(npm_tools, "pinned_npm_versions"):
+    print(npm_tools.pinned_npm_versions()["jscpd"])
+else:
+    manifest = npm_tools.npm_prefix() / "package.json"
+    print(json.loads(manifest.read_text())["dependencies"]["jscpd"])
+')
 
 have=$("$py" -c '
 from bob_quality.npm_tools import installed_npm_version, npm_prefix

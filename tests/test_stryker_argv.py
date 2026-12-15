@@ -11,11 +11,10 @@ import pytest
 from bob_quality.config import load_config
 from bob_quality.deps_gate import TS_EXTENSIONS
 from bob_quality.diff import changed_lines
+from bob_quality.npm_tools import pinned_npm_versions
 from helpers import commit_on_branch, in_both, init_ts_repo, suite_runner
 
-ROOT = Path(__file__).resolve().parents[1]
 RAW = Path(__file__).parent / "fixtures" / "raw"
-PLUGIN = ROOT / "src" / "bob_quality" / "js" / "stryker-vitest5-plugin.mjs"
 DRY_RUN = (RAW / "stryker-initial-test-run.txt").read_text()
 
 def _only_stryker(monkeypatch: pytest.MonkeyPatch, fake):
@@ -91,8 +90,9 @@ def _repo(tmp_path: Path) -> Path:
 
 
 def _assert_carried(outcome) -> None:
-    assert outcome.versions["stryker"] == "10.0.0"
-    assert outcome.versions["stryker-vitest-runner"] == "10.0.0"
+    pins = pinned_npm_versions()
+    assert outcome.versions["stryker"] == pins["@stryker-mutator/core"]
+    assert outcome.versions["stryker-vitest-runner"] == pins["@stryker-mutator/vitest-runner"]
     assert outcome.waivers == [_WAIVER]
     assert outcome.result.name == "mutate"
 
@@ -103,31 +103,11 @@ def test_mutate_extensions_match_the_dependency_gate() -> None:
     assert MUTATE_EXTENSIONS == TS_EXTENSIONS
 
 
-def test_preload_keeps_node_options_and_adds_the_import_once() -> None:
-    from bob_quality.stryker_gate import _preload_vitest_hook
-
-    plugin = str(PLUGIN.resolve())
-    fresh: dict[str, str] = {}
-    _preload_vitest_hook(fresh)
-    assert fresh == {"NODE_OPTIONS": f"--import {plugin}"}
-
-    existing = {"NODE_OPTIONS": "--no-warnings"}
-    _preload_vitest_hook(existing)
-    assert existing == {"NODE_OPTIONS": f"--no-warnings --import {plugin}"}
-
-    present = {"NODE_OPTIONS": f"--no-warnings --import {plugin}"}
-    _preload_vitest_hook(present)
-    assert present == {"NODE_OPTIONS": f"--no-warnings --import {plugin}"}
-
-    prefix = {"NODE_OPTIONS": f"--import {plugin}-extra"}
-    _preload_vitest_hook(prefix)
-    assert prefix == {"NODE_OPTIONS": f"--import {plugin}-extra --import {plugin}"}
-
-
 def test_incremental_argv_deletes_a_stale_report_and_ignores_exit_1(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _repo(tmp_path)
+    monkeypatch.setenv("NODE_OPTIONS", "--no-warnings")
     report = repo / ".bob" / "stryker-report.json"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text('{"stale": true}\n')
@@ -139,7 +119,8 @@ def test_incremental_argv_deletes_a_stale_report_and_ignores_exit_1(
         seen.append(report.exists())
         report.write_text(_KILLED)
         assert kwargs["cwd"] == repo
-        assert f"--import {PLUGIN.resolve()}" in kwargs["env"]["NODE_OPTIONS"]
+        preload = Path(__file__).resolve().parents[1] / "src/bob_quality/js/stryker-empty-coverage.mjs"
+        assert kwargs["env"]["NODE_OPTIONS"] == f'--no-warnings --import "{preload.as_uri()}"'
         return subprocess.CompletedProcess(args, 1, stdout="", stderr="")
 
     _only_stryker(monkeypatch, fake_run)
@@ -181,7 +162,7 @@ def test_incremental_argv_deletes_a_stale_report_and_ignores_exit_1(
     assert written == json.dumps(json.loads(written), indent=2) + "\n"
     _assert_carried(outcome)
     assert json.loads(written) == {
-        "plugins": ["@stryker-mutator/*", str(PLUGIN.resolve())],
+        "plugins": ["@stryker-mutator/*"],
         "testRunner": "vitest",
         "vitest": {
             "related": False,

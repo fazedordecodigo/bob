@@ -24,7 +24,7 @@ from bob_quality.models import (
     UnverifiedExistence,
 )
 from bob_quality.report import supply_lines
-from bob_quality.npm_tools import npm_prefix
+from bob_quality.npm_tools import npm_prefix, pinned_npm_versions
 from bob_quality.supply import run_supply_gate
 
 _VULNS = Path(__file__).parent / "fixtures" / "raw" / "osv"
@@ -327,7 +327,7 @@ def test_run_supply_gate_binds_a_null_knip_line_and_drops_relative_specifiers(
 
     assert code == 1
     assert result.status == "failed"
-    assert versions == {"knip": "6.41.0"}
+    assert versions == {"knip": pinned_npm_versions()["knip"]}
     assert supply.rows == (RowBlock(UndeclaredImport("src/app.ts", "lodash", 2)),)
 
 
@@ -379,7 +379,7 @@ def test_run_supply_gate_scopes_knip_imports_to_configured_paths(tmp_path: Path)
 
     assert code == 1
     assert result.status == "failed"
-    assert versions == {"knip": "6.41.0"}
+    assert versions == {"knip": pinned_npm_versions()["knip"]}
     assert supply.rows == tuple(
         RowBlock(UndeclaredImport(file, "unlisted-package", 1))
         for file in (kept, single, absolute, generated_sibling)

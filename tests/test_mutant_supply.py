@@ -25,7 +25,7 @@ from bob_quality.models import (
     UnverifiedAdvisory,
     UnverifiedExistence,
 )
-from bob_quality.npm_tools import npm_prefix
+from bob_quality.npm_tools import npm_prefix, pinned_npm_versions
 from bob_quality.supply import (
     _accept,
     _with_unread,
@@ -269,7 +269,7 @@ def test_measure_typescript_keeps_the_npm_package_and_the_registry_timeout(tmp_p
     assert measured is True
     assert calls == [(knip_command(npm_prefix()), repo, 17)]
     assert seen == [("GET", 17), ("POST", 17)]
-    assert versions == {"knip": "6.41.0"}
+    assert versions == {"knip": pinned_npm_versions()["knip"]}
     assert findings == [
         UnverifiedExistence("npm", "left-pad", "package.json", 3, "dns"),
     ]
