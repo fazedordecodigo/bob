@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from functools import partial
 from pathlib import Path
 
 from bob_quality.adapters.lizard import LizardParseError, parse_lizard_csv
@@ -219,23 +220,20 @@ def _report_or_retry(
     waiver_rows: list[WaiverRow],
     waivers: list[Waiver],
 ) -> MutationOutcome:
+    attempt = partial(
+        _read_report, cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers
+    )
     try:
-        found, completed = _read_report(
-            cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers
-        )
-        if found is not None:
-            return found
-        if incremental_path.is_file():
+        found, completed = attempt()
+        if found is None and incremental_path.is_file():
             incremental_path.unlink()
-            found, completed = _read_report(
-                cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers
-            )
-            if found is not None:
-                return found
+            found, completed = attempt()
     except subprocess.TimeoutExpired:
         return _not_run(
             msg("stryker.timeout", seconds=_RUN_TIMEOUT_SECONDS), versions, waiver_rows
         )
+    if found is not None:
+        return found
     return _not_run(_no_report(completed), versions, waiver_rows)
 
 
