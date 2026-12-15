@@ -388,4 +388,6 @@ def test_gate_reads_all_changed_sources_with_one_git_process(
     assert mutation_scope.mutation_lines(scope_repo, "main", lines, ()) == dict.fromkeys(
         files, set()
     )
-    assert [argv[1] for argv in calls] == ["merge-base", "diff", "cat-file"]
+    known = {"merge-base", "diff", "cat-file"}
+    commands = [next(arg for arg in argv if arg in known) for argv in calls]
+    assert commands == ["merge-base", "diff", "cat-file"]

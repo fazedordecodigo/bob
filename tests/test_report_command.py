@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 from helpers import run_bob
 
 from bob_quality.churn import ChurnUnavailable
-from bob_quality.cli import main
 from bob_quality.report import _os_detail, load_saved_report, to_json
 
 
@@ -663,7 +663,7 @@ def test_report_renders_a_v1_secret_row_without_end_line_or_waiver_id(tmp_path: 
     payload["secrets"] = [{"file": "src/app.py", "line": 12, "rule_id": "aws-access-token"}]
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
     markdown = (tmp_path / ".bob" / "report.md").read_text()
 
     assert result.returncode == 1, result.stderr
@@ -751,7 +751,7 @@ def test_report_accepts_saved_typing_without_unscanned(tmp_path: Path) -> None:
     payload["typing"] = {"absent": [], "checkers": [], "findings": []}
     _save(tmp_path, payload)
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 0
     assert result.stderr == ""
@@ -1527,7 +1527,7 @@ def test_invalid_json_cites_the_line_and_column(tmp_path: Path) -> None:
     saved = directory / "report.json"
     saved.write_text('{\n  "commit":\n}\n')
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 4
     assert result.stderr == f"invalid report: {saved}: line 3, column 1 (Expecting value)\n"
@@ -1542,7 +1542,7 @@ def test_unreadable_report_cites_the_os_error(tmp_path: Path) -> None:
     if os.access(saved, os.R_OK):
         pytest.skip("the user reads files without permission")
 
-    result = _invoke(tmp_path, "report")
+    result = run_bob(tmp_path, "report")
 
     assert result.returncode == 4
     assert result.stderr == f"invalid report: {saved} (Permission denied)\n"
