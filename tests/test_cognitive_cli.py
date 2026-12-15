@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from bob_quality.check import run_check
 from bob_quality.cognitive_gate import _run_eslint
 from bob_quality.config import Config
@@ -157,3 +159,16 @@ def test_eslint_lints_only_the_changed_files_inside_the_include(tmp_path: Path) 
     raw = _run_eslint(tmp_path, Config(include=("src",)), npm_prefix(), diff_lines)
 
     assert [row["file"] for row in json.loads(raw)] == [str((tmp_path / "src/changed.ts").resolve())]
+
+
+def test_valid_javascript_outside_the_include_does_not_hide_a_parse_failure(tmp_path: Path) -> None:
+    for name, text in (("src/broken.ts", "export class {"), ("other/outside.js", "export const a = 1;\n")):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    diff_lines = {"src/broken.ts": {1}, "other/outside.js": {1}}
+
+    with pytest.raises(ValueError) as caught:
+        _run_eslint(tmp_path, Config(include=("src",)), npm_prefix(), diff_lines)
+
+    assert str(caught.value) == "every file failed to parse"

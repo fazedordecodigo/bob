@@ -366,7 +366,9 @@ async function changedTargets(eslint, cwd, changed) {
   const targets = [];
   for (const file of changed) {
     if (!existsSync(resolve(cwd, file))) continue;
-    if ((await eslint.calculateConfigForFile(file)) === undefined) continue;
+    // ESLint has a default config for any .js, so only our own block counts.
+    const config = await eslint.calculateConfigForFile(file);
+    if (config?.rules?.["sonarjs/cognitive-complexity"] === undefined) continue;
     targets.push(file);
   }
   return targets;
