@@ -12,7 +12,7 @@ from pathlib import Path
 
 from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.messages import Language, Message, Text, msg, render, t
-from bob_quality.tools import ToolError, clean_env
+from bob_quality.tools import SuiteRun, ToolError, clean_env, output_tail
 
 _NPM_PACKAGE = "bob-quality-tools"
 _FILESYSTEM_DENIED = re.compile(r"\bcode (EACCES|EPERM|EROFS)\b")
@@ -364,6 +364,16 @@ def run_vitest_under_c8(
     exclude: list[str],
     reporters: tuple[str, ...] = ("json",),
 ) -> int:
+    return vitest_run_under_c8(cwd, include, reports_dir, exclude, reporters).code
+
+
+def vitest_run_under_c8(
+    cwd: Path,
+    include: list[str],
+    reports_dir: Path,
+    exclude: list[str],
+    reporters: tuple[str, ...] = ("json",),
+) -> SuiteRun:
     missing = node_missing_message()
     if missing:
         raise ToolError(missing)
@@ -383,7 +393,7 @@ def run_vitest_under_c8(
         env=_vitest_env(prefix, user_config),
     )
     _raise_if_c8_failed(completed, reports_dir)
-    return completed.returncode
+    return SuiteRun(completed.returncode, output_tail(completed.stdout, completed.stderr))
 
 
 def _c8_argv(

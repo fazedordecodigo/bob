@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -17,7 +18,10 @@ from bob_quality.tools import (
     _failure_detail,
     _run,
     clean_env,
+    output_tail,
+    start_python_coverage,
 )
+from bob_quality import tools
 from helpers import in_both
 
 
@@ -171,3 +175,56 @@ def test_clean_env_extra_overrides_and_prefix_leads_the_path(
     assert env["NODE_PATH"] == "fresh"
     assert env["PATH"] == str(tmp_path / "node_modules" / ".bin") + os.pathsep + "/usr/bin"
     assert clean_env()["PATH"] == "/usr/bin"
+
+
+def test_output_tail_keeps_the_end_of_stdout_on_one_line() -> None:
+    stdout = "\x1b[31mF\x1b[0m [100%]\r\n\nFAILED tests/test_a.py::test_a - assert 1 == 2\n1 failed in 0.01s\n"
+
+    assert output_tail(stdout, "warning\n") == (
+        "warning F [100%] FAILED tests/test_a.py::test_a - assert 1 == 2 1 failed in 0.01s"
+    )
+    assert output_tail(None, None) == ""
+
+
+def test_output_tail_truncates_from_the_start() -> None:
+    tail = output_tail("x" * 1000 + " end", "")
+
+    assert tail.startswith("…")
+    assert tail.endswith(" end")
+    assert len(tail) == 401
+
+
+def test_output_tail_keeps_a_tail_of_exactly_the_limit() -> None:
+    assert output_tail("x" * 400, "") == "x" * 400
+
+
+def test_python_coverage_keeps_the_pytest_tail_without_coverage_warnings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stderr = (
+        "ERROR: usage: pytest --no-such-flag\n"
+        "  inifile: None\n"
+        "/venv/coverage/inorout.py:1: CoverageWarning: No data was collected.\n"
+        '  self._warn("No data was collected.", slug="no-data-collected")\n'
+    )
+
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 4, stdout="", stderr=stderr)
+
+    monkeypatch.setattr(tools.subprocess, "run", fake_run)
+
+    started = start_python_coverage(tmp_path, ["src"], tmp_path, None)
+
+    assert started.pytest_code == 4
+    assert started.tail == "ERROR: usage: pytest --no-such-flag inifile: None"
+
+
+def test_python_coverage_tail_without_stderr_is_the_stdout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 1, stdout="1 failed in 0.01s\n", stderr=None)
+
+    monkeypatch.setattr(tools.subprocess, "run", fake_run)
+
+    assert start_python_coverage(tmp_path, ["src"], tmp_path, None).tail == "1 failed in 0.01s"

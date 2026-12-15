@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from bob_quality.adapters.istanbul import parse_coverage_final
-from bob_quality.npm_tools import _coverage_report_exists, run_vitest_under_c8
-from bob_quality.tools import ToolError
+from bob_quality.npm_tools import _coverage_report_exists, run_vitest_under_c8, vitest_run_under_c8
+from bob_quality.tools import SuiteRun, ToolError
 from helpers import in_both
 
 FIXTURE_TS = Path(__file__).parent / "fixtures" / "ts_app"
@@ -286,6 +286,23 @@ def test_include_outside_src_is_measured(tmp_path: Path) -> None:
 
     assert code == 0
     assert any(path.endswith("lib/kept.ts") for path in paths)
+
+
+def test_failed_vitest_returns_its_code_and_the_output_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reports = tmp_path / "coverage"
+
+    def fake_run(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        reports.mkdir(parents=True, exist_ok=True)
+        (reports / "coverage-final.json").write_text("{}")
+        return subprocess.CompletedProcess(args, 1, stdout="Tests 1 failed\n", stderr="FAIL a.test.ts\n")
+
+    monkeypatch.setattr("bob_quality.npm_tools.subprocess.run", fake_run)
+
+    run = vitest_run_under_c8(FIXTURE_TS, ["src"], reports, _EXCLUDE)
+
+    assert run == SuiteRun(1, "FAIL a.test.ts Tests 1 failed")
 
 
 def test_c8_failure_without_output_uses_the_fallback_message(

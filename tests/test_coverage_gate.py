@@ -285,13 +285,15 @@ def test_a_broken_pytest_exits_2_and_omits_diff_coverage(tmp_path: Path) -> None
     assert result.returncode == 2, result.stderr
     assert payload["exit_code"] == 2
     assert "diff_coverage" not in payload
-    assert _coverage(payload) == {
+    coverage = _coverage(payload)
+    assert {key: coverage[key] for key in ("name", "status")} == {
         "name": "coverage",
         "status": "not_run",
-        "reason": "baseline tests failed before measuring",
     }
+    assert coverage["reason"].startswith("baseline tests failed before measuring (pytest exit 1): ")
+    assert "FAILED tests/test_safe.py::test_add" in coverage["reason"]
     assert "## Diff coverage" in markdown
-    assert "baseline tests failed before measuring" in markdown
+    assert "baseline tests failed before measuring (pytest exit 1)" in markdown
     assert "| Language | Percent |" not in markdown
 
 
@@ -536,7 +538,7 @@ def test_measure_python_reports_a_broken_baseline(tmp_path: Path) -> None:
     assert probed.gate is not None
     assert probed.gate.name == "crap"
     assert probed.gate.status == "not_run"
-    assert render(probed.gate.reason, "en") == "baseline tests failed before measuring"
+    assert render(probed.gate.reason, "en") == "baseline tests failed before measuring (pytest exit 4)"
 
 
 def test_measure_python_reports_an_unavailable_hold(tmp_path: Path) -> None:

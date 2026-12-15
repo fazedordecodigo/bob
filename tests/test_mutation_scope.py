@@ -9,6 +9,7 @@ import pytest
 import bob_quality.mutate as mutate
 import bob_quality.mutation_scope as mutation_scope
 from bob_quality.check import run_check
+from bob_quality.tools import SuiteRun
 from helpers import commit_on_branch, commit_on_main, init_python_repo, run_bob
 
 _FILE = "src/app/scope.py"
@@ -19,7 +20,7 @@ _FUTURE = "from __future__ import annotations\n"
 def scope_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo = init_python_repo(tmp_path / "repo")
     monkeypatch.setattr(mutate, "mutmut_version", lambda: "3.8.0")
-    monkeypatch.setattr(mutate, "pytest_exit_code", lambda _cwd: 0)
+    monkeypatch.setattr(mutate, "pytest_exit_code", lambda _cwd: SuiteRun(0))
     monkeypatch.setattr(mutate, "run_mutmut", lambda _cwd, _patterns, _workers: None)
     monkeypatch.setattr(mutate, "mutmut_results", lambda _cwd: "")
     return repo
@@ -91,7 +92,7 @@ def test_python_gate_scopes_mutation_to_runtime_edits(
     commit_on_main(repo, _FILE, _FUTURE + before, "base")
     commit_on_branch(repo, "edit", _FILE, _FUTURE + after, "edit")
     monkeypatch.setattr(mutate, "mutmut_version", lambda: "3.8.0")
-    monkeypatch.setattr(mutate, "pytest_exit_code", lambda _cwd: 0)
+    monkeypatch.setattr(mutate, "pytest_exit_code", lambda _cwd: SuiteRun(0))
     seen: list[list[str]] = []
 
     def fake_run(_cwd: Path, patterns: list[str], _workers: int | None) -> None:
@@ -388,4 +389,6 @@ def test_gate_reads_all_changed_sources_with_one_git_process(
     assert mutation_scope.mutation_lines(scope_repo, "main", lines, ()) == dict.fromkeys(
         files, set()
     )
-    assert [argv[1] for argv in calls] == ["merge-base", "diff", "cat-file"]
+    known = {"merge-base", "diff", "cat-file"}
+    commands = [next(arg for arg in argv if arg in known) for argv in calls]
+    assert commands == ["merge-base", "diff", "cat-file"]

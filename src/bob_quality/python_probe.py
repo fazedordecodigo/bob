@@ -31,7 +31,7 @@ def measure_python(
     hold = memo.python_hold(cwd, config.include, coverage_file)
     if isinstance(hold, HoldBroken):
         return ProbeResult.not_run(
-            versions, msg("probe.baseline_failed"), BASELINE_BROKEN, baseline=hold.tool_exit
+            versions, hold.reason(), BASELINE_BROKEN, baseline=hold.tool_exit
         )
     if isinstance(hold, HoldUnavailable):
         detail = msg("tool.detail", tool="coverage.py", detail=hold.reason)

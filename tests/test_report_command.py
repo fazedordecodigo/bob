@@ -8,7 +8,6 @@ import pytest
 from helpers import run_bob
 
 from bob_quality.churn import ChurnUnavailable
-from bob_quality.cli import main
 from bob_quality.report import _os_detail, load_saved_report, to_json
 
 
