@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import json
 import subprocess
+from functools import partial
 from pathlib import Path
 
 from bob_quality.adapters.lizard import LizardParseError, parse_lizard_csv
 from bob_quality.adapters.stryker import StrykerParseError, mutants_from_report
 from bob_quality.config import Config
 from bob_quality.deps_gate import TS_EXTENSIONS
-from bob_quality.diff import function_is_changed
+from bob_quality.diff import function_is_changed, repo_relative
 from bob_quality.exit_codes import BASELINE_BROKEN, CONFIG_OR_TOOL
-from bob_quality.messages import Text, msg, reason
+from bob_quality.messages import Text, baseline_failed, msg, reason
 from bob_quality.models import CyclomaticFunction, GateResult, WaiverRow
 from bob_quality.mutate import (
     MutationOutcome,
@@ -26,8 +27,8 @@ from bob_quality.npm_tools import (
     user_vitest_config,
 )
 from bob_quality.probe import relative_path
-from bob_quality.tools import ToolError, run_lizard_csv, run_suite, suite_env
-from bob_quality.waivers import Waiver, WaiverError, apply_waivers, load_waivers
+from bob_quality.tools import ToolError, output_tail, run_lizard_csv, run_suite, suite_env
+from bob_quality.waivers import Waiver, apply_waivers, load_waivers
 
 INCREMENTAL_NAME = "stryker-incremental.json"
 REPORT_NAME = "stryker-report.json"
@@ -76,7 +77,7 @@ def _with_loaded_waivers(
 ) -> tuple[MutationOutcome | None, Text | None]:
     try:
         versions, waivers, waiver_rows = _loaded(cwd)
-    except (ToolError, WaiverError) as exc:
+    except ToolError as exc:
         return _not_run(reason(exc), {}), None
     return _with_spans(cwd, config, diff_lines, out_dir, versions, waivers, waiver_rows, max_workers)
 
@@ -219,23 +220,20 @@ def _report_or_retry(
     waiver_rows: list[WaiverRow],
     waivers: list[Waiver],
 ) -> MutationOutcome:
+    attempt = partial(
+        _read_report, cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers
+    )
     try:
-        found, completed = _read_report(
-            cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers
-        )
-        if found is not None:
-            return found
-        if incremental_path.is_file():
+        found, completed = attempt()
+        if found is None and incremental_path.is_file():
             incremental_path.unlink()
-            found, completed = _read_report(
-                cwd, report_path, argv, spans, diff_lines, versions, waiver_rows, waivers
-            )
-            if found is not None:
-                return found
+            found, completed = attempt()
     except subprocess.TimeoutExpired:
         return _not_run(
             msg("stryker.timeout", seconds=_RUN_TIMEOUT_SECONDS), versions, waiver_rows
         )
+    if found is not None:
+        return found
     return _not_run(_no_report(completed), versions, waiver_rows)
 
 
@@ -259,7 +257,7 @@ def _read_report(
         found = _from_report(report_path, spans, diff_lines, versions, waiver_rows, waivers)
         return found, completed
     if _dry_run_failed(completed):
-        return _baseline(versions, waiver_rows), completed
+        return _baseline(completed, versions, waiver_rows), completed
     return None, completed
 
 
@@ -356,10 +354,13 @@ def _from_report(
 
 
 def _baseline(
-    versions: dict[str, str], waiver_rows: list[WaiverRow]
+    completed: subprocess.CompletedProcess[str],
+    versions: dict[str, str],
+    waiver_rows: list[WaiverRow],
 ) -> MutationOutcome:
+    tail = output_tail(completed.stdout, completed.stderr)
     return mutation_outcome(
-        GateResult("mutate", "not_run", msg("probe.baseline_failed")),
+        GateResult("mutate", "not_run", baseline_failed("stryker", completed.returncode, tail)),
         BASELINE_BROKEN,
         versions,
         waivers=waiver_rows,
@@ -380,7 +381,7 @@ def _not_run(
 
 
 def _relative(cwd: Path, path: Path) -> str:
-    try:
-        return path.resolve().relative_to(cwd.resolve()).as_posix()
-    except ValueError:
+    relative = repo_relative(cwd, str(path))
+    if relative is None:
         return str(path.resolve())
+    return relative

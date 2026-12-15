@@ -285,13 +285,15 @@ def test_a_broken_pytest_exits_2_and_omits_diff_coverage(tmp_path: Path) -> None
     assert result.returncode == 2, result.stderr
     assert payload["exit_code"] == 2
     assert "diff_coverage" not in payload
-    assert _coverage(payload) == {
+    coverage = _coverage(payload)
+    assert {key: coverage[key] for key in ("name", "status")} == {
         "name": "coverage",
         "status": "not_run",
-        "reason": "baseline tests failed before measuring",
     }
+    assert coverage["reason"].startswith("baseline tests failed before measuring (pytest exit 1): ")
+    assert "FAILED tests/test_safe.py::test_add" in coverage["reason"]
     assert "## Diff coverage" in markdown
-    assert "baseline tests failed before measuring" in markdown
+    assert "baseline tests failed before measuring (pytest exit 1)" in markdown
     assert "| Language | Percent |" not in markdown
 
 
@@ -536,7 +538,7 @@ def test_measure_python_reports_a_broken_baseline(tmp_path: Path) -> None:
     assert probed.gate is not None
     assert probed.gate.name == "crap"
     assert probed.gate.status == "not_run"
-    assert render(probed.gate.reason, "en") == "baseline tests failed before measuring"
+    assert render(probed.gate.reason, "en") == "baseline tests failed before measuring (pytest exit 4)"
 
 
 def test_measure_python_reports_an_unavailable_hold(tmp_path: Path) -> None:
@@ -658,31 +660,6 @@ def test_write_python_export_forwards_the_destination(
         ("xml", tmp_path, started, dest),
         ("json", tmp_path, started, dest),
     ]
-
-
-def test_a_duplicate_waiver_stops_before_the_suite(tmp_path: Path) -> None:
-    bob = tmp_path / ".bob"
-    bob.mkdir()
-    (bob / "waivers.yaml").write_text(
-        "waivers:\n"
-        "- id: coverage:a.py\n"
-        "  reason: one line\n"
-        "  author: ada\n"
-        "  date: '2026-10-12'\n"
-        "- id: coverage:a.py\n"
-        "  reason: another line\n"
-        "  author: ada\n"
-        "  date: '2026-10-12'\n"
-    )
-
-    outcome = run_coverage_gate(tmp_path, Config(), "main", None, SuiteMemo(False))
-
-    assert outcome.exit_code == CONFIG_OR_TOOL
-    assert outcome.versions == {}
-    assert outcome.diff_coverage is None
-    assert outcome.result.name == "coverage"
-    assert outcome.result.status == "not_run"
-    assert "repeats" in render(outcome.result.reason, "en")
 
 
 def test_a_patch_failure_keeps_the_diff_cover_version(

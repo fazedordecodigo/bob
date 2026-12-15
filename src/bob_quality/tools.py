@@ -9,7 +9,7 @@ import re
 import signal
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +18,30 @@ from bob_quality.messages import Text, msg
 
 class ToolError(Exception):
     """Ferramenta pinada ausente ou falhou de forma inesperada."""
+
+
+def clean_env(
+    drop: Iterable[str] = (),
+    extra: Mapping[str, str] | None = None,
+    prefix: Path | None = None,
+) -> dict[str, str]:
+    """Copia `os.environ` sem PYTEST_* (nem `drop`), aplica `extra` e, com
+    `prefix`, põe `prefix/node_modules/.bin` na frente do PATH.
+
+    O pytest do usuário não pode vazar para os subprocessos das ferramentas.
+    """
+    dropped = frozenset(drop)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("PYTEST_") and key not in dropped
+    }
+    if extra is not None:
+        env.update(extra)
+    if prefix is not None:
+        bindir = prefix / "node_modules" / ".bin"
+        env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+    return env
 
 
 # Arquivos de comando do runner do GitHub Actions. A suíte do PR não pode
@@ -32,16 +56,15 @@ _RUNNER_COMMAND_FILES = frozenset(
 _MUTMUT_MARK = "MUTANT_UNDER_TEST"
 
 
-def suite_env(extra_drop: frozenset[str] = frozenset()) -> dict[str, str]:
-    """Ambiente da suíte do projeto: sem PYTEST_*, sem a marca do mutmut, sem os arquivos de comando do runner."""
-    return {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith("PYTEST_")
-        and key != _MUTMUT_MARK
-        and key not in _RUNNER_COMMAND_FILES
-        and key not in extra_drop
-    }
+def suite_env(
+    extra_drop: frozenset[str] = frozenset(),
+    extra: Mapping[str, str] | None = None,
+    prefix: Path | None = None,
+) -> dict[str, str]:
+    """Ambiente da suíte do projeto: o de `clean_env`, sem a marca do mutmut e sem os arquivos de comando do runner."""
+    return clean_env(
+        drop=_RUNNER_COMMAND_FILES | {_MUTMUT_MARK} | extra_drop, extra=extra, prefix=prefix
+    )
 
 
 def run_suite(
@@ -112,10 +135,7 @@ def spawn_clean(
     args: Sequence[str],
     prefix: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
-    if prefix is not None:
-        bindir = prefix / "node_modules" / ".bin"
-        env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+    env = clean_env(prefix=prefix)
     return subprocess.run(
         args,
         cwd=cwd,
@@ -171,10 +191,30 @@ def lizard_source_files(
     return [str(item) for item in listed]
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_TAIL_LIMIT = 400
+
+
+@dataclass(frozen=True)
+class SuiteRun:
+    code: int
+    tail: str = ""
+
+
+def output_tail(stdout: str | None, stderr: str | None) -> str:
+    """Resumo de uma linha do fim da saída. O stdout vem por último: o pytest termina nele."""
+    blob = _ANSI.sub("", f"{stderr or ''}\n{stdout or ''}")
+    compact = " ".join(line.strip() for line in blob.splitlines() if line.strip())
+    if len(compact) > _TAIL_LIMIT:
+        return "…" + compact[-_TAIL_LIMIT:]
+    return compact
+
+
 @dataclass(frozen=True)
 class PythonStarted:
     pytest_code: int | None
     rc: Path
+    tail: str = ""
 
 
 def start_python_coverage(
@@ -186,16 +226,29 @@ def start_python_coverage(
     if coverage_file is not None:
         return PythonStarted(pytest_code=None, rc=coverage_file)
     rc = _coverage_rc(work, include, cwd)
-    env = suite_env()
     # coverage apaga COVERAGE_PROCESS_START no processo medido. O conftest
     # do repo copia BOB_COVERAGE_RC para os subprocessos (a CLI sob teste).
-    env["BOB_COVERAGE_RC"] = str(rc)
+    env = suite_env(extra={"BOB_COVERAGE_RC": str(rc)})
     pytest_run = run_suite(
         [sys.executable, "-m", "coverage", "run", "--rcfile", str(rc), "-m", "pytest"],
         cwd,
         env,
     )
-    return PythonStarted(pytest_code=pytest_run.returncode, rc=rc)
+    return PythonStarted(
+        pytest_code=pytest_run.returncode,
+        rc=rc,
+        tail=output_tail(pytest_run.stdout, _without_coverage_warnings(pytest_run.stderr)),
+    )
+
+
+def _without_coverage_warnings(stderr: str | None) -> str:
+    """O coverage avisa no stderr depois do pytest. O aviso tomaria o lugar do erro no resumo."""
+    lines = (stderr or "").splitlines()
+    return "\n".join(
+        line
+        for line in lines
+        if "CoverageWarning" not in line and not line.lstrip().startswith("self._warn(")
+    )
 
 
 def export_coverage_json(cwd: Path, started: PythonStarted, dest: Path) -> None:
@@ -247,6 +300,8 @@ def _run(
     cwd: Path | None,
     extra_env: dict[str, str] | None = None,
 ) -> str:
+    # Herda o ambiente sem filtrar PYTEST_*: daqui só saem lizard e os
+    # comandos de exportação do coverage, que não rodam o pytest.
     env = None
     if extra_env is not None:
         env = {**os.environ, **extra_env}

@@ -19,10 +19,11 @@ from bob_quality.adapters.registries import (
     Transport,
     UndecidedRecord,
     probe_advisories,
-    probe_existence,
+    probe_existences,
 )
 from bob_quality.adapters.runner import Runner, default_runner
 from bob_quality.config import Config
+from bob_quality.diff import repo_relative
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import Message, Text, msg
 from bob_quality.models import (
@@ -390,10 +391,8 @@ def _registry_findings(
         return ()
     timeout = config.supply_timeout_seconds
     rows: list[SupplyFinding] = []
-    existences: list[Existence] = []
-    for package in packages:
-        existence = probe_existence(package, timeout, transport)
-        existences.append(existence)
+    existences = probe_existences(packages, timeout, transport)
+    for package, existence in zip(packages, existences):
         rows.extend(_existence_finding(package, existence))
     probes = probe_advisories(packages, timeout, transport)
     for package, existence, probe in zip(packages, existences, probes):
@@ -460,10 +459,7 @@ def _reported_rows(
 
 
 def _relative(cwd: Path, file: str) -> str:
-    path = Path(file)
-    if not path.is_absolute():
-        return path.as_posix()
-    try:
-        return path.relative_to(cwd).as_posix()
-    except ValueError:
-        return path.as_posix()
+    relative = repo_relative(cwd, file)
+    if relative is None:
+        return Path(file).as_posix()
+    return relative

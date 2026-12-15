@@ -16,7 +16,7 @@ from bob_quality.diff import GitError, changed_lines
 from bob_quality.messages import msg, render
 from bob_quality.models import GateResult
 from bob_quality.mutate import CACHE_NAME, run_mutation_gate
-from bob_quality.tools import ToolError
+from bob_quality.tools import SuiteRun, ToolError
 from helpers import commit_on_branch, commit_on_main, in_both, init_python_repo
 
 FIXTURE = Path(__file__).parent / "fixtures" / "python_app"
@@ -411,17 +411,32 @@ def test_the_baseline_runs_in_the_repo_when_no_exit_is_given(
     repo: Path, monkeypatch: pytest.MonkeyPatch, runs: list[tuple[Path, list[str], int | None]]
 ) -> None:
     seen: list[Path] = []
-    monkeypatch.setattr(mutate, "pytest_exit_code", lambda cwd: seen.append(cwd) or 0)
+    monkeypatch.setattr(mutate, "pytest_exit_code", lambda cwd: seen.append(cwd) or SuiteRun(0))
 
     _gate(repo, baseline=None)
 
     assert seen == [repo]
 
 
+def test_a_failed_baseline_names_pytest_its_exit_and_the_output_tail(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, runs: list[tuple[Path, list[str], int | None]]
+) -> None:
+    monkeypatch.setattr(mutate, "pytest_exit_code", lambda _cwd: SuiteRun(1, "1 failed in 0.01s"))
+
+    outcome = _gate(repo, baseline=None)
+
+    assert outcome.exit_code == 2
+    assert in_both(outcome.result.reason) == (
+        "baseline tests failed before measuring (pytest exit 1): 1 failed in 0.01s",
+        "testes da baseline falharam antes de medir (pytest saiu com 1): 1 failed in 0.01s",
+    )
+    assert runs == []
+
+
 def test_a_baseline_that_cannot_run_keeps_versions_and_waivers(
     repo: Path, monkeypatch: pytest.MonkeyPatch, runs: list[tuple[Path, list[str], int | None]]
 ) -> None:
-    def broken(_cwd: Path) -> int:
+    def broken(_cwd: Path) -> SuiteRun:
         raise ToolError("pytest is gone")
 
     monkeypatch.setattr(mutate, "pytest_exit_code", broken)
@@ -470,25 +485,6 @@ def test_a_missing_mutmut_exits_4_without_versions(
     assert outcome.survivors == []
     assert outcome.summary == {"remutated": [], "reused": []}
 
-
-def test_invalid_waivers_exit_4_and_keep_the_mutmut_version(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (repo / ".bob" / "waivers.yaml").write_text("waivers: 1\n")
-
-    outcome = _gate(repo)
-
-    assert outcome.exit_code == 4
-    assert outcome.result.name == "mutate"
-    assert outcome.result.status == "not_run"
-    assert in_both(outcome.result.reason) == (
-        ".bob/waivers.yaml: waivers must be a list",
-        ".bob/waivers.yaml: waivers deve ser uma lista",
-    )
-    assert outcome.versions == VERSIONS
-    assert outcome.waivers == []
-    assert outcome.survivors == []
-    assert outcome.summary == {"remutated": [], "reused": []}
 
 
 def test_a_waived_function_that_no_longer_exists_leaves_the_cache(

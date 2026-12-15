@@ -11,9 +11,9 @@ from pathlib import Path, PurePosixPath
 from typing import Literal, Mapping, Sequence
 
 from bob_quality.adapters.eslint_tests import EslintHit, EslintParseError, parse_eslint_json
-from bob_quality.adapters.paths import resolved_repo_relative
 from bob_quality.config import Config, SourceLanguage
-from bob_quality.messages import Text, msg
+from bob_quality.diff import repo_relative
+from bob_quality.messages import Text, joined, msg
 from bob_quality.models import GateResult, TestSmell
 from bob_quality.waivers import Waiver, load_waivers
 
@@ -436,7 +436,7 @@ def _smell_on_diff(
     diff_lines: Mapping[str, set[int]],
     hit: EslintHit,
 ) -> TestSmell | None:
-    relative = resolved_repo_relative(cwd, hit.file)
+    relative = repo_relative(cwd, hit.file)
     if relative is None:
         return None
     changed = frozenset(diff_lines.get(relative, ()))
@@ -463,10 +463,7 @@ def _eslint_version(outcome: LanguageOutcome) -> str | None:
 def _join_details(details: tuple[Text, ...]) -> Text | None:
     if not details:
         return None
-    joined = details[0]
-    for detail in details[1:]:
-        joined = msg("probe.joined", first=joined, second=detail)
-    return joined
+    return joined(details)
 
 
 def _count_key(unwaived: int) -> str:
