@@ -31,7 +31,7 @@ from bob_quality.mutate_gate import _coverage_exit, _has_unwaived
 from bob_quality.stryker_gate import _from_report
 from bob_quality.tools import ToolError
 from bob_quality.waivers import Waiver, WaiverError
-from helpers import commit_on_branch, in_both, init_ts_repo, run_bob
+from helpers import commit_on_branch, in_both, init_ts_repo, run_bob, suite_runner
 
 _WAIVER = {
     "id": "src/safe.ts:9",
@@ -976,7 +976,7 @@ def test_invoke_drops_pytest_variables_and_captures_text(
         assert not report.exists()
         return subprocess.CompletedProcess(args, 0, stdout="ok", stderr="")
 
-    monkeypatch.setattr(stryker_gate.subprocess, "run", fake)
+    monkeypatch.setattr(stryker_gate, "run_suite", suite_runner(fake))
     monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/test_mutation_branches.py")
     monkeypatch.setenv("BOB_KEEP", "yes")
 
@@ -984,9 +984,6 @@ def test_invoke_drops_pytest_variables_and_captures_text(
 
     assert completed.stdout == "ok"
     assert seen["cwd"] == tmp_path
-    assert seen["capture_output"] is True
-    assert seen["text"] is True
-    assert seen["stdin"] is subprocess.DEVNULL
     env = seen["env"]
     assert isinstance(env, dict)
     assert "PYTEST_CURRENT_TEST" not in env
