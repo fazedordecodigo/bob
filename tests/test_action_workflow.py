@@ -247,6 +247,11 @@ def test_workflows_install_a_node_the_doctor_accepts() -> None:
     for path, count in counts.items():
         versions = _setup_node_versions(path)
         assert len(versions) == count, path
+        if path == CI:
+            assert versions == ["${{ matrix.node-version }}"]
+            matrix = _load(CI)["jobs"]["pytest"]["strategy"]["matrix"]
+            versions = [*matrix["node-version"], *(row["node-version"] for row in matrix["include"])]
+            assert versions == ["22.18.0", "24.11.0"]
         for version in versions:
             assert node_admits(node_pin(), version) is True, (path, version)
 

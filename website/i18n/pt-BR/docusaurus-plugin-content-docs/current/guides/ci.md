@@ -22,7 +22,7 @@ De `.github/actions/bob/action.yml`:
 
 A action configura Python 3.12 e Node `22.18.0` (`actions/setup-node` pinado por SHA em `action.yml`). Em seguida instala o jscpd `5.4.3` para que o gate `dry` possa rodar quando quem chama não instalou Node e jscpd. Sem essa instalação, `dry` fica `not_run`.
 
-O `bob doctor` aceita Node `>=22.18.0 <23`. Os workflows de CI `.github/workflows/ci.yml` e `.github/workflows/bob.yml` usam Node `22.18.0`. O passo de setup da Action usa esse mesmo `22.18.0`.
+O `bob doctor` aceita Node `>=22.18.0 <23 || >=24.11.0 <25`. O workflow `.github/workflows/ci.yml` testa o Node `22.18.0` e `24.11.0`. O workflow de qualidade e a action composta usam `22.18.0`.
 
 ## Cache e comentário
 

@@ -96,7 +96,7 @@ PINS = (
 INSTALL = {
     "lizard": "pip install 'lizard==1.26.1'",
     "coverage.py": "pip install 'coverage==7.16.2'",
-    "node": "Install Node.js >=22.18.0 <23 (https://nodejs.org/dist/v22.18.0/)",
+    "node": "Install Node.js >=22.18.0 <23 || >=24.11.0 <25 (https://nodejs.org/dist/v22.18.0/)",
     "mutmut": "pip install 'mutmut==3.10.0'",
     "import-linter": "pip install 'import-linter==2.15'",
     "grimp": "pip install 'grimp==3.18'",
@@ -197,7 +197,7 @@ def test_doctor_exits_0_and_lists_pinned_versions_when_tools_match(tmp_path: Pat
     result = _run_doctor(repo, bin_dir)
 
     assert result.returncode == 0, result.stderr
-    assert "node expected >=22.18.0 <23 found 22.18.0" in result.stdout
+    assert "node expected >=22.18.0 <23 || >=24.11.0 <25 found 22.18.0" in result.stdout
     for name, expected, _executable, _banner in PINS:
         if name == "node":
             continue
@@ -220,7 +220,7 @@ def test_doctor_exits_4_and_prints_install_when_a_tool_is_missing(tmp_path: Path
     result = _run_doctor(repo, bin_dir)
 
     assert result.returncode == 4, result.stderr
-    assert "node expected >=22.18.0 <23 found missing" in result.stdout
+    assert "node expected >=22.18.0 <23 || >=24.11.0 <25 found missing" in result.stdout
     assert INSTALL["node"] in result.stdout
     assert INSTALL["lizard"] not in result.stdout
 
@@ -410,8 +410,8 @@ def test_doctor_speaks_portuguese_with_lang_pt_br(tmp_path: Path) -> None:
 
     assert result.returncode == 4, result.stderr
     assert "lizard esperada 1.26.1 encontrada 1.26.1" in result.stdout
-    assert "node esperada >=22.18.0 <23 encontrada ausente" in result.stdout
-    assert "Instale Node.js >=22.18.0 <23 (https://nodejs.org/dist/v22.18.0/)" in result.stdout
+    assert "node esperada >=22.18.0 <23 || >=24.11.0 <25 encontrada ausente" in result.stdout
+    assert "Instale Node.js >=22.18.0 <23 || >=24.11.0 <25 (https://nodejs.org/dist/v22.18.0/)" in result.stdout
 
 
 def test_doctor_exits_4_and_prints_install_when_version_differs(tmp_path: Path) -> None:
@@ -429,7 +429,7 @@ def test_doctor_exits_4_and_prints_install_when_version_differs(tmp_path: Path) 
     result = _run_doctor(repo, bin_dir)
 
     assert result.returncode == 4, result.stderr
-    assert "node expected >=22.18.0 <23 found 1.2.3" in result.stdout
+    assert "node expected >=22.18.0 <23 || >=24.11.0 <25 found 1.2.3" in result.stdout
     assert INSTALL["node"] in result.stdout
     assert INSTALL["lizard"] not in result.stdout
 
@@ -495,7 +495,7 @@ def test_doctor_ignores_binaries_in_the_project_node_modules(tmp_path: Path) -> 
     result = _run_doctor(repo, bin_dir)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "gitleaks expected 8.30.1 found 8.30.1" in result.stdout
-    assert "node expected >=22.18.0 <23 found 22.18.0" in result.stdout
+    assert "node expected >=22.18.0 <23 || >=24.11.0 <25 found 22.18.0" in result.stdout
     assert "0.0.1" not in result.stdout
 
 
@@ -977,18 +977,23 @@ _NODE_BANNERS = (
     ("v22.15.0", 4),
     ("v22.17.9", 4),
     ("v22.22.2", 0),
+    ("v23.11.1", 4),
     ("v24.0.0", 4),
+    ("v24.10.9", 4),
+    ("v24.11.0", 0),
+    ("v24.11.0-rc.1", 4),
+    ("v25.0.0", 4),
     *((banner, 4) for banner in _NODE_PRERELEASES),
 )
 
 _NODE_TEXT = {
     "en": (
-        "node expected >=22.18.0 <23 found {found}",
-        "Install Node.js >=22.18.0 <23 (https://nodejs.org/dist/v22.18.0/)",
+        "node expected >=22.18.0 <23 || >=24.11.0 <25 found {found}",
+        "Install Node.js >=22.18.0 <23 || >=24.11.0 <25 (https://nodejs.org/dist/v22.18.0/)",
     ),
     "pt-BR": (
-        "node esperada >=22.18.0 <23 encontrada {found}",
-        "Instale Node.js >=22.18.0 <23 (https://nodejs.org/dist/v22.18.0/)",
+        "node esperada >=22.18.0 <23 || >=24.11.0 <25 encontrada {found}",
+        "Instale Node.js >=22.18.0 <23 || >=24.11.0 <25 (https://nodejs.org/dist/v22.18.0/)",
     ),
 }
 
@@ -1005,16 +1010,19 @@ _NODE_TEXT = {
         ("22.22.2", True),
         ("23.0.0", False),
         ("24.0.0", False),
+        ("24.10.9", False),
+        ("24.11.0", True),
+        ("25.0.0", False),
         (None, False),
         *((banner.removeprefix("v"), False) for banner in _NODE_PRERELEASES),
     ],
 )
-def test_node_admits_the_22_line_from_22_18_0(found: str | None, admitted: bool) -> None:
+def test_node_admits_the_supported_lines(found: str | None, admitted: bool) -> None:
     assert node_admits(node_pin(), found) is admitted
 
 
-def test_node_range_prints_the_floor_and_the_next_major() -> None:
-    assert node_range(node_pin()) == ">=22.18.0 <23"
+def test_node_range_prints_both_supported_lines() -> None:
+    assert node_range(node_pin()) == ">=22.18.0 <23 || >=24.11.0 <25"
 
 
 @pytest.mark.parametrize("banner", _NODE_PRERELEASES)
@@ -1030,13 +1038,13 @@ def test_assess_node_rejects_a_prerelease_suffix(
         msg(
             "doctor.version",
             name="node",
-            expected=">=22.18.0 <23",
+            expected=">=22.18.0 <23 || >=24.11.0 <25",
             found=banner.removeprefix("v"),
         ),
         False,
         msg(
             "doctor.install_node",
-            version=">=22.18.0 <23",
+            version=">=22.18.0 <23 || >=24.11.0 <25",
             url="https://nodejs.org/dist/v22.18.0/",
         ),
         False,
@@ -1049,7 +1057,7 @@ def test_assess_node_admits_22_22_2(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda executable: {"node": "22.22.2"}.get(executable),
     )
     assert _assess_node(node_pin()) == _PinRow(
-        msg("doctor.version", name="node", expected=">=22.18.0 <23", found="22.22.2"),
+        msg("doctor.version", name="node", expected=">=22.18.0 <23 || >=24.11.0 <25", found="22.22.2"),
         True,
         None,
         False,
@@ -1062,11 +1070,11 @@ def test_assess_node_rejects_24_with_the_install_line(monkeypatch: pytest.Monkey
         lambda executable: {"node": "24.0.0"}.get(executable),
     )
     assert _assess_node(node_pin()) == _PinRow(
-        msg("doctor.version", name="node", expected=">=22.18.0 <23", found="24.0.0"),
+        msg("doctor.version", name="node", expected=">=22.18.0 <23 || >=24.11.0 <25", found="24.0.0"),
         False,
         msg(
             "doctor.install_node",
-            version=">=22.18.0 <23",
+            version=">=22.18.0 <23 || >=24.11.0 <25",
             url="https://nodejs.org/dist/v22.18.0/",
         ),
         False,

@@ -23,7 +23,7 @@ O código de saída do processo é o código mais alto entre os gates. Um aviso 
 | `secrets` | gitleaks 8.30.1 | um segredo novo no diff | `1` |
 | `dead_code` | vulture e knip | nada. Um símbolo não usado cuja definição está no diff avisa | `0` |
 
-Versões pinadas, de `pyproject.toml`, `package.json` e `PINS` em `src/bob_quality/doctor.py`: lizard 1.24.1, deptry 0.25.1, coverage 7.16.2, diff-cover 10.6.0, c8 12.0.0, vitest 5.1.2, jscpd 5.4.3, mutmut 3.8.0, complexipy 8.0.1, `@stryker-mutator/core` 10.1.1, `@stryker-mutator/vitest-runner` 10.1.1, import-linter 2.15, grimp 3.17, dependency-cruiser 18.9.1, eslint 9.39.5, eslint-plugin-sonarjs 2.0.4, bandit 1.9.4, gitleaks 8.30.1, vulture 2.16, knip 6.55.0. O Node para o `bob doctor` é `>=22.18.0 <23`. mypy, pyright e tsc são os executáveis do repositório. O doctor não os pina. O doctor e o gate de segurança usam o Semgrep 1.180.0 pelo comando `uvx --from semgrep==1.180.0`.
+Versões pinadas, de `pyproject.toml`, `package.json` e `PINS` em `src/bob_quality/doctor.py`: lizard 1.26.1, deptry 0.25.1, coverage 7.16.2, diff-cover 10.6.0, c8 12.0.0, vitest 5.1.2, jscpd 5.4.3, mutmut 3.10.0, complexipy 9.0.0, `@stryker-mutator/core` 10.1.1, `@stryker-mutator/vitest-runner` 10.1.1, import-linter 2.15, grimp 3.18, dependency-cruiser 18.9.1, eslint 9.39.5, eslint-plugin-sonarjs 2.0.4, bandit 1.9.4, gitleaks 8.30.1, vulture 2.16, knip 6.55.0. O Node para o `bob doctor` é `>=22.18.0 <23 || >=24.11.0 <25`. mypy, pyright e tsc são os executáveis do repositório. O doctor não os pina. O doctor e o gate de segurança usam o Semgrep 1.180.0 pelo comando `uvx --from semgrep==1.180.0`.
 
 Um waiver fica em `.bob/waivers.yaml`. O formato do arquivo está em [Configuração](configuration.md). Cada gate lê ids com o próprio prefixo. O casamento da mutação ignora esses prefixos: um waiver de segredo ou um waiver de typing não casa com um mutante, a menos que o id inteiro já seja uma das chaves do mutante.
 
@@ -69,11 +69,11 @@ Sem Node, ou sem jscpd, o status é `not_run` e o exit permanece `0`, também no
 
 O id do waiver é `cognitive:<file>:<name>`. O complexipy nomeia um método Python `Class::method`. TypeScript usa o mesmo `::`. Uma função sem nome é `anonymous@<line>`. O waiver `save` não cobre `Foo::save`.
 
-Python mede com complexipy 8.0.1. TypeScript mede com ESLint 9.39.5 e eslint-plugin-sonarjs 2.0.4, regra `sonarjs/cognitive-complexity`. O número passado à regra é `limit - 1`, porque a regra só reporta acima do limiar dela. O bob fica com a função quando o score que lê ainda é `>= limit`. Se toda linguagem configurada falha, o status é `not_run` e o exit é `0`. Se uma linguagem falha e outra mede, o motivo ganha `linguagem pulada: <motivo>`, um `passed` vira `warn`, e o exit permanece `0`.
+Python mede com complexipy 9.0.0. TypeScript mede com ESLint 9.39.5 e eslint-plugin-sonarjs 2.0.4, regra `sonarjs/cognitive-complexity`. O número passado à regra é `limit - 1`, porque a regra só reporta acima do limiar dela. O bob fica com a função quando o score que lê ainda é `>= limit`. Se toda linguagem configurada falha, o status é `not_run` e o exit é `0`. Se uma linguagem falha e outra mede, o motivo ganha `linguagem pulada: <motivo>`, um `passed` vira `warn`, e o exit permanece `0`.
 
 ## Mutação
 
-A cobertura mostra que uma linha rodou. Ela não mostra que um teste conferiu o resultado. O teste de mutação muda o código e roda os testes de novo. Se um teste falha, o mutante é `killed`. Se a suíte passa, ele `survived`. Os outros status no modelo são `timeout` e `no_coverage`. `no_coverage` significa que nenhum teste rodou o mutante. O adaptador do mutmut 3.8 mapeia "no tests", "skipped", "not checked" e "check was interrupted by user" para `no_coverage`.
+A cobertura mostra que uma linha rodou. Ela não mostra que um teste conferiu o resultado. O teste de mutação muda o código e roda os testes de novo. Se um teste falha, o mutante é `killed`. Se a suíte passa, ele `survived`. Os outros status no modelo são `timeout` e `no_coverage`. `no_coverage` significa que nenhum teste rodou o mutante. O adaptador do mutmut mapeia "no tests", "skipped", "not checked" e "check was interrupted by user" para `no_coverage`.
 
 Não há status separado para um mutante equivalente. Registre um waiver, como `skills/harden/SKILL.md` descreve.
 

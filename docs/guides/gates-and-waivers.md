@@ -23,7 +23,7 @@ The process exit code is the highest code among the gates. A warning contributes
 | `secrets` | gitleaks 8.30.1 | a new secret in the diff | `1` |
 | `dead_code` | vulture and knip | nothing. An unused symbol whose definition is in the diff warns | `0` |
 
-Pinned versions, from `pyproject.toml`, `package.json`, and `PINS` in `src/bob_quality/doctor.py`: lizard 1.24.1, deptry 0.25.1, coverage 7.16.2, diff-cover 10.6.0, c8 12.0.0, vitest 5.1.2, jscpd 5.4.3, mutmut 3.8.0, complexipy 8.0.1, `@stryker-mutator/core` 10.1.1, `@stryker-mutator/vitest-runner` 10.1.1, import-linter 2.15, grimp 3.17, dependency-cruiser 18.9.1, eslint 9.39.5, eslint-plugin-sonarjs 2.0.4, bandit 1.9.4, gitleaks 8.30.1, vulture 2.16, knip 6.55.0. Node for `bob doctor` is `>=22.18.0 <23`. mypy, pyright, and tsc are the repository's executables. Doctor does not pin them. Both doctor and the security gate use Semgrep 1.180.0 through `uvx --from semgrep==1.180.0`.
+Pinned versions, from `pyproject.toml`, `package.json`, and `PINS` in `src/bob_quality/doctor.py`: lizard 1.26.1, deptry 0.25.1, coverage 7.16.2, diff-cover 10.6.0, c8 12.0.0, vitest 5.1.2, jscpd 5.4.3, mutmut 3.10.0, complexipy 9.0.0, `@stryker-mutator/core` 10.1.1, `@stryker-mutator/vitest-runner` 10.1.1, import-linter 2.15, grimp 3.18, dependency-cruiser 18.9.1, eslint 9.39.5, eslint-plugin-sonarjs 2.0.4, bandit 1.9.4, gitleaks 8.30.1, vulture 2.16, knip 6.55.0. Node for `bob doctor` is `>=22.18.0 <23 || >=24.11.0 <25`. mypy, pyright, and tsc are the repository's executables. Doctor does not pin them. Both doctor and the security gate use Semgrep 1.180.0 through `uvx --from semgrep==1.180.0`.
 
 A waiver lives in `.bob/waivers.yaml`. The file format is in [Configuration](configuration.md). Each gate reads ids with its own prefix. Mutation matching ignores those prefixes: a secret waiver or a typing waiver does not match a mutant unless the whole id is already one of the mutant's keys.
 
@@ -69,11 +69,11 @@ Without Node, or without jscpd, the status is `not_run` and the exit stays `0`, 
 
 The waiver id is `cognitive:<file>:<name>`. complexipy names a Python method `Class::method`. TypeScript uses the same `::`. A function with no name is `anonymous@<line>`. The waiver `save` does not cover `Foo::save`.
 
-Python measures with complexipy 8.0.1. TypeScript measures with ESLint 9.39.5 and eslint-plugin-sonarjs 2.0.4, rule `sonarjs/cognitive-complexity`. The number passed to the rule is `limit - 1`, because the rule reports only above its threshold. bob keeps the function when the score it reads is still `>= limit`. If every configured language fails, the status is `not_run` and the exit is `0`. If one language fails and another measures, the reason gains `language skipped: <reason>`, a `passed` becomes `warn`, and the exit stays `0`.
+Python measures with complexipy 9.0.0. TypeScript measures with ESLint 9.39.5 and eslint-plugin-sonarjs 2.0.4, rule `sonarjs/cognitive-complexity`. The number passed to the rule is `limit - 1`, because the rule reports only above its threshold. bob keeps the function when the score it reads is still `>= limit`. If every configured language fails, the status is `not_run` and the exit is `0`. If one language fails and another measures, the reason gains `language skipped: <reason>`, a `passed` becomes `warn`, and the exit stays `0`.
 
 ## Mutation
 
-Coverage shows that a line ran. It does not show that a test checked the result. Mutation testing changes the code and runs the tests again. If a test fails, the mutant is `killed`. If the suite passes, it `survived`. The other statuses in the model are `timeout` and `no_coverage`. `no_coverage` means no test ran the mutant. The mutmut 3.8 adapter maps "no tests", "skipped", "not checked", and "check was interrupted by user" to `no_coverage`.
+Coverage shows that a line ran. It does not show that a test checked the result. Mutation testing changes the code and runs the tests again. If a test fails, the mutant is `killed`. If the suite passes, it `survived`. The other statuses in the model are `timeout` and `no_coverage`. `no_coverage` means no test ran the mutant. The mutmut adapter maps "no tests", "skipped", "not checked", and "check was interrupted by user" to `no_coverage`.
 
 There is no separate status for an equivalent mutant. Record a waiver, as `skills/harden/SKILL.md` describes.
 

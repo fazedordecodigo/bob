@@ -72,7 +72,7 @@ For messages in Brazilian Portuguese, add `-s -- --lang pt-BR` after `sh`.
 
 The command installs bob in `BOB_HOME` (by default `~/.local/share/bob-quality`), links `bob` in `~/.local/bin`, and adds that folder to the `PATH` in your shell profile. Then it runs `bob setup` in the project, which installs the pinned npm tools, gitleaks `8.30.1`, the skills in `.agents/skills`, `bob.yaml`, and the pre-push hook. It uses no `git clone`, no plugin, and no `sudo`.
 
-Requirements: Python 3.10 or newer, Node `>=22.18.0 <23` with npm, git, curl, and `sha256sum` or `shasum`. Linux and macOS, on x64 and arm64.
+Requirements: Python 3.10 or newer, Node `>=22.18.0 <23 || >=24.11.0 <25` with npm, git, curl, and `sha256sum` or `shasum`. Linux and macOS, on x64 and arm64.
 
 ### Alternative: ask your AI agent
 
@@ -87,11 +87,13 @@ bob --version
 
 `bob update` reads the latest release. When it is newer than your bob, it downloads that release's `install.sh`, checks its sha256, and runs it in the project. When only the project is behind, it runs `bob setup`. `bob --version` shows the bob version and the version of the project skills.
 
+If the GitHub API rate limit is reached, `bob update` tries the public releases page. If that fails, set `GITHUB_TOKEN` (or `GH_TOKEN`) in your environment and retry.
+
 ## Installation (development)
 
 The full `bob doctor` check and the TypeScript security gate need [uv](https://docs.astral.sh/uv/getting-started/installation/) with `uvx` on `PATH`. The one-line installation does not need it.
 
-You need Python 3.10 or later and Node 22.18.0, the versions the CI uses. The system Python of a current Ubuntu refuses `pip install` under PEP 668, so install inside a venv. To get Node 22.18.0, run `fnm install 22.18.0` or `nvm install 22.18.0`, or download the `.tar.gz` from <https://nodejs.org/dist/v22.18.0/>. Choose the `.tar.gz` over the `.tar.xz`, because the image may not have `xz`.
+You need Python 3.10 or later and a supported version of Node. CI tests Node 22.18.0 and 24.11.0. The system Python of a current Ubuntu refuses `pip install` under PEP 668, so install inside a venv. To get Node 22.18.0, run `fnm install 22.18.0` or `nvm install 22.18.0`, or download the `.tar.gz` from <https://nodejs.org/dist/v22.18.0/>. Choose the `.tar.gz` over the `.tar.xz`, because the image may not have `xz`.
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -167,10 +169,10 @@ bob wraps each tool in its own adapter and copies no code from them. The version
 
 | Gate | Python | TypeScript |
 |---|---|---|
-| CRAP | `lizard` 1.24.1 for complexity, `coverage` 7.16.2 running pytest | `lizard` 1.24.1 for complexity, `c8` 12.0.0 running `vitest` 5.1.2 |
+| CRAP | `lizard` 1.26.1 for complexity, `coverage` 7.16.2 running pytest | `lizard` 1.26.1 for complexity, `c8` 12.0.0 running `vitest` 5.1.2 |
 | Duplication | `jscpd` 5.4.3 | `jscpd` 5.4.3 |
-| Mutation | `mutmut` 3.8.0 | `@stryker-mutator/core` 10.1.1 and `@stryker-mutator/vitest-runner` 10.1.1 |
-| Dependencies | `import-linter` 2.15, `grimp` 3.17 | `dependency-cruiser` 18.9.1 |
+| Mutation | `mutmut` 3.10.0 | `@stryker-mutator/core` 10.1.1 and `@stryker-mutator/vitest-runner` 10.1.1 |
+| Dependencies | `import-linter` 2.15, `grimp` 3.18 | `dependency-cruiser` 18.9.1 |
 | Diff coverage | `diff-cover` 10.6.0 on `coverage.xml` | `diff-cover` 10.6.0 on c8 lcov |
 
 The npm tools need Node, and jscpd needs it in a Python-only repository too. In a repository with Python and TypeScript, a missing Node is not exit `4`. bob still measures Python and reports TypeScript as skipped, with a warning. Exit `4` stays when the missing tool blocks the requested measurement, as in a TypeScript-only repository without Node.
@@ -227,7 +229,7 @@ In CI, set `language: pt-BR` in `bob.yaml`, or `BOB_LANG: pt-BR` in the job `env
 
 ### `bob doctor` and `--install`
 
-`bob doctor` lists each tool with the pinned and the found version. It exits with `0` when all match, and with `4` when a tool is missing or differs, together with the install command. Python and npm tools must match exactly. Node must be `>=22.18.0 <23`, so Node 20, Node 24, or `22.18.0-rc.1` gives `4`. If the package directory is not writable, the message asks for `bob doctor --install`.
+`bob doctor` lists each tool with the pinned and the found version. It exits with `0` when all match, and with `4` when a tool is missing or differs, together with the install command. Python and npm tools must match exactly. Node must be `>=22.18.0 <23 || >=24.11.0 <25`, so Node 20, Node 23, Node 24 before 24.11.0, or `22.18.0-rc.1` gives `4`. If the package directory is not writable, the message asks for `bob doctor --install`.
 
 `bob doctor --install` runs `npm ci` in the installed package. When npm fails there with `EACCES`, `EPERM` or `EROFS`, it installs into a user cache (`$XDG_CACHE_HOME/bob-quality`, or `~/.cache/bob-quality`). Other npm errors exit with `4` and the exact command. It also ensures gitleaks is installed and checks the setup tools. Run `bob doctor` without `--install` to check Semgrep too.
 
@@ -328,7 +330,7 @@ pytest
 
 The repository fixtures are in `tests/fixtures`: `python_app` (a passing case and a case that fails with CRAP ≥ 10), `ts_app`, and `mixed_app`. `tests/fixtures/raw` has recorded output from the pinned tools.
 
-The CI (`.github/workflows/ci.yml`) runs this suite on Python 3.10 and 3.12 with Node 22.18.0, on pull requests and on pushes to `main`.
+The CI (`.github/workflows/ci.yml`) runs this suite on Python 3.10 and 3.12 with Node 22.18.0 and also pairs Python 3.12 with Node 24.11.0, on pull requests and on pushes to `main`.
 
 ## GitHub Action
 

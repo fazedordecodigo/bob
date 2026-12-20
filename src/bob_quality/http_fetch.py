@@ -34,7 +34,12 @@ def _client_error(exc: BaseException) -> bool:
 
 
 def _read(url: str, headers: Mapping[str, str]) -> bytes:
-    request = urllib.request.Request(url, headers=dict(headers))
+    request = urllib.request.Request(url)
+    for name, value in headers.items():
+        if name.lower() == "authorization":
+            request.add_unredirected_header(name, value)
+        else:
+            request.add_header(name, value)
     with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
         return response.read()
 

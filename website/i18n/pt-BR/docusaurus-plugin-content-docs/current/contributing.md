@@ -11,7 +11,7 @@ A spec diz que merge e publicação em marketplace dependem da aprovação do Em
 Os passos do [AGENTS.md](https://github.com/fazedordecodigo/bob/blob/main/AGENTS.md), alinhados com `.github/workflows/ci.yml` e `.github/workflows/bob.yml`:
 
 1. Python 3.10 ou mais novo. O CI roda 3.10 e 3.12. A imagem precisa do `python3-venv`.
-2. Node `>=22.18.0 <23`, a faixa que o `bob doctor` aceita. O Node 20, o Node 24 e um sufixo `-rc` saem com `4`. O CI instala 22.18.0.
+2. Node `>=22.18.0 <23 || >=24.11.0 <25`, a faixa que o `bob doctor` aceita. O Node 20, o Node 23, o Node 24 anterior a 24.11.0 e um sufixo `-rc` saem com `4`. O CI testa o Node 22.18.0 e 24.11.0.
 3. `python3 -m venv .venv && . .venv/bin/activate`.
 4. `python -m pip install -e '.[dev]' 'uv==0.13.0'`.
 5. `npm ci` na raiz.

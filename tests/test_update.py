@@ -20,6 +20,8 @@ from helpers import run_bob
 ROOT = Path(__file__).resolve().parents[1]
 API = update.DEFAULT_API
 DL = update.DEFAULT_DOWNLOAD + "/v1.2.3/"
+WEB_RELEASES = "https://github.com/fazedordecodigo/bob/releases"
+WEB_LATEST = WEB_RELEASES + "/latest"
 ACCEPT = {"Accept": "application/vnd.github+json"}
 BODY = (
     b'printf "%s|%s|%s|%s|%s|%s\\n" "$0" "$*" "$BOB_VERSION" '
@@ -108,13 +110,18 @@ class _Body:
     def read(self) -> bytes:
         return self._payload
 
+    def geturl(self) -> str:
+        return self._payload.decode()
+
 
 class _Net:
     def __init__(self) -> None:
         self.routes: dict[str, list[bytes | BaseException]] = {}
         self.calls: list[tuple[str, dict[str, str], float]] = []
+        self.requests: list[urllib.request.Request] = []
 
     def urlopen(self, request: urllib.request.Request, timeout: float) -> _Body:
+        self.requests.append(request)
         self.calls.append((request.full_url, dict(request.header_items()), timeout))
         pending = self.routes.get(request.full_url)
         if not pending:
@@ -138,6 +145,8 @@ def _isolated(
     monkeypatch.delenv("BOB_RELEASES_URL", raising=False)
     monkeypatch.delenv("BOB_LANG", raising=False)
     monkeypatch.delenv("BOB_VERSION", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
     gitconfig = tmp_path / "gitconfig"
     gitconfig.write_bytes(b"")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
@@ -423,6 +432,73 @@ def test_api_errors_exit_4(
     )
     assert len(net.calls) == len(items)
     assert sleeps == [1.0] * (len(items) - 1)
+
+
+@pytest.mark.parametrize(("github_token", "gh_token"), [("first", "second"), ("", "second")])
+def test_github_token_is_only_sent_to_the_api(
+    project: Path,
+    net: _Net,
+    monkeypatch: pytest.MonkeyPatch,
+    github_token: str,
+    gh_token: str,
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", github_token)
+    monkeypatch.setenv("GH_TOKEN", gh_token)
+    _version(monkeypatch, "1.2.2")
+    _release(net)
+    assert update.run_update(project, "en") == 0
+    assert net.calls[0][1] == {**ACCEPT, "Authorization": f"Bearer {github_token or gh_token}"}
+    assert [call[1] for call in net.calls[1:]] == [{}, {}]
+    redirected = urllib.request.HTTPRedirectHandler().redirect_request(
+        net.requests[0], None, 302, "", {}, "https://mirror.example/releases"
+    )
+    assert not redirected.has_header("Authorization")
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_api_rate_limit_falls_back_to_public_release(
+    project: Path, net: _Net, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    _version(monkeypatch, "1.2.2")
+    _release(net)
+    net.routes[API] = [urllib.error.HTTPError(API, status, "", {"x-ratelimit-remaining": "0"}, None)]
+    net.routes[WEB_LATEST] = [f"{WEB_RELEASES}/tag/v1.2.3".encode()]
+    assert update.run_update(project, "en") == 0
+    assert [call[0] for call in net.calls] == [API, WEB_LATEST, DL + "install.sh", DL + "SHA256SUMS"]
+    assert net.calls[1][1] == {}
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        _http(WEB_LATEST, 404),
+        b"https://example.com/fazedordecodigo/bob/releases/tag/v1.2.3",
+        f"{WEB_RELEASES}/tag/v1.2.3-rc1".encode(),
+        b"v1.2.3",
+    ],
+)
+def test_unavailable_public_release_explains_how_to_authenticate(
+    project: Path, net: _Net, capsys: pytest.CaptureFixture[str], response: bytes | BaseException
+) -> None:
+    net.routes[API] = [urllib.error.HTTPError(API, 403, "", {"x-ratelimit-remaining": "0"}, None)]
+    net.routes[WEB_LATEST] = [response]
+    assert update.run_update(project, "en") == 4
+    assert capsys.readouterr().err == (
+        "bob update: GitHub API rate limit reached and the public release could not be resolved. "
+        "Set GITHUB_TOKEN or GH_TOKEN and try again.\n"
+    )
+
+
+def test_custom_api_does_not_receive_a_token_or_use_the_public_fallback(
+    project: Path, net: _Net, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("BOB_RELEASES_URL", "https://mirror.example")
+    monkeypatch.setenv("GITHUB_TOKEN", "private")
+    api = "https://mirror.example/api/releases/latest"
+    net.routes[api] = [urllib.error.HTTPError(api, 403, "", {"x-ratelimit-remaining": "0"}, None)]
+    assert update.run_update(project, "en") == 4
+    assert net.calls == [(api, ACCEPT, http_fetch.TIMEOUT_S)]
+    assert "HTTP 403" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

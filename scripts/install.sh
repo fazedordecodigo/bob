@@ -9,6 +9,9 @@ CURL_OPTS='-fsSL --connect-timeout 15 --max-time 300 --retry 2'
 PIP_OPTS='--disable-pip-version-check --no-input'
 NODE_FLOOR='22.18.0'
 NODE_BELOW='23'
+NODE_ALT_FLOOR='24.11.0'
+NODE_ALT_BELOW='25'
+NODE_REQUIREMENT=">=$NODE_FLOOR <$NODE_BELOW || >=$NODE_ALT_FLOOR <$NODE_ALT_BELOW"
 PYTHON_FLOOR='3.10'
 
 resolve_bob_home() {
@@ -50,7 +53,6 @@ say() {
   if [ "$_id" = "usage_lang_invalid" ]; then
     _use_lang=en
   fi
-  _major=${NODE_FLOOR%%.*}
   if [ "$_use_lang" = "pt-BR" ]; then
     case "$_id" in
       usage_unknown)
@@ -72,9 +74,9 @@ say() {
       python_venv)
         _msg="install: python: o módulo venv não está disponível. No Ubuntu, instale o pacote python3-venv." ;;
       node_missing)
-        _msg="install: node: node não encontrado, exigido >=$NODE_FLOOR <$NODE_BELOW. Instale o Node $NODE_FLOOR ou mais novo da linha $_major." ;;
+        _msg="install: node: node não encontrado, exigido $NODE_REQUIREMENT. Instale uma versão compatível do Node." ;;
       node_out)
-        _msg="install: node: encontrado $_p1, exigido >=$NODE_FLOOR <$NODE_BELOW. Instale o Node $NODE_FLOOR ou mais novo da linha $_major." ;;
+        _msg="install: node: encontrado $_p1, exigido $NODE_REQUIREMENT. Instale uma versão compatível do Node." ;;
       npm_missing)
         _msg="install: node: npm não encontrado. Instale o npm junto com o Node e rode de novo." ;;
       tool_missing)
@@ -127,9 +129,9 @@ say() {
       python_venv)
         _msg="install: python: the venv module is not available. On Ubuntu, install the python3-venv package." ;;
       node_missing)
-        _msg="install: node: node not found, required >=$NODE_FLOOR <$NODE_BELOW. Install Node $NODE_FLOOR or newer from the $_major line." ;;
+        _msg="install: node: node not found, required $NODE_REQUIREMENT. Install a supported Node version." ;;
       node_out)
-        _msg="install: node: found $_p1, required >=$NODE_FLOOR <$NODE_BELOW. Install Node $NODE_FLOOR or newer from the $_major line." ;;
+        _msg="install: node: found $_p1, required $NODE_REQUIREMENT. Install a supported Node version." ;;
       npm_missing)
         _msg="install: node: npm not found. Install npm with Node and run again." ;;
       tool_missing)
@@ -180,11 +182,11 @@ _print_help() {
   if [ "$bob_lang" = "pt-BR" ]; then
     printf '%s\n' "Uso: sh install.sh [--lang en|pt-BR] [--help]"
     printf '%s\n' "Instala o bob para este usuário e o prepara no projeto atual (rode na raiz do projeto git)."
-    printf '%s\n' "Precisa de: git, python3 >=$PYTHON_FLOOR com venv, node >=$NODE_FLOOR <$NODE_BELOW com npm, curl, sha256sum ou shasum."
+    printf '%s\n' "Precisa de: git, python3 >=$PYTHON_FLOOR com venv, node $NODE_REQUIREMENT com npm, curl, sha256sum ou shasum."
   else
     printf '%s\n' "Usage: sh install.sh [--lang en|pt-BR] [--help]"
     printf '%s\n' "Installs bob for this user and sets it up in the current project (run it in the git project root)."
-    printf '%s\n' "Needs: git, python3 >=$PYTHON_FLOOR with venv, node >=$NODE_FLOOR <$NODE_BELOW with npm, curl, sha256sum or shasum."
+    printf '%s\n' "Needs: git, python3 >=$PYTHON_FLOOR with venv, node $NODE_REQUIREMENT with npm, curl, sha256sum or shasum."
   fi
 }
 
@@ -297,25 +299,28 @@ step_python() {
 }
 
 step_node() {
-  _major=${NODE_FLOOR%%.*}
   command -v node >/dev/null 2>&1 || fail node_missing
   _found=$(node --version) || _found=
   if ! _tag_ok "$_found"; then
     fail node_out "$_found"
   fi
   _bare=${_found#v}
-  awk -v v="$_bare" -v floor="$NODE_FLOOR" -v below="$NODE_BELOW" 'BEGIN {
+  awk -v v="$_bare" -v floor="$NODE_FLOOR" -v below="$NODE_BELOW" \
+      -v alt_floor="$NODE_ALT_FLOOR" -v alt_below="$NODE_ALT_BELOW" '
+  function admits(v, floor, below, a, f, i, av, fv) {
     split(v, a, ".")
     split(floor, f, ".")
-    if ((a[1] + 0) >= (below + 0)) exit 1
+    if ((a[1] + 0) >= (below + 0)) return 0
     for (i = 1; i <= 3; i++) {
       av = a[i] + 0
       fv = f[i] + 0
-      if (av > fv) exit 0
-      if (av < fv) exit 1
+      if (av > fv) return 1
+      if (av < fv) return 0
     }
-    exit 0
-  }' || fail node_out "$_found"
+    return 1
+  }
+  BEGIN { exit !(admits(v, floor, below) || admits(v, alt_floor, alt_below)) }
+  ' || fail node_out "$_found"
   command -v npm >/dev/null 2>&1 || fail npm_missing
   step_ok node
 }
