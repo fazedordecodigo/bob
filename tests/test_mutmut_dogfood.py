@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from bob_quality import mutmut_tool
-from bob_quality.mutate import prepare_mutmut_workspace
+from bob_quality.mutate import _mutmut_workdir, prepare_mutmut_workspace
 from bob_quality.tools import SuiteRun, ToolError
 from helpers import in_both, suite_runner
 
@@ -133,12 +133,12 @@ def test_prepare_is_idempotent_when_the_mutants_directory_exists(tmp_path: Path)
     assert dest.resolve() == source.resolve()
 
 
-def test_mutmut_stats_collection_does_not_die_on_this_repo() -> None:
+def test_mutmut_stats_collection_does_not_die_on_this_repo(tmp_path: Path) -> None:
     if os.environ.get("MUTANT_UNDER_TEST") or os.environ.get("BOB_SKIP_MUTMUT_DOGFOOD"):
         pytest.skip("não reentrar na coleta do mutmut")
     if os.environ.get("BOB_COVERAGE_RC"):
         pytest.skip("leva minutos sob o coverage do gate CRAP e roda no job de pytest")
-    prepare_mutmut_workspace(ROOT)
+    work = _mutmut_workdir(ROOT, tmp_path / "out", ["src"])
     env = {
         key: value
         for key, value in os.environ.items()
@@ -155,7 +155,7 @@ def test_mutmut_stats_collection_does_not_die_on_this_repo() -> None:
             "--max-children",
             "2",
         ],
-        cwd=ROOT,
+        cwd=work,
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,

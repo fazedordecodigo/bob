@@ -27,6 +27,7 @@ except ModuleNotFoundError:
 
 from bob_quality.npm_tools import node_range
 from bob_quality.user_dirs import bob_home
+from helpers import git
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "install.sh"
@@ -570,15 +571,15 @@ def _bob_root(home: Path) -> Path:
 def git_project(tmp_path: Path) -> Path:
     project = tmp_path / "proj"
     project.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
-    subprocess.run(["git", "config", "user.email", "t@t"], cwd=project, check=True)
-    subprocess.run(["git", "config", "user.name", "t"], cwd=project, check=True)
-    subprocess.run(["git", "config", "commit.gpgsign", "false"], cwd=project, check=True)
+    git(project, "init", "-q")
+    git(project, "config", "user.email", "t@t")
+    git(project, "config", "user.name", "t")
+    git(project, "config", "commit.gpgsign", "false")
     source = project / "src"
     source.mkdir()
     (source / "app.py").write_text("print(1)\n", encoding="utf-8")
-    subprocess.run(["git", "add", "-A"], cwd=project, check=True)
-    subprocess.run(["git", "commit", "-qm", "init"], cwd=project, check=True)
+    git(project, "add", "-A")
+    git(project, "commit", "-qm", "init")
     return project.resolve()
 
 
@@ -773,22 +774,22 @@ def test_install_sh_shape() -> None:
     assert "\r" not in text
     assert text.endswith("\n")
     assert _lines(text)[-1] == 'main "$@"'
-    top = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    repo = Path(top.stdout.strip() or str(ROOT))
-    listed = subprocess.run(
-        ["git", "ls-files", "-s", "scripts/install.sh"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert listed.stdout.startswith("100755")
+    assert SCRIPT.stat().st_mode & stat.S_IXUSR
+
+
+def test_git_project_ignores_a_locked_external_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    index = tmp_path / "foreign-index"
+    lock = index.with_suffix(".lock")
+    lock.touch()
+    monkeypatch.setenv("GIT_INDEX_FILE", str(index))
+
+    project = request.getfixturevalue("git_project")
+
+    assert git(project, "show", "HEAD:src/app.py") == "print(1)"
+    assert lock.is_file()
+    assert not index.exists()
 
 
 def test_single_source_lines() -> None:
