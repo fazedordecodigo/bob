@@ -72,12 +72,12 @@ def _module_name(file: str) -> str:
 
 def apply_crap_delta(
     metrics: list[FunctionMetric],
-    base_crap: Mapping[tuple[str, str], float],
+    base_crap: Mapping[FunctionMetric, float],
 ) -> list[FunctionMetric]:
     """Preenche `delta` nas funções alteradas que têm par na base."""
     updated: list[FunctionMetric] = []
     for item in metrics:
-        before = base_crap.get((item.file, item.name)) if item.changed else None
+        before = base_crap.get(item) if item.changed else None
         if before is None:
             updated.append(item)
         else:

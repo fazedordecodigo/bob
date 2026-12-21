@@ -7,18 +7,21 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from bob_quality.adapters.class_scope import ClassScope, class_scopes, enclosing_class
 from bob_quality.adapters.lizard import LizardParseError, parse_lizard_csv
 from bob_quality.crap import calculate_crap
-from bob_quality.diff import GitError, git_text, verify_base
+from bob_quality.diff import GitError, git_literal, git_text, verify_base
 from bob_quality.models import CyclomaticFunction, FunctionMetric
 from bob_quality.tools import ToolError, run_lizard_csv
+
+_Identity = tuple[str, tuple[str, ...], str]
 
 
 def base_crap_by_function(
     cwd: Path,
     base: str,
     metrics: Sequence[FunctionMetric],
-) -> dict[tuple[str, str], float]:
+) -> dict[FunctionMetric, float]:
     """CRAP estimado na base para cada função alterada que já existia no merge-base."""
     changed = [item for item in metrics if item.changed]
     if not changed:
@@ -28,8 +31,21 @@ def base_crap_by_function(
         ancestor = git_text(cwd, "merge-base", "--end-of-options", commit, "HEAD").strip()
     except GitError:
         return {}
-    base_cc = _measure_base_cc(cwd, ancestor, _files_by_lang(changed))
-    return _base_crap_map(changed, base_cc)
+    by_lang = _files_by_lang(changed)
+    base_cc = _measure_base_cc(cwd, ancestor, by_lang, _renamed_paths(cwd, ancestor))
+    return _base_crap_map(cwd, by_lang, metrics, base_cc)
+
+
+def _renamed_paths(cwd: Path, ancestor: str) -> dict[str, str]:
+    try:
+        raw = git_literal(
+            cwd, "diff", "--find-renames", "--diff-filter=R", "--name-status",
+            "-z", "--no-relative", ancestor, "HEAD", "--",
+        )
+    except GitError:
+        return {}
+    fields = raw.split("\0")
+    return dict(zip(fields[2::3], fields[1::3]))
 
 
 def _files_by_lang(changed: Sequence[FunctionMetric]) -> dict[str, list[str]]:
@@ -45,24 +61,28 @@ def _measure_base_cc(
     cwd: Path,
     ancestor: str,
     by_lang: dict[str, list[str]],
-) -> dict[tuple[str, str], int]:
-    found: dict[tuple[str, str], int] = {}
+    renamed: dict[str, str],
+) -> dict[_Identity, int]:
+    found: dict[_Identity, int] = {}
     with tempfile.TemporaryDirectory(prefix="bob-crap-base-") as tmp:
         stage = Path(tmp)
         for lang, files in by_lang.items():
-            written = _stage_blobs(cwd, ancestor, stage, files)
+            written = _stage_blobs(cwd, ancestor, stage, files, renamed)
             if not written:
                 continue
-            found.update(_unique_cc(stage, _lizard_on_stage(stage, written, lang)))
+            scopes = class_scopes(stage, written, lang)
+            found.update(_unique_cc(stage, _lizard_on_stage(stage, written, lang), scopes))
     return found
 
 
-def _stage_blobs(cwd: Path, rev: str, stage: Path, files: Sequence[str]) -> list[str]:
+def _stage_blobs(
+    cwd: Path, rev: str, stage: Path, files: Sequence[str], renamed: dict[str, str]
+) -> list[str]:
     written: list[str] = []
     for rel in files:
         if Path(rel).is_absolute() or ".." in Path(rel).parts:
             continue
-        blob = _git_blob(cwd, rev, rel)
+        blob = _git_blob(cwd, rev, renamed.get(rel, rel))
         if blob is None:
             continue
         dest = stage / rel
@@ -98,15 +118,17 @@ def _lizard_on_stage(stage: Path, files: list[str], lang: str) -> list[Cyclomati
 def _unique_cc(
     stage: Path,
     functions: Sequence[CyclomaticFunction],
-) -> dict[tuple[str, str], int]:
-    seen: dict[tuple[str, str], int | None] = {}
+    scopes: dict[str, list[ClassScope]],
+) -> dict[_Identity, int]:
+    seen: dict[_Identity, int | None] = {}
     root = stage.resolve()
     for item in functions:
         rel = _stage_relative(root, item.file)
         if rel is None:
             continue
-        key = (rel, item.name)
-        seen[key] = None if key in seen else item.cc
+        key = _identity(scopes, rel, item)
+        if key is not None:
+            seen[key] = None if key in seen else item.cc
     return {key: cc for key, cc in seen.items() if cc is not None}
 
 
@@ -118,12 +140,36 @@ def _stage_relative(root: Path, raw: str) -> str | None:
 
 
 def _base_crap_map(
-    changed: Sequence[FunctionMetric],
-    base_cc: dict[tuple[str, str], int],
-) -> dict[tuple[str, str], float]:
-    result: dict[tuple[str, str], float] = {}
-    for item in changed:
-        cc = base_cc.get((item.file, item.name))
-        if cc is not None:
-            result[(item.file, item.name)] = calculate_crap(cc, item.coverage)
-    return result
+    cwd: Path,
+    by_lang: dict[str, list[str]],
+    metrics: Sequence[FunctionMetric],
+    base_cc: dict[_Identity, int],
+) -> dict[FunctionMetric, float]:
+    base_files = {file for file, _, _ in base_cc}
+    scopes = {
+        file: spans
+        for lang, files in by_lang.items()
+        for file, spans in class_scopes(cwd, [file for file in files if file in base_files], lang).items()
+    }
+    matches: dict[_Identity, FunctionMetric | None] = {}
+    for item in metrics:
+        key = _identity(scopes, item.file, item)
+        if key is not None and key in base_cc:
+            matches[key] = None if key in matches else item
+    return {
+        item: calculate_crap(base_cc[key], item.coverage)
+        for key, item in matches.items()
+        if item is not None and item.changed
+    }
+
+
+def _identity(
+    scopes: dict[str, list[ClassScope]],
+    file: str,
+    item: CyclomaticFunction | FunctionMetric,
+) -> _Identity | None:
+    spans = scopes.get(file)
+    if spans is None:
+        return None
+    scope = enclosing_class(spans, item.start_line)
+    return None if scope is None else (file, scope, item.name)
