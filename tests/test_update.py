@@ -406,7 +406,6 @@ def test_releases_url_builds_the_urls(
     ("items", "status"),
     [
         ([_http(API, 404)], "HTTP 404"),
-        ([_http(API, 429)], "HTTP 429"),
         ([_http(API, 503), _http(API, 503), _http(API, 503)], "HTTP 503"),
         (
             [urllib.error.URLError(ConnectionRefusedError()) for _item in range(3)],
@@ -414,7 +413,7 @@ def test_releases_url_builds_the_urls(
         ),
         ([TimeoutError(), TimeoutError(), TimeoutError()], "TimeoutError"),
     ],
-    ids=("404", "429", "503", "refused", "timeout"),
+    ids=("404", "503", "refused", "timeout"),
 )
 def test_api_errors_exit_4(
     project: Path,
@@ -455,16 +454,36 @@ def test_github_token_is_only_sent_to_the_api(
     assert not redirected.has_header("Authorization")
 
 
-@pytest.mark.parametrize("status", [403, 429])
-def test_api_rate_limit_falls_back_to_public_release(
-    project: Path, net: _Net, monkeypatch: pytest.MonkeyPatch, status: int
+@pytest.mark.parametrize(
+    ("status", "headers", "token"),
+    [
+        (401, {}, "expired-token"),
+        (403, {"x-ratelimit-remaining": "0"}, None),
+        (429, {"x-ratelimit-remaining": "0"}, None),
+        (403, {"x-ratelimit-remaining": "42", "Retry-After": "60"}, None),
+        (429, {"x-ratelimit-remaining": "42", "Retry-After": "60"}, None),
+        (429, {}, None),
+    ],
+    ids=("expired-token", "primary-403", "primary-429", "secondary-403", "secondary-429", "no-headers"),
+)
+def test_api_rejection_falls_back_to_public_release(
+    project: Path,
+    net: _Net,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    headers: dict[str, str],
+    token: str | None,
 ) -> None:
+    if token:
+        monkeypatch.setenv("GITHUB_TOKEN", token)
     _version(monkeypatch, "1.2.2")
     _release(net)
-    net.routes[API] = [urllib.error.HTTPError(API, status, "", {"x-ratelimit-remaining": "0"}, None)]
+    net.routes[API] = [urllib.error.HTTPError(API, status, "", headers, None)]
     net.routes[WEB_LATEST] = [f"{WEB_RELEASES}/tag/v1.2.3".encode()]
     assert update.run_update(project, "en") == 0
     assert [call[0] for call in net.calls] == [API, WEB_LATEST, DL + "install.sh", DL + "SHA256SUMS"]
+    api_headers = {**ACCEPT, "Authorization": f"Bearer {token}"} if token else ACCEPT
+    assert net.calls[0][1] == api_headers
     assert net.calls[1] == (WEB_LATEST, {}, http_fetch.TIMEOUT_S)
 
 
@@ -484,8 +503,8 @@ def test_unavailable_public_release_explains_how_to_authenticate(
     net.routes[WEB_LATEST] = [response]
     assert update.run_update(project, "en") == 4
     assert capsys.readouterr().err == (
-        "bob update: GitHub API rate limit reached and the public release could not be resolved. "
-        "Set GITHUB_TOKEN or GH_TOKEN and try again.\n"
+        "bob update: The GitHub API denied or rate-limited the request, and the public release could not be resolved. "
+        "Set GITHUB_TOKEN or GH_TOKEN to a valid token and try again.\n"
     )
 
 

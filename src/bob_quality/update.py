@@ -85,7 +85,7 @@ def _release_headers(api: str) -> dict[str, str]:
 
 def _latest_tag(api: str) -> str:
     fetched = fetch(api, _release_headers(api))
-    if api == DEFAULT_API and _rate_limited(fetched):
+    if api == DEFAULT_API and _should_try_public_release(fetched):
         return _latest_tag_from_web()
     if isinstance(fetched, BaseException):
         raise UpdateError(msg("update.api_failed", status=failure_status(fetched)))
@@ -101,13 +101,8 @@ def _latest_tag(api: str) -> str:
     return tag
 
 
-def _rate_limited(fetched: bytes | BaseException) -> bool:
-    return (
-        isinstance(fetched, urllib.error.HTTPError)
-        and fetched.code in (403, 429)
-        and fetched.headers is not None
-        and fetched.headers.get("x-ratelimit-remaining") == "0"
-    )
+def _should_try_public_release(fetched: bytes | BaseException) -> bool:
+    return isinstance(fetched, urllib.error.HTTPError) and fetched.code in (401, 403, 429)
 
 
 def _latest_tag_from_web() -> str:
@@ -116,11 +111,11 @@ def _latest_tag_from_web() -> str:
         with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
             url = response.geturl()
     except RETRYABLE as exc:
-        raise UpdateError(msg("update.rate_limited")) from exc
+        raise UpdateError(msg("update.public_release_failed")) from exc
     prefix = f"{_RELEASES}/tag/"
     tag = url.removeprefix(prefix)
     if tag == url or _TAG_RE.fullmatch(tag) is None:
-        raise UpdateError(msg("update.rate_limited"))
+        raise UpdateError(msg("update.public_release_failed"))
     return tag
 
 

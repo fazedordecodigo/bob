@@ -296,9 +296,9 @@ _EN: dict[str, str] = {
     "update.project_only": "bob update: updating the project to {tag}.",
     "update.upgrading": "bob update: updating from v{old} to {tag}.",
     "update.api_failed": "versão: could not read the latest release ({status}). Try again.",
-    "update.rate_limited": (
-        "GitHub API rate limit reached and the public release could not be resolved. "
-        "Set GITHUB_TOKEN or GH_TOKEN and try again."
+    "update.public_release_failed": (
+        "The GitHub API denied or rate-limited the request, and the public release could not be resolved. "
+        "Set GITHUB_TOKEN or GH_TOKEN to a valid token and try again."
     ),
     "update.bad_response": "invalid response",
     "update.url_not_allowed": (
@@ -862,9 +862,9 @@ _PT_BR: dict[str, str] = {
     "update.project_only": "bob update: atualizando o projeto para {tag}.",
     "update.upgrading": "bob update: atualizando de v{old} para {tag}.",
     "update.api_failed": "versão: não consegui ler a última release ({status}). Tente de novo.",
-    "update.rate_limited": (
-        "O limite de requisições da API do GitHub foi atingido e não consegui localizar "
-        "a release pública. Defina GITHUB_TOKEN ou GH_TOKEN e tente de novo."
+    "update.public_release_failed": (
+        "A API do GitHub negou ou limitou a requisição, e não consegui localizar a release pública. "
+        "Defina GITHUB_TOKEN ou GH_TOKEN com um token válido e tente de novo."
     ),
     "update.bad_response": "resposta inválida",
     "update.url_not_allowed": (
