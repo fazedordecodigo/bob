@@ -330,12 +330,17 @@ def test_write_patch_asks_git_for_the_unified_diff(
 
     def spy(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         calls.append((list(args), kwargs))
+        if args[:2] == ["git", "merge-base"]:
+            return subprocess.CompletedProcess(args, 0, b"deadbeef\n", b"")
+        if args[:2] == ["git", "ls-files"]:
+            return subprocess.CompletedProcess(args, 0, b"", b"")
         return subprocess.CompletedProcess(args, 0, b"diff --git a/a b/a\n+\xff\n", b"")
 
     monkeypatch.setattr(subprocess, "run", spy)
     _write_patch(tmp_path, "origin/main", dest)
 
-    args, kwargs = calls[0]
+    assert calls[0][0] == ["git", "merge-base", "--end-of-options", "origin/main", "HEAD"]
+    args, kwargs = calls[1]
     assert args == [
         "git",
         "-c",
@@ -352,7 +357,7 @@ def test_write_patch_asks_git_for_the_unified_diff(
         "--no-relative",
         "--unified=0",
         "--end-of-options",
-        "origin/main...HEAD",
+        "deadbeef",
     ]
     assert kwargs == {
         "cwd": tmp_path,
