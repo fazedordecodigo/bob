@@ -104,8 +104,9 @@ def working_changed_lines(cwd: Path, base: str) -> WorktreeDiff:
 def working_unified_diff(cwd: Path, ancestor: str) -> str:
     """Diff de `ancestor` até a árvore de trabalho, com arquivos untracked via índice temporário."""
     untracked = _untracked_files(cwd)
+    relative_flag = "--relative" if _in_subdirectory(cwd) else "--no-relative"
     if not untracked:
-        return unified_diff(cwd, ancestor)
+        return os.fsdecode(_diff_raw(cwd, literal_git_env(), ancestor, relative_flag))
     index_path = _git_index_path(cwd)
     with tempfile.TemporaryDirectory(prefix="bob-index-") as tmp:
         temp_index = Path(tmp) / "index"
@@ -113,26 +114,38 @@ def working_unified_diff(cwd: Path, ancestor: str) -> str:
             shutil.copy2(index_path, temp_index)
         env = {**literal_git_env(), "GIT_INDEX_FILE": str(temp_index)}
         for batch in _pathspec_batches(untracked):
-            _git_raw_with_env(cwd, env, "add", "-N", "--", *batch)
-        return os.fsdecode(
-            _git_raw_with_env(
-                cwd,
-                env,
-                "-c",
-                "core.quotePath=false",
-                "diff",
-                "-M",
-                "--unified=0",
-                "--text",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-relative",
-                "--dst-prefix=b/",
-                "--end-of-options",
-                ancestor,
-            )
-        )
+            _git_raw_with_env(cwd, env, "add", "--sparse", "-N", "--", *batch)
+        return os.fsdecode(_diff_raw(cwd, env, ancestor, relative_flag, "-M"))
+
+
+def _in_subdirectory(cwd: Path) -> bool:
+    return bool(os.fsdecode(_git_raw(cwd, "rev-parse", "--show-prefix")).strip())
+
+
+def _diff_raw(
+    cwd: Path,
+    env: Mapping[str, str],
+    ancestor: str,
+    relative_flag: str,
+    *extra: str,
+) -> bytes:
+    return _git_raw_with_env(
+        cwd,
+        env,
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        *extra,
+        "--unified=0",
+        "--text",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        relative_flag,
+        "--dst-prefix=b/",
+        "--end-of-options",
+        ancestor,
+    )
 
 
 def _git_index_path(cwd: Path) -> Path | None:

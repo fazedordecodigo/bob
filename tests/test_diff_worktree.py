@@ -592,3 +592,38 @@ def test_working_changed_lines_detects_local_rename_without_git_add(tmp_path: Pa
     assert list(changed) == ["src/app/new_name.py"]
     assert len(changed["src/app/new_name.py"]) == 1
     assert (repo / ".git" / "index").read_bytes() == index_before
+
+
+def test_working_changed_lines_from_subdirectory_returns_cwd_relative_paths(
+    tmp_path: Path,
+) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    commit_on_main(repo, "sub/src/a.py", "x = 1\n", "sub")
+    sub = repo / "sub"
+    (sub / "src/a.py").write_text("x = 2\n")
+    (sub / "tests").mkdir()
+    (sub / "tests/test_new.py").write_text("def test_ok():\n    assert True\n")
+
+    changed = working_changed_lines(sub, "main")
+
+    assert changed == {
+        "src/a.py": {1},
+        "tests/test_new.py": {1, 2},
+    }
+
+
+def test_working_changed_lines_handles_untracked_file_outside_sparse_checkout(
+    tmp_path: Path,
+) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    commit_on_main(repo, "inside/a.py", "x = 1\n", "inside")
+    commit_on_main(repo, "outside/b.py", "y = 1\n", "outside")
+    subprocess.run(["git", "sparse-checkout", "init", "--cone"], cwd=repo, check=True)
+    subprocess.run(["git", "sparse-checkout", "set", "inside"], cwd=repo, check=True)
+
+    (repo / "outside").mkdir(exist_ok=True)
+    (repo / "outside/new_file.py").write_text("z = 1\n")
+
+    changed = working_changed_lines(repo, "main")
+
+    assert changed.get("outside/new_file.py") == {1}
