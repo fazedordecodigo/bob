@@ -7,14 +7,14 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from bob_quality.adapters.class_scope import ClassScope, class_scopes, enclosing_class
+from bob_quality.adapters.class_scope import FunctionScope, SourceScopes, class_scopes
 from bob_quality.adapters.lizard import LizardParseError, parse_lizard_csv
 from bob_quality.crap import calculate_crap
 from bob_quality.diff import GitError, git_literal, git_text, verify_base
 from bob_quality.models import CyclomaticFunction, FunctionMetric
 from bob_quality.tools import ToolError, run_lizard_csv
 
-_Identity = tuple[str, tuple[str, ...], str]
+_Identity = tuple[str, FunctionScope, str]
 
 
 def base_crap_by_function(
@@ -118,7 +118,7 @@ def _lizard_on_stage(stage: Path, files: list[str], lang: str) -> list[Cyclomati
 def _unique_cc(
     stage: Path,
     functions: Sequence[CyclomaticFunction],
-    scopes: dict[str, list[ClassScope]],
+    scopes: dict[str, SourceScopes],
 ) -> dict[_Identity, int]:
     seen: dict[_Identity, int | None] = {}
     root = stage.resolve()
@@ -164,12 +164,12 @@ def _base_crap_map(
 
 
 def _identity(
-    scopes: dict[str, list[ClassScope]],
+    scopes: dict[str, SourceScopes],
     file: str,
     item: CyclomaticFunction | FunctionMetric,
 ) -> _Identity | None:
-    spans = scopes.get(file)
-    if spans is None:
+    source = scopes.get(file)
+    if source is None:
         return None
-    scope = enclosing_class(spans, item.start_line)
+    scope = source.function_scope(item.start_line, item.end_line, item.name)
     return None if scope is None else (file, scope, item.name)

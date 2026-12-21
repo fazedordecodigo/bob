@@ -8,22 +8,53 @@ const files = JSON.parse(readFileSync(0, "utf8"));
 const result = Object.create(null);
 
 for (const file of files) {
-  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest);
-  const spans = [];
-  visit(source, []);
-  result[file] = spans;
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const classes = [];
+  const functions = [];
+  visit(source, [], []);
+  result[file] = [classes, functions];
 
-  function visit(node, scope) {
+  function line(position) {
+    return source.getLineAndCharacterOfPosition(position).line + 1;
+  }
+
+  function visit(node, scope, owner) {
     if (ts.isClassLike(node)) {
-      scope = [...scope, node.name?.text ?? node.parent?.name?.getText(source) ?? ""];
-      const first = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-      const last = source.getLineAndCharacterOfPosition(node.end - 1).line + 1;
-      spans.push([first, last, scope]);
-    } else if (ts.isFunctionLike(node) || ts.isModuleDeclaration(node)) {
+      scope = owner = [...scope, node.name?.text ?? node.parent?.name?.getText(source) ?? ""];
+      classes.push([line(node.getStart(source)), line(node.end - 1), owner]);
+    } else if (ts.isFunctionLike(node)) {
+      const name = functionName(node, source);
+      if (name !== undefined) {
+        const first = line((node.name ?? node).getStart(source));
+        functions.push([first, line(node.end - 1), name, node.body ? owner : null]);
+      }
+      scope = [...scope, node.name?.getText(source) ?? ""];
+    } else if (ts.isModuleDeclaration(node)) {
       scope = [...scope, node.name?.getText(source) ?? ""];
     }
-    ts.forEachChild(node, (child) => visit(child, scope));
+    ts.forEachChild(node, (child) => visit(child, scope, owner));
   }
+}
+
+function functionName(node, source) {
+  if (ts.isConstructorDeclaration(node)) return "constructor";
+  if (!node.name) return bindingName(node, source);
+  const name = node.name.getText(source);
+  if (ts.isGetAccessorDeclaration(node)) return `get ${name}`;
+  if (ts.isSetAccessorDeclaration(node)) return `set ${name}`;
+  return name;
+}
+
+function bindingName(node, source) {
+  let parent = node.parent;
+  while (parent && (
+    ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent)
+    || ts.isSatisfiesExpression(parent) || ts.isTypeAssertionExpression(parent)
+    || ts.isNonNullExpression(parent)
+  )) {
+    parent = parent.parent;
+  }
+  return parent?.name?.getText(source);
 }
 
 process.stdout.write(JSON.stringify(result));
