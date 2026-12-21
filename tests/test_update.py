@@ -465,7 +465,7 @@ def test_api_rate_limit_falls_back_to_public_release(
     net.routes[WEB_LATEST] = [f"{WEB_RELEASES}/tag/v1.2.3".encode()]
     assert update.run_update(project, "en") == 0
     assert [call[0] for call in net.calls] == [API, WEB_LATEST, DL + "install.sh", DL + "SHA256SUMS"]
-    assert net.calls[1][1] == {}
+    assert net.calls[1] == (WEB_LATEST, {}, http_fetch.TIMEOUT_S)
 
 
 @pytest.mark.parametrize(

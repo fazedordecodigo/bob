@@ -128,6 +128,12 @@ def test_a_bumped_package_json_changes_the_pins_without_code(manifest: Path) -> 
     assert str(node_range()) == ">=24.1.0 <25"
 
 
+def test_node_range_accepts_adjacent_major_ranges(manifest: Path) -> None:
+    engines = ">=22.18.0 <23 || >=23.1.0 <24"
+    manifest.write_text(json.dumps({"engines": {"node": engines}}))
+    assert str(node_range()) == engines
+
+
 def test_missing_package_json_names_the_file(
     manifest: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

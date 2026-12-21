@@ -18,7 +18,13 @@ from pathlib import Path
 
 from bob_quality import project_version, setup_cmd, user_dirs
 from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
-from bob_quality.http_fetch import RETRYABLE, TIMEOUT_S, failure_status, fetch
+from bob_quality.http_fetch import (
+    AUTHORIZATION,
+    RETRYABLE,
+    TIMEOUT_S,
+    failure_status,
+    fetch,
+)
 from bob_quality.messages import Language, msg, render, t
 
 DEFAULT_API = "https://api.github.com/repos/fazedordecodigo/bob/releases/latest"
@@ -68,13 +74,17 @@ def _urls(env: Mapping[str, str]) -> tuple[str, str]:
     return (base + _API_SUFFIX, base + _DOWNLOAD_SUFFIX)
 
 
-def _latest_tag(api: str) -> str:
+def _release_headers(api: str) -> dict[str, str]:
     headers = dict(_ACCEPT)
     if api == DEFAULT_API:
         token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         if token:
-            headers["Authorization"] = f"Bearer {token}"
-    fetched = fetch(api, headers)
+            headers[AUTHORIZATION] = f"Bearer {token}"
+    return headers
+
+
+def _latest_tag(api: str) -> str:
+    fetched = fetch(api, _release_headers(api))
     if api == DEFAULT_API and _rate_limited(fetched):
         return _latest_tag_from_web()
     if isinstance(fetched, BaseException):
