@@ -297,7 +297,7 @@ def test_top_level_imports_have_an_exact_pin() -> None:
         "grimp": "3.18",
         "importlinter": "2.15",
         "lizard": "1.26.1",
-        "yaml": "6.0.4",
+        "yaml": "6.0.5",
     }
 
 
