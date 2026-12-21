@@ -78,7 +78,7 @@ def test_threshold_is_the_crap_limit_for_changed_and_old_functions(tmp_path: Pat
             "coverage": 0.0,
             "crap": 2.0,
             "changed": True,
-            "delta": None,
+            "delta": 0.0,
         }
     ]
     assert payload["old_debt"] == [
@@ -272,7 +272,7 @@ def test_invalid_waivers_replace_the_measured_report(tmp_path: Path) -> None:
         run_check(
             repo,
             base=base,
-            gates=["nope"],
+            gates=["typing"],
             reproduce="bob check --base main",
         )
         == 4
@@ -284,7 +284,7 @@ def test_invalid_waivers_replace_the_measured_report(tmp_path: Path) -> None:
     assert payload["exit_code"] == 4
     assert payload["gates"] == [
         {
-            "name": "nope",
+            "name": "typing",
             "status": "not_run",
             "reason": ".bob/waivers.yaml: waivers[0] must be a mapping",
         }

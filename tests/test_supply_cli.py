@@ -103,22 +103,25 @@ def test_check_gates_supply_passes_when_the_diff_adds_no_dependency(tmp_path: Pa
 def test_check_omits_supply_when_the_gate_was_not_requested(tmp_path: Path) -> None:
     repo = _repo(tmp_path / "idle")
 
-    result = run_bob(repo, "check", "--base", "main", "--gates", "supply,nope")
+    result = run_bob(repo, "check", "--base", "main", "--gates", "supply,typing")
     mixed = json.loads((repo / ".bob" / "report.json").read_text())
-    skipped = run_bob(repo, "check", "--base", "main", "--gates", "nope")
+    skipped = run_bob(repo, "check", "--base", "main", "--gates", "typing")
     payload = json.loads((repo / ".bob" / "report.json").read_text())
+    rejected = run_bob(repo, "check", "--base", "main", "--gates", "supply,nope")
 
     assert result.returncode == 1
     assert mixed["exit_code"] == 1
-    assert [gate["name"] for gate in mixed["gates"]] == ["supply", "nope"]
+    assert [gate["name"] for gate in mixed["gates"]] == ["supply", "typing"]
     assert mixed["gates"][1] == {
-        "name": "nope",
+        "name": "typing",
         "status": "not_run",
-        "reason": "gate not implemented in this slice",
+        "reason": "no checker config",
     }
     assert skipped.returncode == 0
     assert "supply" not in payload
     assert "## New dependencies" not in (repo / ".bob" / "report.md").read_text()
+    assert rejected.returncode == 4
+    assert "unknown gate: nope" in rejected.stderr
 
 
 def _repo(tmp_path: Path, source: str = "x = 1\n", replacement: str = "import requests\n") -> Path:

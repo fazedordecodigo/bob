@@ -31,7 +31,7 @@ EXPECTED_MARKDOWN = {
 
 ## Verdict
 
-- ⏭️ `nope`: not run (gate not implemented in this slice)
+- ⏭️ `typing`: not run (no checker config)
 
 ## Where to focus the review
 
@@ -49,6 +49,10 @@ No changed function measured.
 
 Not run.
 
+## Types
+
+- no checker config
+
 ## Churn
 
 Window: 90 days ending <date>.
@@ -61,7 +65,7 @@ No changed function to score.
 ## How to reproduce
 
 ```
-bob check --base main --gates nope --lang en
+bob check --base main --gates typing --lang en
 ```
 """,
     PT: """\
@@ -74,7 +78,7 @@ bob check --base main --gates nope --lang en
 
 ## Veredito
 
-- ⏭️ `nope`: não executado (gate não implementado nesta fatia)
+- ⏭️ `typing`: não executado (sem configuração de checker)
 
 ## Onde focar o review
 
@@ -92,6 +96,10 @@ Nenhuma função alterada medida.
 
 Não executado.
 
+## Tipos
+
+- sem configuração de checker
+
 ## Rotatividade
 
 Janela: 90 dias terminando em <date>.
@@ -104,7 +112,7 @@ Nenhuma função alterada para pontuar.
 ## Como reproduzir
 
 ```
-bob check --base main --gates nope --lang pt-BR
+bob check --base main --gates typing --lang pt-BR
 ```
 """,
 }
@@ -133,7 +141,7 @@ def test_report_md_follows_flag_then_env_then_yaml_then_en(
     lang_args = ["--lang", case.flag] if case.flag else []
 
     result = run_bob(
-        repo, "check", *lang_args, "--gates", "nope", "--base", "main", bob_lang=case.env
+        repo, "check", *lang_args, "--gates", "typing", "--base", "main", bob_lang=case.env
     )
 
     assert result.returncode == 0, result.stderr
@@ -143,7 +151,7 @@ def test_report_md_follows_flag_then_env_then_yaml_then_en(
 def test_lang_flag_also_works_before_the_command(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
 
-    result = run_bob(repo, "--lang", PT, "check", "--gates", "nope", "--base", "main")
+    result = run_bob(repo, "--lang", PT, "check", "--gates", "typing", "--base", "main")
 
     assert result.returncode == 0, result.stderr
     assert _markdown(repo) == EXPECTED_MARKDOWN[PT]
@@ -155,7 +163,7 @@ def test_report_json_is_byte_identical_across_languages(tmp_path: Path) -> None:
     raw: dict[str, bytes] = {}
 
     for lang in (EN, PT):
-        result = run_bob(repo, "check", "--lang", lang, "--gates", "crap,nope", "--base", "main")
+        result = run_bob(repo, "check", "--lang", lang, "--gates", "crap,typing", "--base", "main")
         assert result.returncode == 1, result.stderr
         report = (repo / ".bob" / "report.json").read_bytes()
         raw[lang] = re.sub(rb'"generated_at": "[^"]+"', b'"generated_at": ""', report)
@@ -164,9 +172,9 @@ def test_report_json_is_byte_identical_across_languages(tmp_path: Path) -> None:
     english = json.loads(raw[EN])
     assert english["gates"] == [
         {"name": "crap", "status": "failed", "reason": "CRAP >= 10.0: messy@src/app/risky.py:1"},
-        {"name": "nope", "status": "not_run", "reason": "gate not implemented in this slice"},
+        {"name": "typing", "status": "not_run", "reason": "no checker config"},
     ]
-    assert english["reproduce"] == "bob check --base main --gates crap,nope"
+    assert english["reproduce"] == "bob check --base main --gates crap,typing"
 
 
 @pytest.mark.parametrize(
@@ -183,7 +191,7 @@ def test_invalid_flag_or_env_exits_4_before_running(
 ) -> None:
     repo = _repo(tmp_path)
 
-    result = run_bob(repo, "check", *args, "--gates", "nope", "--base", "main", bob_lang=env)
+    result = run_bob(repo, "check", *args, "--gates", "typing", "--base", "main", bob_lang=env)
 
     assert result.returncode == 4
     assert result.stderr == f"invalid language: {shown} (use en or pt-BR)\n"
@@ -192,7 +200,7 @@ def test_invalid_flag_or_env_exits_4_before_running(
 
 
 _COMMANDS = (
-    ("check", "--gates", "nope", "--base", "main"),
+    ("check", "--gates", "typing", "--base", "main"),
     ("crap", "--base", "main"),
     ("dry", "--base", "main"),
     ("deps", "--base", "main"),
@@ -231,7 +239,7 @@ def test_bad_bob_yaml_exits_4_on_stderr_and_writes_nothing(
 def test_valid_flag_does_not_hide_an_invalid_yaml_language(tmp_path: Path) -> None:
     repo = _repo(tmp_path, "fr")
 
-    result = run_bob(repo, "check", "--lang", EN, "--gates", "nope", "--base", "main")
+    result = run_bob(repo, "check", "--lang", EN, "--gates", "typing", "--base", "main")
 
     assert result.returncode == 4
     assert result.stderr == "bob.yaml: language must be en or pt-BR\n"
@@ -264,7 +272,7 @@ def test_invalid_duplication_exits_4_in_english_and_writes_no_report(
     repo = _repo(tmp_path, PT)
     config = repo / "bob.yaml"
     config.write_text(config.read_text() + "duplication: [1]\n")
-    args = ("check", "--gates", "nope", "--base", "main")
+    args = ("check", "--gates", "typing", "--base", "main")
     if lang is not None:
         args = ("--lang", lang, *args)
 

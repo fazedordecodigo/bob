@@ -76,9 +76,13 @@ def test_unknown_gate_is_not_run_and_leaves_the_others_alone(
     )
 
     assert state.gates == [
-        GateResult("nope", "not_run", msg("check.gate_not_implemented"))
+        GateResult(
+            "nope",
+            "not_run",
+            msg("cli.unknown_gates", gates="nope", available=", ".join(check.KNOWN_GATES)),
+        )
     ]
-    assert state.exit_code == 0
+    assert state.exit_code == 4
     assert state.metrics == []
     assert state.clones == []
     assert state.violations == []
@@ -108,6 +112,7 @@ def test_crap_records_metrics_baseline_and_the_exact_arguments(
             "max_crap": 10.0,
             "coverage_file": coverage,
             "memo": memo,
+            "base": "main",
         }
         return result, ["metric"], 0, {"lizard": "1.24.1"}, 7
 
@@ -532,6 +537,7 @@ def test_absorb_records_each_gate_from_the_arguments_it_received(monkeypatch) ->
         "max_crap": 10.0,
         "coverage_file": coverage,
         "memo": memo,
+        "base": "origin/main",
     }
     assert state.metrics == [metric]
     assert state.baseline == 0
@@ -612,7 +618,7 @@ def test_absorb_unknown_gate_stays_not_run_and_exit_0() -> None:
         ),
     )
 
-    assert state.exit_code == 0
+    assert state.exit_code == 4
     assert state.versions == {}
     assert state.metrics == []
     assert state.clones == []
@@ -623,8 +629,9 @@ def test_absorb_unknown_gate_stays_not_run_and_exit_0() -> None:
     gate = state.gates[0]
     assert gate.name == "nope"
     assert gate.status == "not_run"
-    assert render(gate.reason, "en") == "gate not implemented in this slice"
-    assert render(gate.reason, "pt-BR") == "gate não implementado nesta fatia"
+    available = ", ".join(check.KNOWN_GATES)
+    assert render(gate.reason, "en") == f"unknown gate: nope (available: {available})"
+    assert render(gate.reason, "pt-BR") == f"gate desconhecido: nope (disponíveis: {available})"
 
 
 def test_assemble_copies_measurement_and_keeps_secrets() -> None:
@@ -948,7 +955,11 @@ def test_measure_dispatches_in_the_order_of_gates(
     assert state.gates == [
         GateResult("secrets", "passed"),
         GateResult("dry", "passed"),
-        GateResult("nope", "not_run", msg("check.gate_not_implemented")),
+        GateResult(
+            "nope",
+            "not_run",
+            msg("cli.unknown_gates", gates="nope", available=", ".join(check.KNOWN_GATES)),
+        ),
         GateResult("deps", "passed"),
     ]
-    assert state.exit_code == 0
+    assert state.exit_code == 4

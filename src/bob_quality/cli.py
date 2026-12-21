@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from bob_quality.check import run_check
+from bob_quality.check import KNOWN_GATES, run_check, unknown_gates
 from bob_quality.config import Config, ConfigError, reject_config_types, resolve_language
 from bob_quality.diff import is_option_like
 from bob_quality.doctor import run_doctor
@@ -107,7 +107,7 @@ def build_parser(lang: Language = DEFAULT_LANGUAGE) -> _Parser:
 
     check = sub.add_parser("check", help=t(lang, "cli.check"))
     _add_shared(check, lang)
-    check.add_argument("--gates", help=t(lang, "cli.gates"))
+    check.add_argument("--gates", type=_parse_gates, help=t(lang, "cli.gates"))
     check.add_argument(
         "--format",
         default="both",
@@ -178,6 +178,16 @@ def _max_crap(text: str) -> float:
         raise argparse.ArgumentTypeError(
             f"invalid value: {text!r} (use a finite number greater than 0)"
         ) from None
+
+
+def _parse_gates(text: str) -> str:
+    tokens = [part.strip() for part in text.split(",")]
+    bad = unknown_gates(tokens)
+    if bad:
+        shown = ", ".join('""' if gate == "" else gate for gate in bad)
+        available = ", ".join(KNOWN_GATES)
+        raise argparse.ArgumentTypeError(f"unknown gate: {shown} (available: {available})")
+    return ",".join(tokens)
 
 
 def _max_workers(text: str) -> int:

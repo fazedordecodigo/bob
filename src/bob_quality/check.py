@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,7 +15,7 @@ from bob_quality.coverage_gate import run_coverage_gate
 from bob_quality.crap_gate import run_crap_gate
 from bob_quality.dead_code import WarningOnly, run_dead_code_gate
 from bob_quality.deps_gate import run_deps_gate
-from bob_quality.diff import GitError, changed_lines, current_commit
+from bob_quality.diff import GitError, current_commit, working_changed_lines
 from bob_quality.dry_gate import run_dry_gate
 from bob_quality.typing_gate import run_typing_gate
 from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
@@ -131,10 +131,13 @@ def _open(
         reject_waiver_syntax(cwd)
     except WaiverError as exc:
         return _fail_early(CONFIG_OR_TOOL, reason(exc), chosen_base, command, gates)
+    bad = unknown_gates(gates)
+    if bad:
+        return _fail_early(CONFIG_OR_TOOL, _unknown_gates_msg(bad), chosen_base, command, gates)
     max_crap = config.max_crap if threshold is None else threshold
     try:
         commit = current_commit(cwd)
-        diff_lines = changed_lines(cwd, chosen_base)
+        diff_lines = working_changed_lines(cwd, chosen_base)
     except GitError as exc:
         return _fail_early(CONFIG_OR_TOOL, reason(exc), chosen_base, command, gates)
     return config, chosen_base, max_crap, commit, diff_lines
@@ -207,8 +210,8 @@ def _absorb(state: _Measured, gate: str, context: _CheckContext) -> None:
     if handler is None:
         _record(
             state,
-            GateResult(gate, "not_run", msg("check.gate_not_implemented")),
-            PASSED,
+            GateResult(gate, "not_run", _unknown_gates_msg((gate,))),
+            CONFIG_OR_TOOL,
             {},
         )
         return
@@ -223,6 +226,7 @@ def _absorb_crap(state: _Measured, context: _CheckContext) -> None:
         max_crap=context.max_crap,
         coverage_file=context.coverage_file,
         memo=state.memo,
+        base=context.base,
     )
     state.metrics = metrics
     state.baseline = baseline
@@ -341,6 +345,17 @@ _HANDLERS: dict[str, Callable[[_Measured, _CheckContext], None]] = {
     "secrets": _absorb_secrets,
     "dead_code": _absorb_dead_code,
 }
+
+KNOWN_GATES: tuple[str, ...] = tuple(_HANDLERS)
+
+
+def unknown_gates(gates: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(gate for gate in gates if gate not in _HANDLERS))
+
+
+def _unknown_gates_msg(bad: tuple[str, ...]) -> Text:
+    shown = ", ".join('""' if gate == "" else gate for gate in bad)
+    return msg("cli.unknown_gates", gates=shown, available=", ".join(KNOWN_GATES))
 
 
 def _record_dead(state: _Measured, advisory: WarningOnly) -> None:

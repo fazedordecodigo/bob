@@ -9,7 +9,7 @@ from helpers import init_python_repo, run_bob
 from bob_quality.config import Config, _Node, load_config
 
 _COMMANDS = (
-    ("check", "--gates", "nope"),
+    ("check", "--gates", "deps"),
     ("crap",),
     ("dry",),
     ("deps",),
@@ -39,7 +39,7 @@ def test_empty_typing_mapping_lets_check_write_the_report(tmp_path: Path) -> Non
     config = repo / "bob.yaml"
     config.write_text(config.read_text() + "typing: {}\n")
 
-    result = run_bob(repo, "check", "--gates", "nope", "--base", "main")
+    result = run_bob(repo, "check", "--gates", "deps", "--base", "main")
 
     assert result.returncode == 0
     assert result.stderr == ""
@@ -48,9 +48,9 @@ def test_empty_typing_mapping_lets_check_write_the_report(tmp_path: Path) -> Non
     assert payload["schema_version"] == 1
     assert payload["gates"] == [
         {
-            "name": "nope",
-            "status": "not_run",
-            "reason": "gate not implemented in this slice",
+            "name": "deps",
+            "status": "passed",
+            "reason": None,
         }
     ]
     assert "typing" not in payload

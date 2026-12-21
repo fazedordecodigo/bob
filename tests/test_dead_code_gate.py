@@ -31,21 +31,17 @@ def test_dead_code_stays_out_of_the_default_lists() -> None:
     assert "default: crap,dry,deps,mutate\n" in action
 
 
-def test_an_unknown_gate_is_still_not_run(tmp_path: Path) -> None:
+def test_an_unknown_gate_exits_4(tmp_path: Path) -> None:
     repo = _init(tmp_path / "repo")
 
     code = run_check(repo, gates=["nope"], base="main")
     payload = _payload(repo)
 
-    assert code == 0
-    assert payload["exit_code"] == 0
-    assert payload["gates"] == [
-        {
-            "name": "nope",
-            "status": "not_run",
-            "reason": "gate not implemented in this slice",
-        }
-    ]
+    assert code == 4
+    assert payload["exit_code"] == 4
+    assert payload["gates"][0]["name"] == "nope"
+    assert payload["gates"][0]["status"] == "not_run"
+    assert "unknown gate: nope" in payload["gates"][0]["reason"]
     assert "dead_code" not in payload
 
 
