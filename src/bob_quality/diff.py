@@ -103,18 +103,23 @@ def working_changed_lines(cwd: Path, base: str) -> WorktreeDiff:
 
 def working_unified_diff(cwd: Path, ancestor: str) -> str:
     """Diff de `ancestor` até a árvore de trabalho, com arquivos untracked via índice temporário."""
+    return os.fsdecode(working_unified_diff_bytes(cwd, ancestor))
+
+
+def working_unified_diff_bytes(cwd: Path, ancestor: str) -> bytes:
+    """Diff bruto de `ancestor` até a árvore de trabalho, com untracked via índice temporário."""
     untracked = _untracked_files(cwd)
     if not untracked:
-        return unified_diff(cwd, ancestor)
+        return _git_raw(cwd, *_diff_args(ancestor))
     index_path = _git_index_path(cwd)
-    with tempfile.TemporaryDirectory(prefix="bob-index-") as tmp:
+    with tempfile.TemporaryDirectory() as tmp:
         temp_index = Path(tmp) / "index"
         if index_path is not None and index_path.is_file():
             shutil.copy2(index_path, temp_index)
         env = {**literal_git_env(), "GIT_INDEX_FILE": str(temp_index)}
         for batch in _pathspec_batches(untracked):
             _intent_to_add(cwd, env, batch)
-        return os.fsdecode(_diff_raw(cwd, env, ancestor, "-M"))
+        return _git_raw_with_env(cwd, env, *_diff_args(ancestor, "-M"))
 
 
 def _intent_to_add(cwd: Path, env: Mapping[str, str], batch: list[str]) -> None:
@@ -124,10 +129,8 @@ def _intent_to_add(cwd: Path, env: Mapping[str, str], batch: list[str]) -> None:
         _git_raw_with_env(cwd, env, "add", "--sparse", "-N", "--", *batch)
 
 
-def _diff_raw(cwd: Path, env: Mapping[str, str], ancestor: str, *extra: str) -> bytes:
-    return _git_raw_with_env(
-        cwd,
-        env,
+def _diff_args(revisions: str, *extra: str) -> tuple[str, ...]:
+    return (
         "-c",
         "core.quotePath=false",
         "diff",
@@ -138,33 +141,26 @@ def _diff_raw(cwd: Path, env: Mapping[str, str], ancestor: str, *extra: str) -> 
         "--no-ext-diff",
         "--no-textconv",
         "--no-relative",
+        "--src-prefix=a/",
         "--dst-prefix=b/",
         "--end-of-options",
-        ancestor,
+        revisions,
     )
 
 
 def _git_index_path(cwd: Path) -> Path | None:
     raw = _git_raw(cwd, "rev-parse", "--git-path", "index")
     text = os.fsdecode(raw).strip()
-    if not text:
-        return None
-    path = Path(text)
-    return path if path.is_absolute() else cwd / path
+    return cwd / text if text else None
 
 
 def _untracked_files(cwd: Path) -> list[str]:
     raw = _git_raw(cwd, "ls-files", "--others", "--exclude-standard", "-z")
-    found: list[str] = []
-    for entry in raw.split(b"\0"):
-        if not entry:
-            continue
-        rel = os.fsdecode(entry)
-        if _skip_untracked(rel):
-            continue
-        if _text_line_count(cwd / rel) > 0:
-            found.append(rel)
-    return found
+    return [
+        rel
+        for entry in filter(None, raw.split(b"\0"))
+        if not _skip_untracked(rel := os.fsdecode(entry)) and _is_nonempty_text(cwd / rel)
+    ]
 
 
 def _skip_untracked(rel: str) -> bool:
@@ -172,36 +168,19 @@ def _skip_untracked(rel: str) -> bool:
     return not parts or parts[0] in _UNTRACKED_SKIP
 
 
-def _text_line_count(path: Path) -> int:
+def _is_nonempty_text(path: Path) -> bool:
     try:
         if path.is_symlink() or not path.is_file():
-            return 0
+            return False
         data = path.read_bytes()
     except OSError:
-        return 0
-    if b"\x00" in data[:8192]:
-        return 0
-    return len(data.splitlines())
+        return False
+    return bool(data) and b"\x00" not in data[:8192]
 
 
 def unified_diff(cwd: Path, revisions: str) -> str:
     """`git diff --unified=0` com saída fixa: texto, sem cor, sem driver externo e sem aspas."""
-    patch = _git_raw(
-        cwd,
-        "-c",
-        "core.quotePath=false",
-        "diff",
-        "--unified=0",
-        "--text",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-relative",
-        "--dst-prefix=b/",
-        "--end-of-options",
-        revisions,
-    )
-    return os.fsdecode(patch)
+    return os.fsdecode(_git_raw(cwd, *_diff_args(revisions)))
 
 
 class ChangedLines(set[int]):

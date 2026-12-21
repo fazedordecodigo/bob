@@ -852,3 +852,69 @@ def test_detached_scanner_uses_head_diff_lines_when_worktree_shifts_finding(
     assert result.status == "failed"
     assert len(report.findings) == 1
     assert isinstance(report.findings[0], Fail)
+
+
+def test_security_gate_mixes_detached_head_and_in_place_scopes_and_skips_head_diff_for_plain_dict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bob_quality.diff import working_changed_lines
+    from bob_quality.models import Fail, Finding, Measured, OffDiff, Severity
+    from bob_quality.security_scanners import DetachedHead, InPlace, Scanner
+
+    repo = _ready_python(tmp_path)
+    subprocess.run(["git", "checkout", "-b", "feat"], cwd=repo, check=True)
+    _commit(repo, "src/app.py", "def ready():\n    return eval('1')\n", "unsafe")
+    (repo / "src/app.py").write_text("# local comment shifts line\ndef ready():\n    return eval('1')\n")
+
+    worktree = working_changed_lines(repo, "main")
+    semgrep_hit = Finding("semgrep", "eval", "src/app.py", 2, 2, Severity("HIGH"))
+    bandit_hit = Finding("bandit", "B307", "src/app.py", 3, 3, Severity("HIGH"))
+
+    def make_scanner(tool: str, root: DetachedHead | InPlace) -> Scanner:
+        return Scanner(
+            tool=tool,
+            language="python",
+            distribution=tool,
+            labels=(),
+            measurement_exits=frozenset({0}),
+            needs_baseline=False,
+            root=root,
+            rules_dir=None,
+            suffixes=(".py",),
+            argv=lambda ctx: [tool],
+            parse=lambda out, root: (),
+            installed=lambda: True,
+            pinned_version="1.0.0",
+            runner=None,
+            ignore_file=None,
+        )
+
+    scanners = (make_scanner("semgrep", DetachedHead()), make_scanner("bandit", InPlace()))
+    monkeypatch.setattr("bob_quality.security_gate.scanners_for", lambda langs: scanners)
+    monkeypatch.setattr(
+        "bob_quality.security_gate._scan_row",
+        lambda cwd, config, row, baseline, err: Measured(
+            row.tool,
+            "1.0.0",
+            (semgrep_hit,) if row.tool == "semgrep" else (bandit_hit,),
+        ),
+    )
+
+    result, code, _versions, report = run_security_gate(repo, load_config(None, repo), "main", worktree)
+
+    assert code == 1
+    assert result.status == "failed"
+    assert all(isinstance(item, Fail) for item in report.findings)
+
+    def forbidden(*_args: object, **_kwargs: object) -> dict[str, set[int]]:
+        raise AssertionError("changed_lines must not run for a plain dict")
+
+    monkeypatch.setattr("bob_quality.security_gate.changed_lines", forbidden)
+    plain_result, plain_code, _v, plain_report = run_security_gate(
+        repo, load_config(None, repo), "main", {"src/app.py": {3}}
+    )
+    assert plain_code == 1
+    assert plain_result.status == "failed"
+    by_tool = {item.finding.tool: item for item in plain_report.findings}
+    assert isinstance(by_tool["semgrep"], OffDiff)
+    assert isinstance(by_tool["bandit"], Fail)

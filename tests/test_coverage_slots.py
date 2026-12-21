@@ -326,54 +326,36 @@ def test_write_patch_asks_git_for_the_unified_diff(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dest = tmp_path / "patch.diff"
-    calls: list[tuple[list[str], dict[str, object]]] = []
+    calls: list[tuple[str, tuple[object, ...]]] = []
 
-    def spy(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        calls.append((list(args), kwargs))
-        if args[:2] == ["git", "merge-base"]:
-            return subprocess.CompletedProcess(args, 0, b"deadbeef\n", b"")
-        if args[:2] == ["git", "ls-files"]:
-            return subprocess.CompletedProcess(args, 0, b"", b"")
-        return subprocess.CompletedProcess(args, 0, b"diff --git a/a b/a\n+\xff\n", b"")
+    def fake_merge_base(cwd: Path, base: str) -> str:
+        calls.append(("merge_base", (cwd, base)))
+        return "deadbeef"
 
-    monkeypatch.setattr(subprocess, "run", spy)
+    def fake_diff_bytes(cwd: Path, ancestor: str) -> bytes:
+        calls.append(("diff", (cwd, ancestor)))
+        return b"diff --git a/a b/a\n+\xff\n"
+
+    monkeypatch.setattr("bob_quality.coverage_gate.merge_base", fake_merge_base)
+    monkeypatch.setattr("bob_quality.coverage_gate.working_unified_diff_bytes", fake_diff_bytes)
     _write_patch(tmp_path, "origin/main", dest)
 
-    assert calls[0][0] == ["git", "merge-base", "--end-of-options", "origin/main", "HEAD"]
-    args, kwargs = calls[1]
-    assert args == [
-        "git",
-        "-c",
-        "diff.noprefix=no",
-        "-c",
-        "diff.mnemonicprefix=no",
-        "-c",
-        "core.quotePath=false",
-        "diff",
-        "--text",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-relative",
-        "--unified=0",
-        "--end-of-options",
-        "deadbeef",
+    assert calls == [
+        ("merge_base", (tmp_path, "origin/main")),
+        ("diff", (tmp_path, "deadbeef")),
     ]
-    assert kwargs == {
-        "cwd": tmp_path,
-        "capture_output": True,
-        "stdin": subprocess.DEVNULL,
-    }
     assert dest.read_text(encoding="utf-8") == "diff --git a/a b/a\n+\ufffd\n"
 
 
 def test_write_patch_prefers_stderr_when_git_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def spy(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(args, 1, "stdout noise", "bad diff")
+    from bob_quality.diff import GitError
 
-    monkeypatch.setattr(subprocess, "run", spy)
+    def boom(cwd: Path, base: str) -> str:
+        raise GitError("bad diff")
+
+    monkeypatch.setattr("bob_quality.coverage_gate.merge_base", boom)
     with pytest.raises(ToolError) as caught:
         _write_patch(tmp_path, "origin/main", tmp_path / "patch.diff")
 
@@ -383,10 +365,13 @@ def test_write_patch_prefers_stderr_when_git_fails(
 def test_write_patch_names_an_empty_git_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def spy(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(args, 1, "", "")
+    from bob_quality.diff import GitError
 
-    monkeypatch.setattr(subprocess, "run", spy)
+    def boom(cwd: Path, ancestor: str) -> bytes:
+        raise GitError(msg("coverage.unreadable"))
+
+    monkeypatch.setattr("bob_quality.coverage_gate.merge_base", lambda cwd, base: "deadbeef")
+    monkeypatch.setattr("bob_quality.coverage_gate.working_unified_diff_bytes", boom)
     with pytest.raises(ToolError) as caught:
         _write_patch(tmp_path, "origin/main", tmp_path / "patch.diff")
 

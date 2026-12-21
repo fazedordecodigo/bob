@@ -75,6 +75,16 @@ class _PrepError(Exception):
         self.detail = detail
 
 
+@dataclass(frozen=True)
+class _DiffScope:
+    worktree: dict[str, set[int]]
+    head: dict[str, set[int]]
+    detached: frozenset[str] = frozenset()
+
+    def for_tool(self, tool: str) -> dict[str, set[int]]:
+        return self.head if tool in self.detached else self.worktree
+
+
 def run_security_gate(
     cwd: Path,
     config: Config,
@@ -87,8 +97,8 @@ def run_security_gate(
     baseline, baseline_error = _baseline(cwd, base, rows)
     scans = tuple(_scan_row(cwd, config, row, baseline, baseline_error) for row in rows)
     detached_tools = frozenset(row.tool for row in rows if isinstance(row.root, DetachedHead))
-    head_lines = _head_diff_lines(cwd, base, diff_lines, detached_tools)
-    return _fold(scans, diff_lines, policy, waivers, head_lines, detached_tools)
+    scope = _DiffScope(diff_lines, _head_diff_lines(cwd, base, diff_lines, detached_tools), detached_tools)
+    return _fold(scans, diff_lines, policy, waivers, scope=scope)
 
 
 def _head_diff_lines(
@@ -314,13 +324,14 @@ def _fold(
     diff_lines: dict[str, set[int]],
     policy: FailSeverities,
     waivers: tuple[Waiver, ...],
-    head_lines: dict[str, set[int]] | None = None,
-    detached_tools: frozenset[str] = frozenset(),
+    *,
+    scope: _DiffScope | None = None,
 ) -> tuple[GateResult, int, dict[str, str], SecurityReport]:
     measured, missed = _partition(scans)
     if not measured:
         return _nothing_measured(missed)
-    judged = _ordered(_judge_all(measured, diff_lines, policy, waivers, head_lines, detached_tools))
+    active = scope if scope is not None else _DiffScope(diff_lines, diff_lines)
+    judged = _ordered(_judge_all(measured, active, policy, waivers))
     result, code = security_verdict(judged)
     if missed:
         result, code = _note_dropped(result, code, [item.reason for item in missed])
@@ -348,19 +359,12 @@ def _nothing_measured(
 
 def _judge_all(
     measured: tuple[Measured, ...],
-    diff_lines: dict[str, set[int]],
+    scope: _DiffScope,
     policy: FailSeverities,
     waivers: tuple[Waiver, ...],
-    head_lines: dict[str, set[int]] | None = None,
-    detached_tools: frozenset[str] = frozenset(),
 ) -> list[Judged]:
     return [
-        judge(
-            finding,
-            head_lines if head_lines is not None and item.tool in detached_tools else diff_lines,
-            policy,
-            waivers,
-        )
+        judge(finding, scope.for_tool(item.tool), policy, waivers)
         for item in measured
         for finding in item.findings
     ]

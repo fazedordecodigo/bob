@@ -423,3 +423,29 @@ def test_local_deferred_annotation_edit_in_worktree_diff_is_excluded(scope_repo:
 
     assert isinstance(filtered_mixed, WorktreeDiff)
     assert filtered_mixed == {file: {6}}
+
+
+def test_plain_dict_diff_uses_head_range_and_stays_plain_dict(
+    scope_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bob_quality.diff import WorktreeDiff, changed_lines
+
+    base_src = _FUTURE + "def f(x: int) -> int:\n    return x\n"
+    _commit_edit(scope_repo, base_src, base_src.replace("x: int", "x: str"))
+    revisions_seen: list[str] = []
+    real_diff = mutation_scope.unified_diff
+
+    def spy_diff(cwd: Path, revisions: str) -> str:
+        revisions_seen.append(revisions)
+        return real_diff(cwd, revisions)
+
+    monkeypatch.setattr(mutation_scope, "unified_diff", spy_diff)
+    plain = changed_lines(scope_repo, "main")
+
+    filtered = mutation_scope.mutation_lines(scope_repo, "main", plain, ())
+
+    assert type(filtered) is dict
+    assert not isinstance(filtered, WorktreeDiff)
+    assert filtered == {_FILE: set()}
+    assert len(revisions_seen) == 1
+    assert revisions_seen[0].endswith("..HEAD")

@@ -578,6 +578,7 @@ def test_bob_check_crap_catches_uncommitted_risky_function(tmp_path: Path) -> No
 def test_working_changed_lines_detects_local_rename_without_git_add(tmp_path: Path) -> None:
     repo = init_python_repo(tmp_path / "repo")
     commit_on_main(repo, "src/app/old_name.py", RISKY_SOURCE, "base")
+    subprocess.run(["git", "config", "diff.renames", "false"], cwd=repo, check=True)
     index_before = (repo / ".git" / "index").read_bytes()
 
     (repo / "src/app/old_name.py").rename(repo / "src/app/new_name.py")
@@ -602,10 +603,12 @@ def test_working_changed_lines_does_not_pass_sparse_in_normal_checkout(
     repo = init_python_repo(tmp_path / "repo")
     (repo / "src/app/new_file.py").write_text("x = 1\n")
     add_calls: list[tuple[str, ...]] = []
+    index_files: list[str] = []
     real_raw = diff_mod._git_raw_with_env
 
-    def spy(cwd: Path, env: object, *args: str) -> bytes:
+    def spy(cwd: Path, env: dict[str, str], *args: str) -> bytes:
         if args and args[0] == "add":
+            index_files.append(env["GIT_INDEX_FILE"])
             add_calls.append(args)
         return real_raw(cwd, env, *args)
 
@@ -613,11 +616,14 @@ def test_working_changed_lines_does_not_pass_sparse_in_normal_checkout(
 
     assert working_changed_lines(repo, "main") == {"src/app/new_file.py": {1}}
     assert add_calls == [("add", "-N", "--", "src/app/new_file.py")]
+    assert all(Path(path).name == "index" for path in index_files)
 
 
 def test_working_changed_lines_handles_untracked_file_outside_sparse_checkout(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from bob_quality import diff as diff_mod
+
     repo = init_python_repo(tmp_path / "repo")
     commit_on_main(repo, "inside/a.py", "x = 1\n", "inside")
     commit_on_main(repo, "outside/b.py", "y = 1\n", "outside")
@@ -626,7 +632,82 @@ def test_working_changed_lines_handles_untracked_file_outside_sparse_checkout(
 
     (repo / "outside").mkdir(exist_ok=True)
     (repo / "outside/new_file.py").write_text("z = 1\n")
+    add_calls: list[tuple[str, ...]] = []
+    real_raw = diff_mod._git_raw_with_env
+
+    def spy(cwd: Path, env: dict[str, str], *args: str) -> bytes:
+        if args and args[0] == "add":
+            add_calls.append(args)
+        return real_raw(cwd, env, *args)
+
+    monkeypatch.setattr(diff_mod, "_git_raw_with_env", spy)
 
     changed = working_changed_lines(repo, "main")
 
     assert changed.get("outside/new_file.py") == {1}
+    assert add_calls == [
+        ("add", "-N", "--", "outside/new_file.py"),
+        ("add", "--sparse", "-N", "--", "outside/new_file.py"),
+    ]
+
+
+def test_merge_base_passes_end_of_options(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bob_quality import diff as diff_mod
+
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(diff_mod, "verify_base", lambda cwd, base: "abc123")
+
+    def fake_git_text(cwd: Path, *args: str) -> str:
+        calls.append(args)
+        return "deadbeef\n"
+
+    monkeypatch.setattr(diff_mod, "git_text", fake_git_text)
+
+    assert diff_mod.merge_base(tmp_path, "main") == "deadbeef"
+    assert calls == [("merge-base", "--end-of-options", "abc123", "HEAD")]
+
+
+def test_working_unified_diff_tolerates_missing_index_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bob_quality import diff as diff_mod
+
+    repo = init_python_repo(tmp_path / "repo")
+    (repo / "src/app/new_file.py").write_text("x = 1\n")
+    monkeypatch.setattr(diff_mod, "_git_index_path", lambda cwd: None)
+
+    assert "new_file.py" in diff_mod.working_unified_diff(repo, diff_mod.merge_base(repo, "main"))
+
+
+def test_is_nonempty_text_rejects_symlinks_directories_unreadable_and_nul_within_8kb(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bob_quality import diff as diff_mod
+
+    real_file = tmp_path / "real.py"
+    real_file.write_text("x = 1\n")
+    link = tmp_path / "link.py"
+    link.symlink_to(real_file)
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    nul_inside = tmp_path / "nul_inside.bin"
+    nul_inside.write_bytes(b"a" * 8191 + b"\x00")
+    nul_after = tmp_path / "nul_after.txt"
+    nul_after.write_bytes(b"a" * 8192 + b"\x00")
+    empty = tmp_path / "empty.py"
+    empty.write_bytes(b"")
+
+    assert diff_mod._is_nonempty_text(real_file) is True
+    assert diff_mod._is_nonempty_text(link) is False
+    assert diff_mod._is_nonempty_text(folder) is False
+    assert diff_mod._is_nonempty_text(empty) is False
+    assert diff_mod._is_nonempty_text(nul_inside) is False
+    assert diff_mod._is_nonempty_text(nul_after) is True
+
+    def boom(self: Path) -> bytes:
+        raise OSError("denied")
+
+    monkeypatch.setattr(Path, "read_bytes", boom)
+    assert diff_mod._is_nonempty_text(real_file) is False
