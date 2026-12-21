@@ -438,7 +438,6 @@ def _run_diff_cover(cwd: Path, artifact: Path, patch: Path) -> dict[str, FileLin
 
 
 def _write_patch(cwd: Path, base: str, dest: Path) -> None:
-    ancestor = _merge_base_or_range(cwd, base)
     completed = subprocess.run(
         [
             "git",
@@ -456,7 +455,7 @@ def _write_patch(cwd: Path, base: str, dest: Path) -> None:
             "--no-relative",
             "--unified=0",
             "--end-of-options",
-            ancestor,
+            f"{base}...HEAD",
         ],
         cwd=cwd,
         capture_output=True,
@@ -465,64 +464,4 @@ def _write_patch(cwd: Path, base: str, dest: Path) -> None:
     if completed.returncode != 0:
         detail = os.fsdecode(completed.stderr or completed.stdout).strip()
         raise ToolError(detail or msg("coverage.unreadable"))
-    patch = completed.stdout.decode(errors="replace")
-    extra = _untracked_patch(cwd)
-    dest.write_bytes((patch + extra).encode())
-
-
-def _merge_base_or_range(cwd: Path, base: str) -> str:
-    completed = subprocess.run(
-        ["git", "merge-base", "--end-of-options", base, "HEAD"],
-        cwd=cwd,
-        capture_output=True,
-        stdin=subprocess.DEVNULL,
-    )
-    if completed.returncode != 0:
-        return f"{base}...HEAD"
-    return os.fsdecode(completed.stdout).strip() or f"{base}...HEAD"
-
-
-def _untracked_patch(cwd: Path) -> str:
-    completed = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
-        cwd=cwd,
-        capture_output=True,
-        stdin=subprocess.DEVNULL,
-    )
-    if completed.returncode != 0:
-        return ""
-    chunks: list[str] = []
-    for entry in completed.stdout.split(b"\0"):
-        if not entry:
-            continue
-        rel = os.fsdecode(entry)
-        parts = Path(rel).parts
-        if not parts or parts[0] in {".bob", "mutants"}:
-            continue
-        chunk = _synthetic_new_file_patch(cwd / rel, rel)
-        if chunk:
-            chunks.append(chunk)
-    return "".join(chunks)
-
-
-def _synthetic_new_file_patch(path: Path, rel: str) -> str:
-    try:
-        if path.is_symlink() or not path.is_file():
-            return ""
-        data = path.read_bytes()
-    except OSError:
-        return ""
-    if b"\x00" in data[:8192]:
-        return ""
-    lines = data.decode(errors="replace").splitlines()
-    if not lines:
-        return ""
-    body = "".join(f"+{line}\n" for line in lines)
-    return (
-        f"diff --git a/{rel} b/{rel}\n"
-        f"new file mode 100644\n"
-        f"--- /dev/null\n"
-        f"+++ b/{rel}\n"
-        f"@@ -0,0 +1,{len(lines)} @@\n"
-        f"{body}"
-    )
+    dest.write_bytes(completed.stdout.decode(errors="replace").encode())

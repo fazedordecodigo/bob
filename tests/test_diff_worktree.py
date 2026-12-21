@@ -10,17 +10,16 @@ import pytest
 from bob_quality import diff
 from bob_quality.diff import (
     GitError,
-    WorktreeDiff,
     _pathspec_batches,
     changed_lines,
     current_commit,
     git_literal,
+   
     verify_base,
-    working_changed_lines,
     worktree_lines,
 )
 from bob_quality.messages import reason, render
-from helpers import RISKY_SOURCE, commit_on_branch, commit_on_main, init_python_repo, run_bob
+from helpers import commit_on_branch, commit_on_main, init_python_repo
 
 FILE = "src/app/flow.py"
 FLOW = "def flow(n: int) -> bool:\n    x = n\n    print(x)\n    # positive\n    return x > 0\n"
@@ -535,41 +534,3 @@ def test_git_literal_ignores_pathspec_modes_from_the_environment(
     assert git_literal(repo, "log", "--format=%s", "--", "[a].txt") == "glob\n"
     with pytest.raises(GitError):
         git_literal(repo, "log", "no-such-ref")
-
-
-def test_working_changed_lines_includes_staged_unstaged_and_untracked(tmp_path: Path) -> None:
-    repo = init_python_repo(tmp_path / "repo")
-    commit_on_main(repo, FILE, FLOW, "main")
-    (repo / ".gitignore").write_text("ignored.py\n")
-    commit_on_main(repo, ".gitignore", "ignored.py\n", "ignore")
-
-    staged = repo / "src/app/staged.py"
-    staged.write_text("a = 1\nb = 2\n")
-    subprocess.run(["git", "add", "src/app/staged.py"], cwd=repo, check=True)
-
-    (repo / FILE).write_text(FLOW.replace("x > 0", "x > 1"))
-    (repo / "src/app/untracked.py").write_text("def u():\n    return 1\n")
-    (repo / "src/app/binary.bin").write_bytes(b"\x00\x01\x02")
-    (repo / "ignored.py").write_text("x = 1\n")
-    (repo / ".bob").mkdir()
-    (repo / ".bob/report.json").write_text("{}\n")
-
-    lines = working_changed_lines(repo, "main")
-
-    assert isinstance(lines, WorktreeDiff)
-    assert lines == {
-        FILE: {5},
-        "src/app/staged.py": {1, 2},
-        "src/app/untracked.py": {1, 2},
-    }
-
-
-def test_bob_check_crap_catches_uncommitted_risky_function(tmp_path: Path) -> None:
-    repo = init_python_repo(tmp_path / "repo")
-    (repo / "src/app/risky.py").write_text(RISKY_SOURCE)
-
-    result = run_bob(repo, "check", "--gates", "crap", "--base", "main")
-
-    assert result.returncode == 1, result.stderr
-    report = (repo / ".bob" / "report.md").read_text()
-    assert "messy" in report

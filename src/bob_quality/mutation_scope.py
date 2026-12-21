@@ -13,14 +13,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TypeVar
 
-from bob_quality.diff import (
-    DiffHunk,
-    GitError,
-    WorktreeDiff,
-    git_text,
-    parse_diff_hunks,
-    unified_diff,
-)
+from bob_quality.diff import DiffHunk, GitError, git_text, parse_diff_hunks, unified_diff
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -46,14 +39,13 @@ def mutation_lines(
     except GitError:
         return lines
     files = sorted(set(python).intersection(hunks))
-    filtered = {
+    return {
         **lines,
         **{
             file: _file_lines(cwd, file, *blobs, lines[file], hunks[file])
             for file, blobs in zip(files, _blob_pairs(cwd, ancestor, files))
         },
     }
-    return WorktreeDiff(filtered) if isinstance(lines, WorktreeDiff) else filtered
 
 
 def _file_lines(

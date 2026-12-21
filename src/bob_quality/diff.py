@@ -74,64 +74,10 @@ def _rev_parse(cwd: Path, revision: str) -> str:
     return git_text(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", revision).strip()
 
 
-class WorktreeDiff(dict[str, set[int]]):
-    """Linhas alteradas na árvore de trabalho (commits + staged + unstaged + untracked)."""
-
-
-_UNTRACKED_SKIP = frozenset({".bob", "mutants"})
-
-
-def merge_base(cwd: Path, base: str) -> str:
-    """Merge-base entre `base` (validado como commit) e HEAD."""
-    commit = verify_base(cwd, base)
-    return git_text(cwd, "merge-base", "--end-of-options", commit, "HEAD").strip()
-
-
 def changed_lines(cwd: Path, base: str) -> dict[str, set[int]]:
     """Linhas do lado novo por arquivo relativo ao root."""
     commit = verify_base(cwd, base)
     return parse_unified_diff(unified_diff(cwd, f"{commit}...HEAD"))
-
-
-def working_changed_lines(cwd: Path, base: str) -> WorktreeDiff:
-    """Linhas alteradas entre o merge-base com `base` e a árvore de trabalho."""
-    ancestor = merge_base(cwd, base)
-    files = WorktreeDiff(parse_unified_diff(unified_diff(cwd, ancestor)))
-    for rel, lines in _untracked_lines(cwd).items():
-        files.setdefault(rel, lines)
-    return files
-
-
-def _untracked_lines(cwd: Path) -> dict[str, set[int]]:
-    raw = _git_raw(cwd, "ls-files", "--others", "--exclude-standard", "-z")
-    found: dict[str, set[int]] = {}
-    for entry in raw.split(b"\0"):
-        if not entry:
-            continue
-        rel = os.fsdecode(entry)
-        if _skip_untracked(rel):
-            continue
-        count = _text_line_count(cwd / rel)
-        if count > 0:
-            found[rel] = ChangedLines(range(1, count + 1))
-    return found
-
-
-def _skip_untracked(rel: str) -> bool:
-    parts = Path(rel).parts
-    return not parts or parts[0] in _UNTRACKED_SKIP
-
-
-def _text_line_count(path: Path) -> int:
-    try:
-        if path.is_symlink() or not path.is_file():
-            return 0
-        data = path.read_bytes()
-    except OSError:
-        return 0
-    if b"\x00" in data[:8192]:
-        return 0
-    return len(data.splitlines())
 
 
 def unified_diff(cwd: Path, revisions: str) -> str:

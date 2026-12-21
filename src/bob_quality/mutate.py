@@ -25,7 +25,7 @@ from bob_quality.adapters.mutmut import (
     mutmut_run_patterns,
 )
 from bob_quality.config import Config
-from bob_quality.diff import GitError, WorktreeDiff, function_is_changed, worktree_lines
+from bob_quality.diff import GitError, function_is_changed, worktree_lines
 from bob_quality.exit_codes import (
     BASELINE_BROKEN,
     CONFIG_OR_TOOL,
@@ -186,8 +186,6 @@ class _Plan:
 def _local_diff(
     cwd: Path, diff_lines: dict[str, set[int]]
 ) -> tuple[dict[str, set[int]], Text | None]:
-    if isinstance(diff_lines, WorktreeDiff):
-        return diff_lines, None
     try:
         return worktree_lines(cwd, diff_lines), None
     except GitError as exc:
