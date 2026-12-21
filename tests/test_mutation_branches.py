@@ -540,7 +540,7 @@ def test_absorb_records_every_gate_argument_and_result(
     assert state.mutation is mutation
     assert state.test_smells == (smell,)
     assert seen["test_smells"] == (tmp_path, config, diff)
-    assert state.exit_code == 1
+    assert state.exit_code == 4
     assert state.versions == {
         "lizard": "1.24.1",
         "jscpd": "5.4.1",
@@ -556,9 +556,10 @@ def test_absorb_records_every_gate_argument_and_result(
         ("test_smells", "warn"),
         ("nope", "not_run"),
     ]
+    available = ", ".join(check_mod.KNOWN_GATES)
     assert in_both(state.gates[-1].reason) == (
-        "gate not implemented in this slice",
-        "gate não implementado nesta fatia",
+        f"unknown gate: nope (available: {available})",
+        f"gate desconhecido: nope (disponíveis: {available})",
     )
     assert closed == [memo]
     assert memo._closed is True

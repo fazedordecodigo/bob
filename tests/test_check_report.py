@@ -272,7 +272,7 @@ def test_invalid_waivers_replace_the_measured_report(tmp_path: Path) -> None:
         run_check(
             repo,
             base=base,
-            gates=["nope"],
+            gates=["typing"],
             reproduce="bob check --base main",
         )
         == 4
@@ -284,7 +284,7 @@ def test_invalid_waivers_replace_the_measured_report(tmp_path: Path) -> None:
     assert payload["exit_code"] == 4
     assert payload["gates"] == [
         {
-            "name": "nope",
+            "name": "typing",
             "status": "not_run",
             "reason": ".bob/waivers.yaml: waivers[0] must be a mapping",
         }

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -131,6 +131,9 @@ def _open(
         reject_waiver_syntax(cwd)
     except WaiverError as exc:
         return _fail_early(CONFIG_OR_TOOL, reason(exc), chosen_base, command, gates)
+    bad = unknown_gates(gates)
+    if bad:
+        return _fail_early(CONFIG_OR_TOOL, _unknown_gates_msg(bad), chosen_base, command, gates)
     max_crap = config.max_crap if threshold is None else threshold
     try:
         commit = current_commit(cwd)
@@ -207,8 +210,8 @@ def _absorb(state: _Measured, gate: str, context: _CheckContext) -> None:
     if handler is None:
         _record(
             state,
-            GateResult(gate, "not_run", msg("check.gate_not_implemented")),
-            PASSED,
+            GateResult(gate, "not_run", _unknown_gates_msg((gate,))),
+            CONFIG_OR_TOOL,
             {},
         )
         return
@@ -341,6 +344,17 @@ _HANDLERS: dict[str, Callable[[_Measured, _CheckContext], None]] = {
     "secrets": _absorb_secrets,
     "dead_code": _absorb_dead_code,
 }
+
+KNOWN_GATES: tuple[str, ...] = tuple(_HANDLERS)
+
+
+def unknown_gates(gates: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(gate for gate in gates if gate not in _HANDLERS))
+
+
+def _unknown_gates_msg(bad: tuple[str, ...]) -> Text:
+    shown = ", ".join('""' if gate == "" else gate for gate in bad)
+    return msg("cli.unknown_gates", gates=shown, available=", ".join(KNOWN_GATES))
 
 
 def _record_dead(state: _Measured, advisory: WarningOnly) -> None:

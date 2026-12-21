@@ -514,7 +514,7 @@ def test_unknown_fail_severity_exits_4_without_a_report(tmp_path: Path) -> None:
 def test_check_without_security_omits_the_report_key(tmp_path: Path) -> None:
     repo = _init(tmp_path, "python")
 
-    result = run_bob(repo, "check", "--gates", "nope", "--base", "main")
+    result = run_bob(repo, "check", "--gates", "typing", "--base", "main")
 
     assert result.returncode == 0
     payload, markdown = _report(repo)

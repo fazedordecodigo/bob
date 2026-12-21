@@ -348,7 +348,7 @@ def _heading(repo: Path) -> str:
 def test_default_format_writes_both_reports(tmp_path: Path) -> None:
     repo = _repo(tmp_path / "repo")
 
-    result = _invoke(repo, "check", "--gates", "nope", "--base", "main")
+    result = _invoke(repo, "check", "--gates", "typing", "--base", "main")
 
     assert result.returncode == 0, result.stderr
     assert _heading(repo) == "# bob report"
@@ -359,13 +359,13 @@ def test_format_md_and_json_write_one_file_each(tmp_path: Path) -> None:
     repo = _repo(tmp_path / "repo")
 
     markdown = _invoke(
-        repo, "check", "--gates", "nope", "--base", "main", "--format", "md", "--out", "md-out"
+        repo, "check", "--gates", "typing", "--base", "main", "--format", "md", "--out", "md-out"
     )
     data = _invoke(
         repo,
         "check",
         "--gates",
-        "nope",
+        "typing",
         "--base",
         "main",
         "--format",
@@ -400,7 +400,7 @@ def test_language_follows_flag_then_env_then_yaml_then_config(tmp_path: Path) ->
     from_config = _repo(tmp_path / "config")
     (from_config / "custom.yaml").write_text("language: pt-BR\n")
     configured = _invoke(
-        from_config, "check", "--config", "custom.yaml", "--gates", "nope", "--base", "main"
+        from_config, "check", "--config", "custom.yaml", "--gates", "typing", "--base", "main"
     )
     assert configured.returncode == 0, configured.stderr
     assert _heading(from_config) == "# Relatório bob"
@@ -431,7 +431,7 @@ def test_invalid_language_is_english_on_stderr_and_writes_nothing(tmp_path: Path
     repo = tmp_path / "yaml"
     repo.mkdir()
     (repo / "bob.yaml").write_text("language: fr\n")
-    configured = _invoke(repo, "check", "--gates", "nope")
+    configured = _invoke(repo, "check", "--gates", "typing")
 
     assert flagged.returncode == 4
     assert flagged.stderr == "invalid language: nope (use en or pt-BR)\n"
@@ -448,7 +448,7 @@ def test_bad_config_and_waivers_exit_4_before_a_report(tmp_path: Path) -> None:
     config_repo.mkdir()
     custom = config_repo / "custom.yaml"
     custom.write_text("crap: 5\n")
-    config = _invoke(config_repo, "check", "--config", "custom.yaml", "--gates", "nope")
+    config = _invoke(config_repo, "check", "--config", "custom.yaml", "--gates", "typing")
 
     waiver_repo = tmp_path / "waiver"
     waiver_repo.mkdir()
@@ -852,3 +852,26 @@ def test_cli_doc_states_the_worker_ceiling(
     _usage_4(_invoke(tmp_path, "mutate", f"--max-workers={ceiling + 1}"), tmp_path)
     seen = _dispatched(tmp_path, monkeypatch, "mutate", "--max-workers", str(ceiling))
     assert seen["max_workers"] == ceiling
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("covearge", "unknown gate: covearge"),
+        ("crap,nope", "unknown gate: nope"),
+        ("", 'unknown gate: ""'),
+        ("crap,", 'unknown gate: ""'),
+    ],
+)
+def test_unknown_gates_exit_4_without_writing_a_report(
+    tmp_path: Path, raw: str, expected: str
+) -> None:
+    repo = _repo(tmp_path / "repo")
+
+    result = _invoke(repo, "check", "--gates", raw, "--base", "main")
+
+    assert result.returncode == 4
+    assert result.stdout == ""
+    assert expected in result.stderr
+    assert "available:" in result.stderr
+    assert not (repo / ".bob").exists()

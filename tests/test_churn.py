@@ -364,7 +364,7 @@ def test_a_missing_commit_date_is_unavailable(tmp_path: Path) -> None:
 def test_run_check_keeps_the_gate_exit(tmp_path: Path) -> None:
     repo, tip = _boundary(tmp_path)
 
-    assert run_check(repo, base="main", gates=["nope"], reproduce="bob check") == 0
+    assert run_check(repo, base="main", gates=["typing"], reproduce="bob check") == 0
 
     payload = json.loads((repo / ".bob" / "report.json").read_text())
     markdown = (repo / ".bob" / "report.md").read_text()
@@ -395,7 +395,7 @@ def test_run_check_keeps_the_gate_exit(tmp_path: Path) -> None:
         "\n"
     )
 
-    assert run_check(repo, base="main", gates=["nope"], reproduce="bob check", lang="pt-BR") == 0
+    assert run_check(repo, base="main", gates=["typing"], reproduce="bob check", lang="pt-BR") == 0
     portuguese = (repo / ".bob" / "report.md").read_text()
     assert _section(portuguese, "## Rotatividade", "## Como reproduzir") == (
         "## Rotatividade\n"
@@ -417,7 +417,7 @@ def test_early_failure_has_no_zero_diffusion(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
 
-    english = run_bob(repo, "check", "--gates", "nope")
+    english = run_bob(repo, "check", "--gates", "typing")
     english_md = (repo / ".bob" / "report.md").read_text()
     english_json = json.loads((repo / ".bob" / "report.json").read_text())
 
@@ -431,7 +431,7 @@ def test_early_failure_has_no_zero_diffusion(tmp_path: Path) -> None:
     assert "Diffusion:" not in english_md
     Draft202012Validator(SCHEMA).validate(english_json)
 
-    portuguese = run_bob(repo, "--lang", "pt-BR", "check", "--gates", "nope")
+    portuguese = run_bob(repo, "--lang", "pt-BR", "check", "--gates", "typing")
     portuguese_md = (repo / ".bob" / "report.md").read_text()
     portuguese_json = json.loads((repo / ".bob" / "report.json").read_text())
 
@@ -448,37 +448,10 @@ def test_gates_churn_stays_a_missing_gate(tmp_path: Path) -> None:
     repo = init_python_repo(tmp_path / "repo")
 
     result = run_bob(repo, "check", "--gates", "churn", "--base", "main")
-    markdown = (repo / ".bob" / "report.md").read_text()
-    payload = json.loads((repo / ".bob" / "report.json").read_text())
 
-    assert result.returncode == 0, result.stderr
-    assert payload["exit_code"] == 0
-    assert payload["schema_version"] == 1
-    assert payload["gates"] == [
-        {
-            "name": "churn",
-            "status": "not_run",
-            "reason": "gate not implemented in this slice",
-        }
-    ]
-    assert payload["churn"]["kind"] == "measured"
-    assert payload["churn"]["window_days"] == 90
-    assert payload["churn"]["files"] == []
-    assert payload["churn"]["hotspots"] == []
-    assert payload["churn"]["diffusion"] == {"files": 0, "modules": 0}
-    assert "- ⏭️ `churn`: not run (gate not implemented in this slice)" in markdown
-    assert _section(markdown, "## Churn", "## How to reproduce") == (
-        "## Churn\n"
-        "\n"
-        f"Window: 90 days ending {payload['churn']['ends_on']}.\n"
-        "Diffusion: 0 files, 0 modules.\n"
-        "\n"
-        "No changed file inside the include paths.\n"
-        "\n"
-        "No changed function to score.\n"
-        "\n"
-    )
-    Draft202012Validator(SCHEMA).validate(payload)
+    assert result.returncode == 4
+    assert "unknown gate: churn" in result.stderr
+    assert not (repo / ".bob").exists()
 
 
 def test_relative_is_changed_lines_over_file_size(tmp_path: Path) -> None:
@@ -563,7 +536,7 @@ def test_a_shallow_clone_or_a_git_log_error_keeps_the_exit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo, tip = _boundary(tmp_path)
-    assert run_check(repo, base="main", gates=["nope"], reproduce="bob check") == 0
+    assert run_check(repo, base="main", gates=["typing"], reproduce="bob check") == 0
     measured = json.loads((repo / ".bob" / "report.json").read_text())
     assert measured["exit_code"] == 0
     assert measured["churn"]["kind"] == "measured"
@@ -573,8 +546,8 @@ def test_a_shallow_clone_or_a_git_log_error_keeps_the_exit(
 
     shallow = tmp_path / "shallow"
     git(tmp_path, "clone", "--depth", "1", "--branch", "work", str(repo), str(shallow))
-    full_tip = run_check(repo, base=tip, gates=["nope"], reproduce="bob check")
-    shallow_exit = run_check(shallow, base="HEAD", gates=["nope"], reproduce="bob check")
+    full_tip = run_check(repo, base=tip, gates=["typing"], reproduce="bob check")
+    shallow_exit = run_check(shallow, base="HEAD", gates=["typing"], reproduce="bob check")
     shallow_payload = json.loads((shallow / ".bob" / "report.json").read_text())
 
     assert full_tip == 0
@@ -597,7 +570,7 @@ def test_a_shallow_clone_or_a_git_log_error_keeps_the_exit(
     wrapper.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
 
-    assert run_check(repo, base="main", gates=["nope"], reproduce="bob check") == 0
+    assert run_check(repo, base="main", gates=["typing"], reproduce="bob check") == 0
     broken = json.loads((repo / ".bob" / "report.json").read_text())
     broken_md = (repo / ".bob" / "report.md").read_text()
     assert broken["exit_code"] == measured["exit_code"]

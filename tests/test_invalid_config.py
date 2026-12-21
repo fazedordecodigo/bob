@@ -8,7 +8,7 @@ from helpers import in_both, run_bob
 from bob_quality.waivers import WaiverError, load_waivers
 
 _COMMANDS = (
-    ("check", "--gates", "nope"),
+    ("check", "--gates", "typing"),
     ("crap",),
     ("dry",),
     ("deps",),
@@ -245,7 +245,7 @@ def test_explicit_config_names_that_file(tmp_path: Path) -> None:
     custom = tmp_path / "custom.yaml"
     custom.write_text("crap: 5\n")
 
-    result = run_bob(tmp_path, "check", "--config", "custom.yaml", "--gates", "nope")
+    result = run_bob(tmp_path, "check", "--config", "custom.yaml", "--gates", "typing")
 
     assert result.returncode == 4
     assert result.stderr == f"{custom.as_posix()}: crap must be a mapping\n"

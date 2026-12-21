@@ -41,7 +41,7 @@ Roda os gates pedidos e grava `.bob/` (ou `--out`).
 
 Um caminho de `--config` que não é um arquivo sai com `4`. O stderr em inglês nomeia o caminho, como em `config file not found: <path>`. Nada é gravado. O mesmo vale para `crap`, `dry`, `deps` e `mutate`. Ver [Saída 4](../exit-codes.md#saída-4).
 
-Um nome de gate que o código não trata vira `not_run`, com o motivo `gate not implemented in this slice` em inglês (`check.gate_not_implemented` em `messages.py`), e esse gate contribui com exit `0`. Os nomes implementados são `crap`, `dry`, `deps`, `mutate`, `coverage`, `test_smells`, `cognitive`, `supply`, `security`, `typing`, `secrets` e `dead_code`. Os últimos oito só rodam por `--gates` no `bob check`.
+Um nome de gate desconhecido ou vazio em `--gates` sai com `4`, imprime o nome desconhecido e os gates disponíveis no stderr e não grava nada. Os nomes implementados são `crap`, `dry`, `deps`, `mutate`, `coverage`, `test_smells`, `cognitive`, `supply`, `security`, `typing`, `secrets` e `dead_code`. Os últimos oito só rodam por `--gates` no `bob check`.
 
 `bob check` sem `mutate` na lista não roda mutação. `bob check --gates mutate` e `bob mutate` rodam.
 
