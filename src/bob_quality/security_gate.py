@@ -7,13 +7,13 @@ import subprocess
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from bob_quality.adapters.bandit import BanditParseError
 from bob_quality.adapters.semgrep import SemgrepParseError
 from bob_quality.config import Config
-from bob_quality.diff import function_is_changed
+from bob_quality.diff import GitError, WorktreeDiff, changed_lines, function_is_changed
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import Text, joined, msg, reason
 from bob_quality.models import (
@@ -75,6 +75,16 @@ class _PrepError(Exception):
         self.detail = detail
 
 
+@dataclass(frozen=True)
+class _DiffScope:
+    worktree: dict[str, set[int]]
+    head: dict[str, set[int]] = field(default_factory=dict)
+    detached: frozenset[str] = frozenset()
+
+    def for_tool(self, tool: str) -> dict[str, set[int]]:
+        return self.head if tool in self.detached else self.worktree
+
+
 def run_security_gate(
     cwd: Path,
     config: Config,
@@ -86,7 +96,23 @@ def run_security_gate(
     rows = scanners_for(config.languages)
     baseline, baseline_error = _baseline(cwd, base, rows)
     scans = tuple(_scan_row(cwd, config, row, baseline, baseline_error) for row in rows)
-    return _fold(scans, diff_lines, policy, waivers)
+    detached_tools = frozenset(row.tool for row in rows if isinstance(row.root, DetachedHead))
+    scope = _DiffScope(diff_lines, _head_diff_lines(cwd, base, diff_lines, detached_tools), detached_tools)
+    return _fold(scans, scope, policy, waivers)
+
+
+def _head_diff_lines(
+    cwd: Path,
+    base: str,
+    diff_lines: dict[str, set[int]],
+    detached_tools: frozenset[str],
+) -> dict[str, set[int]]:
+    if not detached_tools or not isinstance(diff_lines, WorktreeDiff):
+        return diff_lines
+    try:
+        return changed_lines(cwd, base)
+    except GitError:
+        return diff_lines
 
 
 def judge(
@@ -295,14 +321,15 @@ def _empty_ini() -> Iterator[Path]:
 
 def _fold(
     scans: tuple[Measured | Unmeasured, ...],
-    diff_lines: dict[str, set[int]],
+    diff_lines: dict[str, set[int]] | _DiffScope,
     policy: FailSeverities,
     waivers: tuple[Waiver, ...],
 ) -> tuple[GateResult, int, dict[str, str], SecurityReport]:
     measured, missed = _partition(scans)
     if not measured:
         return _nothing_measured(missed)
-    judged = _ordered(_judge_all(measured, diff_lines, policy, waivers))
+    scope = diff_lines if isinstance(diff_lines, _DiffScope) else _DiffScope(diff_lines)
+    judged = _ordered(_judge_all(measured, scope, policy, waivers))
     result, code = security_verdict(judged)
     if missed:
         result, code = _note_dropped(result, code, [item.reason for item in missed])
@@ -330,12 +357,12 @@ def _nothing_measured(
 
 def _judge_all(
     measured: tuple[Measured, ...],
-    diff_lines: dict[str, set[int]],
+    scope: _DiffScope,
     policy: FailSeverities,
     waivers: tuple[Waiver, ...],
 ) -> list[Judged]:
     return [
-        judge(finding, diff_lines, policy, waivers)
+        judge(finding, scope.for_tool(item.tool), policy, waivers)
         for item in measured
         for finding in item.findings
     ]

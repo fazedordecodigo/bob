@@ -13,7 +13,14 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import TypeVar
 
-from bob_quality.diff import DiffHunk, GitError, git_text, parse_diff_hunks, unified_diff
+from bob_quality.diff import (
+    DiffHunk,
+    GitError,
+    WorktreeDiff,
+    git_text,
+    parse_diff_hunks,
+    unified_diff,
+)
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -26,26 +33,32 @@ _BATCH_HEADER = re.compile(rb"(\d+) (\w+)\n")
 def mutation_lines(
     cwd: Path, base: str, lines: dict[str, set[int]], runtime_globs: tuple[str, ...]
 ) -> dict[str, set[int]]:
-    python = [
+    python = _python_files(lines, runtime_globs)
+    if not python:
+        return lines
+    worktree = isinstance(lines, WorktreeDiff)
+    try:
+        ancestor = git_text(cwd, "merge-base", "--end-of-options", base, "HEAD").strip()
+        hunks = parse_diff_hunks(unified_diff(cwd, ancestor if worktree else f"{ancestor}..HEAD"))
+    except GitError:
+        return lines
+    files = sorted(set(python).intersection(hunks))
+    filtered = {
+        **lines,
+        **{
+            file: _file_lines(cwd, file, *blobs, lines[file], hunks[file], worktree=worktree)
+            for file, blobs in zip(files, _blob_pairs(cwd, ancestor, files))
+        },
+    }
+    return WorktreeDiff(filtered) if worktree else filtered
+
+
+def _python_files(lines: dict[str, set[int]], runtime_globs: tuple[str, ...]) -> list[str]:
+    return [
         file
         for file in lines
         if file.endswith(".py") and not any(fnmatchcase(file, glob) for glob in runtime_globs)
     ]
-    if not python:
-        return lines
-    try:
-        ancestor = git_text(cwd, "merge-base", "--end-of-options", base, "HEAD").strip()
-        hunks = parse_diff_hunks(unified_diff(cwd, f"{ancestor}..HEAD"))
-    except GitError:
-        return lines
-    files = sorted(set(python).intersection(hunks))
-    return {
-        **lines,
-        **{
-            file: _file_lines(cwd, file, *blobs, lines[file], hunks[file])
-            for file, blobs in zip(files, _blob_pairs(cwd, ancestor, files))
-        },
-    }
 
 
 def _file_lines(
@@ -55,15 +68,17 @@ def _file_lines(
     before: bytes | None,
     touched: set[int],
     hunks: Sequence[DiffHunk],
+    *,
+    worktree: bool,
 ) -> set[int]:
-    if head is None or before is None:
+    if before is None or (not worktree and head is None):
         return touched
     try:
-        text = _text(head)
-        if text != (cwd / file).read_text():
+        disk = (cwd / file).read_text()
+        if not worktree and _text(head) != disk:  # type: ignore[arg-type]
             return touched
         old = ast.parse(_text(before))
-        new = ast.parse(text)
+        new = ast.parse(disk)
     except (OSError, SyntaxError, UnicodeError, ValueError):
         return touched
     return _runtime_lines(old, new, touched, hunks)

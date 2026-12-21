@@ -15,7 +15,7 @@ from bob_quality.coverage_gate import run_coverage_gate
 from bob_quality.crap_gate import run_crap_gate
 from bob_quality.dead_code import WarningOnly, run_dead_code_gate
 from bob_quality.deps_gate import run_deps_gate
-from bob_quality.diff import GitError, changed_lines, current_commit
+from bob_quality.diff import GitError, current_commit, working_changed_lines
 from bob_quality.dry_gate import run_dry_gate
 from bob_quality.typing_gate import run_typing_gate
 from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
@@ -137,7 +137,7 @@ def _open(
     max_crap = config.max_crap if threshold is None else threshold
     try:
         commit = current_commit(cwd)
-        diff_lines = changed_lines(cwd, chosen_base)
+        diff_lines = working_changed_lines(cwd, chosen_base)
     except GitError as exc:
         return _fail_early(CONFIG_OR_TOOL, reason(exc), chosen_base, command, gates)
     return config, chosen_base, max_crap, commit, diff_lines

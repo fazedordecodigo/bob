@@ -13,6 +13,7 @@ from typing import Literal
 
 from bob_quality.config import Config, SourceLanguage
 from bob_quality.core import below_floor
+from bob_quality.diff import GitError, merge_base, working_unified_diff_bytes
 from bob_quality.exit_codes import BASELINE_BROKEN, CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import Text, joined, msg, reason
 from bob_quality.models import DiffCoverage, DiffLine, GateResult, LanguageDiff
@@ -438,30 +439,8 @@ def _run_diff_cover(cwd: Path, artifact: Path, patch: Path) -> dict[str, FileLin
 
 
 def _write_patch(cwd: Path, base: str, dest: Path) -> None:
-    completed = subprocess.run(
-        [
-            "git",
-            "-c",
-            "diff.noprefix=no",
-            "-c",
-            "diff.mnemonicprefix=no",
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "--text",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-relative",
-            "--unified=0",
-            "--end-of-options",
-            f"{base}...HEAD",
-        ],
-        cwd=cwd,
-        capture_output=True,
-        stdin=subprocess.DEVNULL,
-    )
-    if completed.returncode != 0:
-        detail = os.fsdecode(completed.stderr or completed.stdout).strip()
-        raise ToolError(detail or msg("coverage.unreadable"))
-    dest.write_bytes(completed.stdout.decode(errors="replace").encode())
+    try:
+        raw = working_unified_diff_bytes(cwd, merge_base(cwd, base))
+    except GitError as exc:
+        raise ToolError(exc.args[0]) from exc
+    dest.write_bytes(raw.decode(errors="replace").encode())

@@ -392,3 +392,71 @@ def test_gate_reads_all_changed_sources_with_one_git_process(
     known = {"merge-base", "diff", "cat-file"}
     commands = [next(arg for arg in argv if arg in known) for argv in calls]
     assert commands == ["merge-base", "diff", "cat-file"]
+
+
+def test_local_deferred_annotation_edit_in_worktree_diff_is_excluded(scope_repo: Path) -> None:
+    from bob_quality.diff import WorktreeDiff, working_changed_lines
+
+    file = "src/app/local_typing.py"
+    commit_on_main(
+        scope_repo,
+        file,
+        _FUTURE + "def f(x: int) -> int:\n    return x\n\ndef g(y):\n    return y\n",
+        "base",
+    )
+    (scope_repo / file).write_text(
+        _FUTURE + "def f(x: str) -> str:\n    return x\n\ndef g(y):\n    return y\n"
+    )
+    diff = working_changed_lines(scope_repo, "main")
+
+    filtered = mutation_scope.mutation_lines(scope_repo, "main", diff, ())
+
+    assert isinstance(filtered, WorktreeDiff)
+    assert filtered == {file: set()}
+
+    (scope_repo / file).write_text(
+        _FUTURE + "def f(x: str) -> str:\n    return x\n\ndef g(y):\n    return y + 1\n"
+    )
+    mixed = working_changed_lines(scope_repo, "main")
+
+    filtered_mixed = mutation_scope.mutation_lines(scope_repo, "main", mixed, ())
+
+    assert isinstance(filtered_mixed, WorktreeDiff)
+    assert filtered_mixed == {file: {6}}
+
+
+def test_plain_dict_diff_uses_head_range_and_stays_plain_dict(
+    scope_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bob_quality.diff import WorktreeDiff, changed_lines
+
+    base_src = _FUTURE + "def f(x: int) -> int:\n    return x\n"
+    _commit_edit(scope_repo, base_src, base_src.replace("x: int", "x: str"))
+    revisions_seen: list[str] = []
+    real_diff = mutation_scope.unified_diff
+
+    def spy_diff(cwd: Path, revisions: str) -> str:
+        revisions_seen.append(revisions)
+        return real_diff(cwd, revisions)
+
+    monkeypatch.setattr(mutation_scope, "unified_diff", spy_diff)
+    plain = changed_lines(scope_repo, "main")
+
+    filtered = mutation_scope.mutation_lines(scope_repo, "main", plain, ())
+
+    assert type(filtered) is dict
+    assert not isinstance(filtered, WorktreeDiff)
+    assert filtered == {_FILE: set()}
+    assert len(revisions_seen) == 1
+    assert revisions_seen[0].endswith("..HEAD")
+
+
+def test_file_lines_requires_head_blob_only_when_not_worktree(tmp_path: Path) -> None:
+    from bob_quality.diff import DiffHunk
+
+    before = (_FUTURE + "def f(x: int) -> int:\n    return x\n").encode()
+    (tmp_path / "m.py").write_text(_FUTURE + "def f(x: str) -> str:\n    return x\n")
+    hunks = [DiffHunk(range(2, 3), range(2, 3))]
+
+    assert mutation_scope._file_lines(tmp_path, "m.py", None, before, {2}, hunks, worktree=False) == {2}
+    assert mutation_scope._file_lines(tmp_path, "m.py", None, before, {2}, hunks, worktree=True) == set()
