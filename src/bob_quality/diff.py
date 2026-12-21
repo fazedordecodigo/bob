@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from collections.abc import Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -96,24 +98,63 @@ def changed_lines(cwd: Path, base: str) -> dict[str, set[int]]:
 def working_changed_lines(cwd: Path, base: str) -> WorktreeDiff:
     """Linhas alteradas entre o merge-base com `base` e a árvore de trabalho."""
     ancestor = merge_base(cwd, base)
-    files = WorktreeDiff(parse_unified_diff(unified_diff(cwd, ancestor)))
-    for rel, lines in _untracked_lines(cwd).items():
-        files.setdefault(rel, lines)
-    return files
+    return WorktreeDiff(parse_unified_diff(working_unified_diff(cwd, ancestor)))
 
 
-def _untracked_lines(cwd: Path) -> dict[str, set[int]]:
+def working_unified_diff(cwd: Path, ancestor: str) -> str:
+    """Diff de `ancestor` até a árvore de trabalho, com arquivos untracked via índice temporário."""
+    untracked = _untracked_files(cwd)
+    if not untracked:
+        return unified_diff(cwd, ancestor)
+    index_path = _git_index_path(cwd)
+    with tempfile.TemporaryDirectory(prefix="bob-index-") as tmp:
+        temp_index = Path(tmp) / "index"
+        if index_path is not None and index_path.is_file():
+            shutil.copy2(index_path, temp_index)
+        env = {**literal_git_env(), "GIT_INDEX_FILE": str(temp_index)}
+        for batch in _pathspec_batches(untracked):
+            _git_raw_with_env(cwd, env, "add", "-N", "--", *batch)
+        return os.fsdecode(
+            _git_raw_with_env(
+                cwd,
+                env,
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "-M",
+                "--unified=0",
+                "--text",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-relative",
+                "--dst-prefix=b/",
+                "--end-of-options",
+                ancestor,
+            )
+        )
+
+
+def _git_index_path(cwd: Path) -> Path | None:
+    raw = _git_raw(cwd, "rev-parse", "--git-path", "index")
+    text = os.fsdecode(raw).strip()
+    if not text:
+        return None
+    path = Path(text)
+    return path if path.is_absolute() else cwd / path
+
+
+def _untracked_files(cwd: Path) -> list[str]:
     raw = _git_raw(cwd, "ls-files", "--others", "--exclude-standard", "-z")
-    found: dict[str, set[int]] = {}
+    found: list[str] = []
     for entry in raw.split(b"\0"):
         if not entry:
             continue
         rel = os.fsdecode(entry)
         if _skip_untracked(rel):
             continue
-        count = _text_line_count(cwd / rel)
-        if count > 0:
-            found[rel] = ChangedLines(range(1, count + 1))
+        if _text_line_count(cwd / rel) > 0:
+            found.append(rel)
     return found
 
 
@@ -267,13 +308,17 @@ def literal_git_env() -> dict[str, str]:
 
 
 def _git_raw(cwd: Path, *args: str) -> bytes:
+    return _git_raw_with_env(cwd, literal_git_env(), *args)
+
+
+def _git_raw_with_env(cwd: Path, env: Mapping[str, str], *args: str) -> bytes:
     try:
         return subprocess.run(
             ["git", "--literal-pathspecs", *args],
             cwd=cwd,
             check=True,
             capture_output=True,
-            env=literal_git_env(),
+            env=env,
         ).stdout
     except subprocess.CalledProcessError as exc:
         raise _command_failed(args, exc) from exc

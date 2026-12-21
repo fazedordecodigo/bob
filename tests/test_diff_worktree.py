@@ -573,3 +573,22 @@ def test_bob_check_crap_catches_uncommitted_risky_function(tmp_path: Path) -> No
     assert result.returncode == 1, result.stderr
     report = (repo / ".bob" / "report.md").read_text()
     assert "messy" in report
+
+
+def test_working_changed_lines_detects_local_rename_without_git_add(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    commit_on_main(repo, "src/app/old_name.py", RISKY_SOURCE, "base")
+    index_before = (repo / ".git" / "index").read_bytes()
+
+    (repo / "src/app/old_name.py").rename(repo / "src/app/new_name.py")
+
+    assert working_changed_lines(repo, "main") == {}
+    assert (repo / ".git" / "index").read_bytes() == index_before
+
+    edited = RISKY_SOURCE.replace("return 0", "return 99")
+    (repo / "src/app/new_name.py").write_text(edited)
+
+    changed = working_changed_lines(repo, "main")
+    assert list(changed) == ["src/app/new_name.py"]
+    assert len(changed["src/app/new_name.py"]) == 1
+    assert (repo / ".git" / "index").read_bytes() == index_before
