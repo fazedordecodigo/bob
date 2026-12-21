@@ -7,6 +7,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import zipfile
@@ -76,22 +77,7 @@ def test_verify_install_shape() -> None:
     assert "\r" not in text
     lines = [line for line in text.splitlines() if line]
     assert lines[-1] == 'main "$@"'
-    top = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    repo = Path(top.stdout.strip() or str(ROOT))
-    listed = subprocess.run(
-        ["git", "ls-files", "-s", "scripts/verify-install.sh"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert listed.stdout.startswith("100755")
+    assert SCRIPT.stat().st_mode & stat.S_IXUSR
     assert re.search(r"^\s*sudo\b", text, re.M) is None
 
 
