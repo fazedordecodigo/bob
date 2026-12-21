@@ -223,6 +223,7 @@ def _absorb_crap(state: _Measured, context: _CheckContext) -> None:
         max_crap=context.max_crap,
         coverage_file=context.coverage_file,
         memo=state.memo,
+        base=context.base,
     )
     state.metrics = metrics
     state.baseline = baseline

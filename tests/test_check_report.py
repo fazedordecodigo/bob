@@ -78,7 +78,7 @@ def test_threshold_is_the_crap_limit_for_changed_and_old_functions(tmp_path: Pat
             "coverage": 0.0,
             "crap": 2.0,
             "changed": True,
-            "delta": None,
+            "delta": 0.0,
         }
     ]
     assert payload["old_debt"] == [
