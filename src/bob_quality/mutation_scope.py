@@ -40,20 +40,26 @@ def mutation_lines(
     ]
     if not python:
         return lines
+    worktree = isinstance(lines, WorktreeDiff)
     try:
         ancestor = git_text(cwd, "merge-base", "--end-of-options", base, "HEAD").strip()
-        hunks = parse_diff_hunks(unified_diff(cwd, f"{ancestor}..HEAD"))
+        hunks = parse_diff_hunks(unified_diff(cwd, ancestor if worktree else f"{ancestor}..HEAD"))
     except GitError:
         return lines
     files = sorted(set(python).intersection(hunks))
+    pairs = (
+        ((None, blob) for blob in _blobs(cwd, [f"{ancestor}:{file}" for file in files]))
+        if worktree
+        else _blob_pairs(cwd, ancestor, files)
+    )
     filtered = {
         **lines,
         **{
-            file: _file_lines(cwd, file, *blobs, lines[file], hunks[file])
-            for file, blobs in zip(files, _blob_pairs(cwd, ancestor, files))
+            file: _file_lines(cwd, file, *blobs, lines[file], hunks[file], worktree=worktree)
+            for file, blobs in zip(files, pairs)
         },
     }
-    return WorktreeDiff(filtered) if isinstance(lines, WorktreeDiff) else filtered
+    return WorktreeDiff(filtered) if worktree else filtered
 
 
 def _file_lines(
@@ -63,15 +69,17 @@ def _file_lines(
     before: bytes | None,
     touched: set[int],
     hunks: Sequence[DiffHunk],
+    *,
+    worktree: bool = False,
 ) -> set[int]:
-    if head is None or before is None:
+    if before is None or (not worktree and head is None):
         return touched
     try:
-        text = _text(head)
-        if text != (cwd / file).read_text():
+        disk = (cwd / file).read_text()
+        if not worktree and _text(head) != disk:  # type: ignore[arg-type]
             return touched
         old = ast.parse(_text(before))
-        new = ast.parse(text)
+        new = ast.parse(disk)
     except (OSError, SyntaxError, UnicodeError, ValueError):
         return touched
     return _runtime_lines(old, new, touched, hunks)
