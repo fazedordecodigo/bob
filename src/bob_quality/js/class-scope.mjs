@@ -11,8 +11,9 @@ for (const file of files) {
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
   const classes = [];
   const functions = [];
+  const signatures = [];
   visit(source, [], []);
-  result[file] = [classes, functions];
+  result[file] = [classes, functions.concat(signatures)];
 
   function line(position) {
     return source.getLineAndCharacterOfPosition(position).line + 1;
@@ -23,17 +24,26 @@ for (const file of files) {
       scope = owner = [...scope, node.name?.text ?? node.parent?.name?.getText(source) ?? ""];
       classes.push([line(node.getStart(source)), line(node.end - 1), owner]);
     } else if (ts.isFunctionLike(node)) {
-      const name = functionName(node, source);
-      if (name !== undefined) {
-        const first = line((node.name ?? node).getStart(source));
-        functions.push([first, line(node.end - 1), name, node.body ? owner : null]);
-      }
+      if (node.body) record(functions, node, owner);
+      else if (isOverloadSignature(node)) record(signatures, node, null);
       scope = [...scope, node.name?.getText(source) ?? ""];
     } else if (ts.isModuleDeclaration(node)) {
       scope = [...scope, node.name?.getText(source) ?? ""];
     }
     ts.forEachChild(node, (child) => visit(child, scope, owner));
   }
+
+  function record(rows, node, owner) {
+    const name = functionName(node, source);
+    if (name === undefined) return;
+    const first = line((node.name ?? node).getStart(source));
+    rows.push([first, line(node.end - 1), name, owner]);
+  }
+}
+
+function isOverloadSignature(node) {
+  return ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)
+    || ts.isConstructorDeclaration(node);
 }
 
 function functionName(node, source) {

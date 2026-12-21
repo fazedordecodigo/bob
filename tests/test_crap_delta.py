@@ -265,6 +265,19 @@ def test_new_typescript_overloads_do_not_hide_implementation_delta(
     assert [item.delta for item in updated] == [None, None, 4.0]
 
 
+def test_typescript_arrow_function_type_does_not_hide_implementation_delta(tmp_path: Path) -> None:
+    repo = init_python_repo(tmp_path / "repo")
+    file = "src/app/work.ts"
+    base = "const fn: (x: number) => number = (x) => x;\n"
+    head = "const fn: (x: number) => number = (x) => x ? 1 : 0;\n"
+    commit_on_main(repo, file, base, "base typed arrow")
+    commit_on_branch(repo, "feat", file, head, "edit typed arrow")
+
+    assert [(item.name, item.delta) for item in _measure_deltas(repo, file, "typescript")] == [
+        ("fn", 4.0),
+    ]
+
+
 def test_new_python_property_setter_does_not_hide_getter_delta(tmp_path: Path) -> None:
     repo = init_python_repo(tmp_path / "repo")
     file = "src/app/work.py"
