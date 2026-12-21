@@ -145,12 +145,7 @@ def _base_crap_map(
     metrics: Sequence[FunctionMetric],
     base_cc: dict[_Identity, int],
 ) -> dict[FunctionMetric, float]:
-    base_files = {file for file, _, _ in base_cc}
-    scopes = {
-        file: spans
-        for lang, files in by_lang.items()
-        for file, spans in class_scopes(cwd, [file for file in files if file in base_files], lang).items()
-    }
+    scopes = _scopes_with_base(cwd, by_lang, {file for file, _, _ in base_cc})
     matches: dict[_Identity, FunctionMetric | None] = {}
     for item in metrics:
         key = _identity(scopes, item.file, item)
@@ -161,6 +156,17 @@ def _base_crap_map(
         for key, item in matches.items()
         if item is not None and item.changed
     }
+
+
+def _scopes_with_base(
+    cwd: Path,
+    by_lang: dict[str, list[str]],
+    base_files: set[str],
+) -> dict[str, SourceScopes]:
+    scopes: dict[str, SourceScopes] = {}
+    for lang, files in by_lang.items():
+        scopes.update(class_scopes(cwd, [file for file in files if file in base_files], lang))
+    return scopes
 
 
 def _identity(

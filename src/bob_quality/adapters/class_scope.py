@@ -38,7 +38,7 @@ class SourceScopes(NamedTuple):
 
     def function_scope(self, first: int, last: int, name: str) -> FunctionScope | None:
         candidates = self.functions.get((first, name)) or self.functions.get(
-            (first, name.rsplit(".", 1)[-1])
+            (first, name.rpartition(".")[2])
         )
         if candidates:
             if len(candidates) == 1:

@@ -91,3 +91,27 @@ waivers:
   reason: args do CompletedProcess montado a partir do probe não é lido por ninguém; só returncode, stdout e stderr.
   author: Devin AI
   date: '2026-12-10'
+- id: src/bob_quality/crap_delta.py::base_crap_by_function::ancestor = git_text(cwd, "merge-base", "--end-of-options", commit, "HEAD").strip() -> ancestor = git_text(cwd, "merge-base", commit, "HEAD").strip()
+  reason: verify_base já passou a referência por rev-parse e devolveu um hash de commit, que não pode virar opção do merge-base.
+  author: Devin AI
+  date: '2026-12-21'
+- id: 'src/bob_quality/crap_delta.py::_measure_base_cc::with tempfile.TemporaryDirectory(prefix="bob-crap-base-") as tmp: -> with tempfile.TemporaryDirectory(prefix=None) as tmp:'
+  reason: O prefixo altera só o nome de um diretório temporário removido ao final; a identidade usa apenas caminhos relativos a esse diretório.
+  author: Devin AI
+  date: '2026-12-21'
+- id: 'src/bob_quality/crap_delta.py::_measure_base_cc::with tempfile.TemporaryDirectory(prefix="bob-crap-base-") as tmp: -> with tempfile.TemporaryDirectory(prefix="XXbob-crap-base-XX") as tmp:'
+  reason: O prefixo altera só o nome de um diretório temporário removido ao final; a identidade usa apenas caminhos relativos a esse diretório.
+  author: Devin AI
+  date: '2026-12-21'
+- id: 'src/bob_quality/crap_delta.py::_measure_base_cc::with tempfile.TemporaryDirectory(prefix="bob-crap-base-") as tmp: -> with tempfile.TemporaryDirectory(prefix="BOB-CRAP-BASE-") as tmp:'
+  reason: O prefixo altera só o nome de um diretório temporário removido ao final; a identidade usa apenas caminhos relativos a esse diretório.
+  author: Devin AI
+  date: '2026-12-21'
+- id: src/bob_quality/crap_delta.py::_git_blob::stdin=subprocess.DEVNULL, -> stdin=None,
+  reason: git show recebe um blob explícito na forma hash:caminho e escreve para um pipe; não consulta stdin para resolver nem exibir o blob.
+  author: Devin AI
+  date: '2026-12-21'
+- id: src/bob_quality/crap_delta.py::_git_blob::stdin=subprocess.DEVNULL, ; ) -> )
+  reason: git show recebe um blob explícito na forma hash:caminho e escreve para um pipe; não consulta stdin para resolver nem exibir o blob.
+  author: Devin AI
+  date: '2026-12-21'
