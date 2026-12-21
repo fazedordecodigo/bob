@@ -104,9 +104,8 @@ def working_changed_lines(cwd: Path, base: str) -> WorktreeDiff:
 def working_unified_diff(cwd: Path, ancestor: str) -> str:
     """Diff de `ancestor` até a árvore de trabalho, com arquivos untracked via índice temporário."""
     untracked = _untracked_files(cwd)
-    relative_flag = "--relative" if _in_subdirectory(cwd) else "--no-relative"
     if not untracked:
-        return os.fsdecode(_diff_raw(cwd, literal_git_env(), ancestor, relative_flag))
+        return unified_diff(cwd, ancestor)
     index_path = _git_index_path(cwd)
     with tempfile.TemporaryDirectory(prefix="bob-index-") as tmp:
         temp_index = Path(tmp) / "index"
@@ -114,21 +113,18 @@ def working_unified_diff(cwd: Path, ancestor: str) -> str:
             shutil.copy2(index_path, temp_index)
         env = {**literal_git_env(), "GIT_INDEX_FILE": str(temp_index)}
         for batch in _pathspec_batches(untracked):
-            _git_raw_with_env(cwd, env, "add", "--sparse", "-N", "--", *batch)
-        return os.fsdecode(_diff_raw(cwd, env, ancestor, relative_flag, "-M"))
+            _intent_to_add(cwd, env, batch)
+        return os.fsdecode(_diff_raw(cwd, env, ancestor, "-M"))
 
 
-def _in_subdirectory(cwd: Path) -> bool:
-    return bool(os.fsdecode(_git_raw(cwd, "rev-parse", "--show-prefix")).strip())
+def _intent_to_add(cwd: Path, env: Mapping[str, str], batch: list[str]) -> None:
+    try:
+        _git_raw_with_env(cwd, env, "add", "-N", "--", *batch)
+    except GitError:
+        _git_raw_with_env(cwd, env, "add", "--sparse", "-N", "--", *batch)
 
 
-def _diff_raw(
-    cwd: Path,
-    env: Mapping[str, str],
-    ancestor: str,
-    relative_flag: str,
-    *extra: str,
-) -> bytes:
+def _diff_raw(cwd: Path, env: Mapping[str, str], ancestor: str, *extra: str) -> bytes:
     return _git_raw_with_env(
         cwd,
         env,
@@ -141,7 +137,7 @@ def _diff_raw(
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
-        relative_flag,
+        "--no-relative",
         "--dst-prefix=b/",
         "--end-of-options",
         ancestor,

@@ -594,22 +594,25 @@ def test_working_changed_lines_detects_local_rename_without_git_add(tmp_path: Pa
     assert (repo / ".git" / "index").read_bytes() == index_before
 
 
-def test_working_changed_lines_from_subdirectory_returns_cwd_relative_paths(
-    tmp_path: Path,
+def test_working_changed_lines_does_not_pass_sparse_in_normal_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from bob_quality import diff as diff_mod
+
     repo = init_python_repo(tmp_path / "repo")
-    commit_on_main(repo, "sub/src/a.py", "x = 1\n", "sub")
-    sub = repo / "sub"
-    (sub / "src/a.py").write_text("x = 2\n")
-    (sub / "tests").mkdir()
-    (sub / "tests/test_new.py").write_text("def test_ok():\n    assert True\n")
+    (repo / "src/app/new_file.py").write_text("x = 1\n")
+    add_calls: list[tuple[str, ...]] = []
+    real_raw = diff_mod._git_raw_with_env
 
-    changed = working_changed_lines(sub, "main")
+    def spy(cwd: Path, env: object, *args: str) -> bytes:
+        if args and args[0] == "add":
+            add_calls.append(args)
+        return real_raw(cwd, env, *args)
 
-    assert changed == {
-        "src/a.py": {1},
-        "tests/test_new.py": {1, 2},
-    }
+    monkeypatch.setattr(diff_mod, "_git_raw_with_env", spy)
+
+    assert working_changed_lines(repo, "main") == {"src/app/new_file.py": {1}}
+    assert add_calls == [("add", "-N", "--", "src/app/new_file.py")]
 
 
 def test_working_changed_lines_handles_untracked_file_outside_sparse_checkout(
