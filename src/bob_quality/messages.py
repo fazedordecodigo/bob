@@ -142,7 +142,7 @@ _EN: dict[str, str] = {
     "npm.pin_not_json": "invalid JSON: {detail}",
     "npm.pin_not_object": "{field} is not an object",
     "npm.pin_not_exact": "{field} = {value} is not X.Y.Z",
-    "npm.pin_bad_node_range": "engines.node = {value} is not >=A.B.C <N with N = A + 1",
+    "npm.pin_bad_node_range": "engines.node = {value} must have one or two ascending >=A.B.C <N ranges with N = A + 1",
     "dry.node_missing": "Node missing: install Node.js to run jscpd",
     "dry.deps_missing": (
         "plugin npm dependencies missing: bob doctor --install (#19; jscpd pinned in package.json)"
@@ -296,6 +296,10 @@ _EN: dict[str, str] = {
     "update.project_only": "bob update: updating the project to {tag}.",
     "update.upgrading": "bob update: updating from v{old} to {tag}.",
     "update.api_failed": "versão: could not read the latest release ({status}). Try again.",
+    "update.public_release_failed": (
+        "The GitHub API denied or rate-limited the request, and the public release could not be resolved. "
+        "Set GITHUB_TOKEN or GH_TOKEN to a valid token and try again."
+    ),
     "update.bad_response": "invalid response",
     "update.url_not_allowed": (
         "versão: BOB_RELEASES_URL={url} is not allowed. "
@@ -701,7 +705,7 @@ _PT_BR: dict[str, str] = {
     "npm.pin_not_json": "JSON inválido: {detail}",
     "npm.pin_not_object": "{field} não é um objeto",
     "npm.pin_not_exact": "{field} = {value} não é X.Y.Z",
-    "npm.pin_bad_node_range": "engines.node = {value} não é >=A.B.C <N com N = A + 1",
+    "npm.pin_bad_node_range": "engines.node = {value} deve ter uma ou duas faixas crescentes >=A.B.C <N com N = A + 1",
     "dry.node_missing": "Node ausente: instale Node.js para rodar o jscpd",
     "dry.deps_missing": (
         "dependências npm do plugin ausentes: bob doctor --install "
@@ -858,6 +862,10 @@ _PT_BR: dict[str, str] = {
     "update.project_only": "bob update: atualizando o projeto para {tag}.",
     "update.upgrading": "bob update: atualizando de v{old} para {tag}.",
     "update.api_failed": "versão: não consegui ler a última release ({status}). Tente de novo.",
+    "update.public_release_failed": (
+        "A API do GitHub negou ou limitou a requisição, e não consegui localizar a release pública. "
+        "Defina GITHUB_TOKEN ou GH_TOKEN com um token válido e tente de novo."
+    ),
     "update.bad_response": "resposta inválida",
     "update.url_not_allowed": (
         "versão: BOB_RELEASES_URL={url} não é permitida. "

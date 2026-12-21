@@ -11,6 +11,11 @@ from pathlib import Path
 
 import pytest
 
+try:
+    import tomllib
+except ModuleNotFoundError:
+    import tomli as tomllib
+
 from bob_quality import gitleaks, npm_tools, user_dirs
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -133,6 +138,8 @@ def test_prompt_node_and_python_match_the_pins() -> None:
     r = npm_tools.node_range()
     assert f"# node: {r}\n" in node
     assert f"{r.floor} <= v < ({r.below_major},)" in node
+    assert r.alternate is not None
+    assert f"{r.alternate.floor} <= v < ({r.alternate.below_major},)" in node
     floor = re.search(
         r'^requires-python = ">=(\d+)\.(\d+)"$',
         (ROOT / "pyproject.toml").read_text(encoding="utf-8"),
@@ -283,6 +290,13 @@ _OTHER_DOCS = (
     f"{_I18N}/guides/pre-push.md",
 )
 _ALL_DOCS = (*_INSTALL_DOCS, *_OTHER_DOCS)
+_PIN_DOCS = (
+    *_ALL_DOCS,
+    "docs/guides/gates-and-waivers.md",
+    f"{_I18N}/guides/gates-and-waivers.md",
+    "docs/reference/cli.md",
+    f"{_I18N}/reference/cli.md",
+)
 _FENCE = re.compile(r"^```(\S*)[^\n]*\n(.*?)^```$", re.M | re.S)
 _SHELL = frozenset({"bash", "sh", "shell", "console"})
 _HEADS = {
@@ -396,7 +410,8 @@ def test_docs_cite_only_the_pinned_versions(doc: str) -> None:
             text,
         )
         assert set(found) <= {version}
-    node = set(re.findall(r">=\d+\.\d+\.\d+ <\d+", text))
+    span = r">=\d+\.\d+\.\d+ <\d+"
+    node = set(re.findall(rf"{span}(?: \|\| {span})?", text))
     assert node <= {str(npm_tools.node_range())}
     pythons = set(
         re.findall(
@@ -408,6 +423,20 @@ def test_docs_cite_only_the_pinned_versions(doc: str) -> None:
     assert pythons <= {_requires_python()}
     leaks = re.findall(r"gitleaks`?\s+`?v?(\d+\.\d+\.\d+)", text, re.I)
     assert set(leaks) <= {gitleaks.VERSION}
+
+
+@pytest.mark.parametrize("doc", _PIN_DOCS)
+def test_docs_cite_only_the_pinned_python_tools(doc: str) -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    requirements = [*project["dependencies"], *project["optional-dependencies"]["dev"]]
+    text = _doc_text(doc)
+    for requirement in requirements:
+        name, version = requirement.split(";", 1)[0].strip().split("==")
+        tool = re.escape(name) + (r"(?:\.py)?" if name == "coverage" else "")
+        found = set(re.findall(rf"(?<![\w/-]){tool}(?:==|`? +`?)(\d+(?:\.\d+)+)", text))
+        assert found <= {version}, (doc, name, found, version)
+        if doc in ("README.md", "README.pt-BR.md") and name in ("lizard", "mutmut"):
+            assert found == {version}, (doc, name)
 
 
 _NOT_BEFORE = ("git clone", "plugin install", "plugin marketplace add", "--plugin-dir")

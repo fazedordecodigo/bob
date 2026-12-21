@@ -79,12 +79,12 @@ case "${XDG_DATA_HOME:-}" in /*) D="$XDG_DATA_HOME" ;; *) D="$HOME/.local/share"
 BOB_HOME="${BOB_HOME:-$D/bob-quality}"
 case "$BOB_HOME" in /*) ;; *) fail "launcher: BOB_HOME=$BOB_HOME must be absolute" ;; esac
 W="${TMPDIR:-/tmp}/bob-install-$(id -u)"
-# node: >=22.18.0 <23
-command -v node >/dev/null 2>&1 || fail "node: node not found; install Node >=22.18.0 <23"
+# node: >=22.18.0 <23 || >=24.11.0 <25
+command -v node >/dev/null 2>&1 || fail "node: node not found; install Node >=22.18.0 <23 || >=24.11.0 <25"
 command -v npm >/dev/null 2>&1 || fail "node: npm not found; install npm with Node"
 v=$(node --version)
-printf '%s\n' "$v" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "node: found $v, required >=22.18.0 <23"
-python3 -c 'import sys; v = tuple(int(x) for x in sys.argv[1][1:].split(".")); sys.exit(0 if (22, 18, 0) <= v < (23,) else 1)' "$v" || fail "node: found $v, required >=22.18.0 <23"
+printf '%s\n' "$v" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || fail "node: found $v, required >=22.18.0 <23 || >=24.11.0 <25"
+python3 -c 'import sys; v = tuple(int(x) for x in sys.argv[1][1:].split(".")); sys.exit(0 if ((22, 18, 0) <= v < (23,) or (24, 11, 0) <= v < (25,)) else 1)' "$v" || fail "node: found $v, required >=22.18.0 <23 || >=24.11.0 <25"
 echo "bob-prompt: node: ok"
 ```
 

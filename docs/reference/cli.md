@@ -74,7 +74,7 @@ The spec says the local hook runs `crap,dry,deps` and that in CI the check runs 
 
 Lists each pin in `src/bob_quality/doctor.py` with the expected version and the found version. It exits `0` when every pin is satisfied and `4` when one is missing or outside the pin, and it prints the install command. It does not write `.bob/report.md`. A `-rc` suffix on the found version is outside the pin, and doctor exits `4`.
 
-Pins, in code order: lizard 1.24.1, deptry 0.25.1, coverage.py 7.16.2, node `>=22.18.0 <23`, c8 12.0.0, vitest 5.1.2, jscpd 5.4.3, eslint 9.39.5, eslint-plugin-sonarjs 2.0.4, mutmut 3.8.0, complexipy 8.0.1, import-linter 2.15, grimp 3.17, diff-cover 10.6.0, bandit 1.9.4, dependency-cruiser 18.9.1, gitleaks 8.30.1, vulture 2.16, knip 6.55.0, stryker 10.1.1, stryker-vitest-runner 10.1.1, Semgrep 1.180.0. The expected version of a packaged Python tool comes from the installed `Requires-Dist` of `bob-quality`.
+Pins, in code order: lizard 1.26.1, deptry 0.25.1, coverage.py 7.16.2, node `>=22.18.0 <23 || >=24.11.0 <25`, c8 12.0.0, vitest 5.1.2, jscpd 5.4.3, eslint 9.39.5, eslint-plugin-sonarjs 2.0.4, mutmut 3.10.0, complexipy 9.0.0, import-linter 2.15, grimp 3.18, diff-cover 10.6.0, bandit 1.9.4, dependency-cruiser 18.9.1, gitleaks 8.30.1, vulture 2.16, knip 6.55.0, stryker 10.1.1, stryker-vitest-runner 10.1.1, Semgrep 1.180.0. The expected version of a packaged Python tool comes from the installed `Requires-Dist` of `bob-quality`.
 
 Doctor probes Semgrep with the same pinned `uvx` runner as the security gate, with metrics and version checks disabled. A cold `uvx` cache may download the pinned tool and its dependencies. If the runner is missing or cannot report the pinned version, doctor exits `4`. `bob setup` checks only the tools it installs or requires, so it does not need `uvx`.
 
@@ -127,6 +127,8 @@ bob update
 ```
 
 Reads the latest release from the GitHub API. When it is newer than the installed bob, it downloads that release's `install.sh` and `SHA256SUMS`, checks the script's sha256, and runs it in the project with the resolved `--lang`. When bob is already on that release and the project skills are missing or older, it runs `bob setup` and exits with its code. When both are current, it says so and exits `0`. A working directory that is not the root of a git repository, a failed download, or a sha256 that does not match exits `4` (`run_update` in `src/bob_quality/update.py`).
+
+If the GitHub API rate limit is reached, `bob update` tries the public releases page. If that fails, set `GITHUB_TOKEN` (or `GH_TOKEN`) in your environment and retry.
 
 ## bob --version
 

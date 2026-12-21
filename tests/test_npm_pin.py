@@ -128,6 +128,12 @@ def test_a_bumped_package_json_changes_the_pins_without_code(manifest: Path) -> 
     assert str(node_range()) == ">=24.1.0 <25"
 
 
+def test_node_range_accepts_adjacent_major_ranges(manifest: Path) -> None:
+    engines = ">=22.18.0 <23 || >=23.1.0 <24"
+    manifest.write_text(json.dumps({"engines": {"node": engines}}))
+    assert str(node_range()) == engines
+
+
 def test_missing_package_json_names_the_file(
     manifest: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -208,6 +214,14 @@ def test_pinned_npm_versions_rejects_a_package_json_out_of_format(
             '{"engines": {"node": ">=22.18.0 <23 "}}',
             msg("npm.pin_bad_node_range", value=">=22.18.0 <23 "),
         ),
+        (
+            '{"engines": {"node": ">=22.18.0 <23 || >=22.19.0 <23"}}',
+            msg("npm.pin_bad_node_range", value=">=22.18.0 <23 || >=22.19.0 <23"),
+        ),
+        (
+            '{"engines": {"node": ">=22.18.0 <23 || >=24.11.0 <26"}}',
+            msg("npm.pin_bad_node_range", value=">=22.18.0 <23 || >=24.11.0 <26"),
+        ),
     ],
 )
 def test_node_range_rejects_an_engine_out_of_format(
@@ -243,12 +257,12 @@ def test_node_range_rejects_an_engine_out_of_format(
         (
             "en",
             msg("npm.pin_bad_node_range", value="<24"),
-            "engines.node = <24 is not >=A.B.C <N with N = A + 1",
+            "engines.node = <24 must have one or two ascending >=A.B.C <N ranges with N = A + 1",
         ),
         (
             "pt-BR",
             msg("npm.pin_bad_node_range", value="<24"),
-            "engines.node = <24 não é >=A.B.C <N com N = A + 1",
+            "engines.node = <24 deve ter uma ou duas faixas crescentes >=A.B.C <N com N = A + 1",
         ),
     ],
 )

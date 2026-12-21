@@ -11,7 +11,7 @@ The spec says merge and marketplace publication depend on Emerson's approval. Pu
 The steps in [AGENTS.md](https://github.com/fazedordecodigo/bob/blob/main/AGENTS.md), aligned with `.github/workflows/ci.yml` and `.github/workflows/bob.yml`:
 
 1. Python 3.10 or newer. CI runs 3.10 and 3.12. The image needs `python3-venv`.
-2. Node `>=22.18.0 <23`, the range `bob doctor` accepts. Node 20, Node 24, and a `-rc` suffix exit `4`. CI installs 22.18.0.
+2. Node `>=22.18.0 <23 || >=24.11.0 <25`, the range `bob doctor` accepts. Node 20, Node 23, Node 24 before 24.11.0, and a `-rc` suffix exit `4`. CI tests Node 22.18.0 and 24.11.0.
 3. `python3 -m venv .venv && . .venv/bin/activate`.
 4. `python -m pip install -e '.[dev]' 'uv==0.13.0'`.
 5. `npm ci` at the root.

@@ -12,16 +12,24 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 
 from bob_quality import project_version, setup_cmd, user_dirs
-from bob_quality.http_fetch import failure_status, fetch
 from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
+from bob_quality.http_fetch import (
+    AUTHORIZATION,
+    RETRYABLE,
+    TIMEOUT_S,
+    failure_status,
+    fetch,
+)
 from bob_quality.messages import Language, msg, render, t
 
 DEFAULT_API = "https://api.github.com/repos/fazedordecodigo/bob/releases/latest"
-DEFAULT_DOWNLOAD = "https://github.com/fazedordecodigo/bob/releases/download"
+_RELEASES = "https://github.com/fazedordecodigo/bob/releases"
+DEFAULT_DOWNLOAD = _RELEASES + "/download"
 _PKG = "bob-quality"
 _ENV_URL = "BOB_RELEASES_URL"
 _PIN_ENV = "BOB_VERSION"
@@ -66,8 +74,19 @@ def _urls(env: Mapping[str, str]) -> tuple[str, str]:
     return (base + _API_SUFFIX, base + _DOWNLOAD_SUFFIX)
 
 
+def _release_headers(api: str) -> dict[str, str]:
+    headers = dict(_ACCEPT)
+    if api == DEFAULT_API:
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        if token:
+            headers[AUTHORIZATION] = f"Bearer {token}"
+    return headers
+
+
 def _latest_tag(api: str) -> str:
-    fetched = fetch(api, _ACCEPT)
+    fetched = fetch(api, _release_headers(api))
+    if api == DEFAULT_API and _should_try_public_release(fetched):
+        return _latest_tag_from_web()
     if isinstance(fetched, BaseException):
         raise UpdateError(msg("update.api_failed", status=failure_status(fetched)))
     try:
@@ -79,6 +98,24 @@ def _latest_tag(api: str) -> str:
     tag = data.get(_TAG_KEY) if isinstance(data, dict) else None
     if not isinstance(tag, str) or _TAG_RE.fullmatch(tag) is None:
         raise UpdateError(msg("update.api_failed", status=msg("update.bad_response")))
+    return tag
+
+
+def _should_try_public_release(fetched: bytes | BaseException) -> bool:
+    return isinstance(fetched, urllib.error.HTTPError) and fetched.code in (401, 403, 429)
+
+
+def _latest_tag_from_web() -> str:
+    request = urllib.request.Request(f"{_RELEASES}/latest")
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
+            url = response.geturl()
+    except RETRYABLE as exc:
+        raise UpdateError(msg("update.public_release_failed")) from exc
+    prefix = f"{_RELEASES}/tag/"
+    tag = url.removeprefix(prefix)
+    if tag == url or _TAG_RE.fullmatch(tag) is None:
+        raise UpdateError(msg("update.public_release_failed"))
     return tag
 
 

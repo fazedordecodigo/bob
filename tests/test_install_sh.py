@@ -63,6 +63,8 @@ _SOURCE_NAMES = (
     "PIP_OPTS",
     "NODE_FLOOR",
     "NODE_BELOW",
+    "NODE_ALT_FLOOR",
+    "NODE_ALT_BELOW",
     "PYTHON_FLOOR",
 )
 _SOURCE = {
@@ -77,6 +79,8 @@ _SOURCE = {
     "PIP_OPTS": "--disable-pip-version-check --no-input",
     "NODE_FLOOR": "22.18.0",
     "NODE_BELOW": "23",
+    "NODE_ALT_FLOOR": "24.11.0",
+    "NODE_ALT_BELOW": "25",
     "PYTHON_FLOOR": "3.10",
 }
 _CT2_STEPS = (
@@ -126,36 +130,32 @@ def _pins() -> dict[str, str]:
     floor = _assign("NODE_FLOOR")
     return {
         "py": _assign("PYTHON_FLOOR"),
-        "node": floor,
-        "below": _assign("NODE_BELOW"),
-        "major": floor.split(".", 1)[0],
+        "requirement": (
+            f">={floor} <{_assign('NODE_BELOW')} || "
+            f">={_assign('NODE_ALT_FLOOR')} <{_assign('NODE_ALT_BELOW')}"
+        ),
     }
 
 
 def _msg(lang: str, key: str, **values: str) -> str:
     pins = _pins()
     values.setdefault("floor", pins["py"])
-    values.setdefault("below", pins["below"])
-    values.setdefault("major", pins["major"])
+    values.setdefault("requirement", pins["requirement"])
     templates = _TEMPLATES[lang]
     return templates[key].format(**values)
 
 
 _EN_NODE_MISSING = (
-    "install: node: node not found, required >={floor} <{below}. "
-    "Install Node {floor} or newer from the {major} line."
+    "install: node: node not found, required {requirement}. Install a supported Node version."
 )
 _PT_NODE_MISSING = (
-    "install: node: node não encontrado, exigido >={floor} <{below}. "
-    "Instale o Node {floor} ou mais novo da linha {major}."
+    "install: node: node não encontrado, exigido {requirement}. Instale uma versão compatível do Node."
 )
 _EN_NODE_OUT = (
-    "install: node: found {found}, required >={floor} <{below}. "
-    "Install Node {floor} or newer from the {major} line."
+    "install: node: found {found}, required {requirement}. Install a supported Node version."
 )
 _PT_NODE_OUT = (
-    "install: node: encontrado {found}, exigido >={floor} <{below}. "
-    "Instale o Node {floor} ou mais novo da linha {major}."
+    "install: node: encontrado {found}, exigido {requirement}. Instale uma versão compatível do Node."
 )
 _TEMPLATES = {
     "en": {
@@ -320,12 +320,12 @@ def _help_lines(lang: str) -> list[str]:
     pins = _pins()
     needs = (
         f"git, python3 >={pins['py']} with venv, "
-        f"node >={pins['node']} <{pins['below']} with npm, curl, sha256sum or shasum."
+        f"node {pins['requirement']} with npm, curl, sha256sum or shasum."
     )
     if lang == "pt-BR":
         precisa = (
             f"git, python3 >={pins['py']} com venv, "
-            f"node >={pins['node']} <{pins['below']} com npm, curl, sha256sum ou shasum."
+            f"node {pins['requirement']} com npm, curl, sha256sum ou shasum."
         )
         return [
             "Uso: sh install.sh [--lang en|pt-BR] [--help]",
@@ -644,8 +644,6 @@ def _progress_before(case: str) -> list[str]:
 
 
 def _prereq_message(lang: str, case: str, project: Path) -> str:
-    pins = _pins()
-    node_floor = {"floor": pins["node"], "below": pins["below"], "major": pins["major"]}
     if case == "not_root":
         here = subprocess.check_output(["pwd", "-P"], cwd=project / "src", text=True).strip()
         return _msg(lang, "not_root", dir=here)
@@ -660,11 +658,11 @@ def _prereq_message(lang: str, case: str, project: Path) -> str:
     if case == "python_venv":
         return _msg(lang, "python_venv")
     if case == "node_missing":
-        return _msg(lang, "node_missing", **node_floor)
+        return _msg(lang, "node_missing")
     if case == "node_out":
-        return _msg(lang, "node_out", found="v20.0.0", **node_floor)
+        return _msg(lang, "node_out", found="v20.0.0")
     if case == "node_rc":
-        return _msg(lang, "node_out", found="v22.18.0-rc.1", **node_floor)
+        return _msg(lang, "node_out", found="v22.18.0-rc.1")
     if case == "npm_missing":
         return _msg(lang, "npm_missing")
     return _msg(lang, "tool_missing", name="curl")
@@ -814,6 +812,9 @@ def test_node_and_python_ranges_match_the_package() -> None:
     span = node_range()
     assert _assign("NODE_FLOOR") == ".".join(map(str, span.floor))
     assert _assign("NODE_BELOW") == str(span.below_major)
+    assert span.alternate is not None
+    assert _assign("NODE_ALT_FLOOR") == ".".join(map(str, span.alternate.floor))
+    assert _assign("NODE_ALT_BELOW") == str(span.alternate.below_major)
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert ">=" + _assign("PYTHON_FLOOR") == project["project"]["requires-python"]
 
@@ -925,6 +926,33 @@ def test_failed_prerequisite_writes_nothing(
     assert _empty(result.home)
     assert _empty(result.tmpdir)
     assert _digest(git_project) == before
+
+
+@pytest.mark.parametrize(
+    ("banner", "supported"),
+    [
+        ("v23.0.0", False),
+        ("v24.10.9", False),
+        ("v24.11.0-rc.1", False),
+        ("v24.11.0", True),
+        ("v25.0.0", False),
+    ],
+)
+def test_installer_node_24_boundaries(
+    git_project: Path, tmp_path: Path, banner: str, supported: bool
+) -> None:
+    tools = _toolbox(
+        tmp_path, drop=("curl",), stubs={"node": f"#!/bin/sh\nprintf '%s\\n' '{banner}'\n"}
+    )
+    result = _run(git_project, {}, path=str(tools))
+    assert result.returncode == 4
+    err = (
+        _msg("en", "tool_missing", name="curl")
+        if supported
+        else _msg("en", "node_out", found=banner)
+    )
+    assert result.stderr == err + "\n"
+    assert ("install: node: ok" in result.stdout) is supported
 
 
 def test_missing_sha_tool(git_project: Path, tmp_path: Path) -> None:

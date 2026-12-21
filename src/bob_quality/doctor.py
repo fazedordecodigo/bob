@@ -21,6 +21,7 @@ from bob_quality.exit_codes import CONFIG_OR_TOOL, PASSED
 from bob_quality.gitleaks import GitleaksError
 from bob_quality.messages import DEFAULT_LANGUAGE, Language, Text, msg, reason, render, t
 from bob_quality.npm_tools import (
+    NodeRange,
     PinSourceError,
     install_npm_dependencies,
     npm_prefix,
@@ -63,6 +64,7 @@ class NpmPin:
 @dataclass(frozen=True)
 class NodePin:
     floor: NodeVersion
+    alternate: NodeVersion | None = None
 
 
 @dataclass(frozen=True)
@@ -134,9 +136,10 @@ class _Expected:
 
 
 def node_pin() -> NodePin:
-    """Piso do Node lido de engines.node do package.json empacotado (ADR 0008)."""
-    major, minor, patch = packaged_node_range().floor
-    return NodePin(floor=NodeVersion(major, minor, patch))
+    """Pisos do Node em engines.node do package.json empacotado (ADR 0008)."""
+    spans = packaged_node_range()
+    alternate = None if spans.alternate is None else NodeVersion(*spans.alternate.floor)
+    return NodePin(floor=NodeVersion(*spans.floor), alternate=alternate)
 
 
 def run_doctor(install: bool = False, lang: Language = DEFAULT_LANGUAGE) -> int:
@@ -251,11 +254,19 @@ def node_admits(pin: NodePin, found: str | None) -> bool:
     version = _node_version(found)
     if version is None:
         return False
-    return version.major == pin.floor.major and version >= pin.floor
+    return any(
+        floor is not None and version.major == floor.major and version >= floor
+        for floor in (pin.floor, pin.alternate)
+    )
 
 
 def node_range(pin: NodePin) -> str:
-    return f">={_dotted(pin.floor)} <{pin.floor.major + 1}"
+    alternate = pin.alternate
+    return str(NodeRange(
+        pin.floor,
+        pin.floor.major + 1,
+        None if alternate is None else NodeRange(alternate, alternate.major + 1),
+    ))
 
 
 def _node_version(found: str | None) -> NodeVersion | None:

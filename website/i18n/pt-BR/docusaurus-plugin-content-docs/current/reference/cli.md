@@ -74,7 +74,7 @@ A spec diz que o hook local roda `crap,dry,deps` e que no CI o check roda todo g
 
 Lista cada pin de `src/bob_quality/doctor.py` com a versão esperada e a versão encontrada. Sai com `0` quando todo pin está satisfeito e com `4` quando um falta ou está fora do pin, e imprime o comando de instalação. Não grava `.bob/report.md`. Um sufixo `-rc` na versão encontrada está fora do pin, e o doctor sai com `4`.
 
-Pins, na ordem do código: lizard 1.24.1, deptry 0.25.1, coverage.py 7.16.2, node `>=22.18.0 <23`, c8 12.0.0, vitest 5.1.2, jscpd 5.4.3, eslint 9.39.5, eslint-plugin-sonarjs 2.0.4, mutmut 3.8.0, complexipy 8.0.1, import-linter 2.15, grimp 3.17, diff-cover 10.6.0, bandit 1.9.4, dependency-cruiser 18.9.1, gitleaks 8.30.1, vulture 2.16, knip 6.55.0, stryker 10.1.1, stryker-vitest-runner 10.1.1, Semgrep 1.180.0. A versão esperada de uma ferramenta Python empacotada vem do `Requires-Dist` instalado de `bob-quality`.
+Pins, na ordem do código: lizard 1.26.1, deptry 0.25.1, coverage.py 7.16.2, node `>=22.18.0 <23 || >=24.11.0 <25`, c8 12.0.0, vitest 5.1.2, jscpd 5.4.3, eslint 9.39.5, eslint-plugin-sonarjs 2.0.4, mutmut 3.10.0, complexipy 9.0.0, import-linter 2.15, grimp 3.18, diff-cover 10.6.0, bandit 1.9.4, dependency-cruiser 18.9.1, gitleaks 8.30.1, vulture 2.16, knip 6.55.0, stryker 10.1.1, stryker-vitest-runner 10.1.1, Semgrep 1.180.0. A versão esperada de uma ferramenta Python empacotada vem do `Requires-Dist` instalado de `bob-quality`.
 
 O doctor consulta o Semgrep com o mesmo comando `uvx` pinado do gate de segurança, sem métricas nem checagem de atualizações. Se o cache do `uvx` estiver vazio, ele pode baixar a ferramenta pinada e suas dependências. Se o executor faltar ou não reportar a versão pinada, o doctor sai com `4`. O `bob setup` confere só as ferramentas que instala ou exige e não precisa de `uvx`.
 
@@ -127,6 +127,8 @@ bob update
 ```
 
 Lê a última release pela API do GitHub. Quando ela é mais nova que o bob instalado, baixa o `install.sh` e o `SHA256SUMS` dessa release, confere o sha256 do script e o roda no projeto com o `--lang` resolvido. Quando o bob já está nessa release e as skills do projeto faltam ou são mais antigas, roda o `bob setup` e sai com o código dele. Quando os dois estão em dia, avisa e sai com `0`. Um diretório de trabalho que não é a raiz de um repositório git, um download que falha ou um sha256 que não bate saem com `4` (`run_update` em `src/bob_quality/update.py`).
+
+Se a API do GitHub atingir o limite de requisições, o `bob update` tenta localizar a última release pela página pública. Se isso falhar, defina `GITHUB_TOKEN` (ou `GH_TOKEN`) no ambiente e tente de novo.
 
 ## bob --version
 

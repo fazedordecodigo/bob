@@ -16,7 +16,7 @@ Para mensagens em inglês, rode sem o `-s -- --lang pt-BR`.
 
 O comando instala o bob em `BOB_HOME` (por padrão `~/.local/share/bob-quality`), liga o `bob` em `~/.local/bin` e põe essa pasta no `PATH` do perfil do seu shell. Depois roda o `bob setup` no projeto, que instala as ferramentas npm pinadas, o gitleaks `8.30.1`, as skills em `.agents/skills`, o `bob.yaml` e o hook de pre-push. Não usa `git clone`, plugin nem `sudo`.
 
-Requisitos: Python 3.10 ou mais novo, Node `>=22.18.0 <23` com npm, git, curl e `sha256sum` ou `shasum`. Linux e macOS, em x64 e arm64.
+Requisitos: Python 3.10 ou mais novo, Node `>=22.18.0 <23 || >=24.11.0 <25` com npm, git, curl e `sha256sum` ou `shasum`. Linux e macOS, em x64 e arm64.
 
 ### Alternativa: pedir ao seu agente de IA
 
@@ -31,6 +31,8 @@ bob --version
 
 O `bob update` lê a última release. Se ela for mais nova que o seu bob, baixa o `install.sh` dela, confere o sha256 e o roda no projeto. Se só o projeto está atrasado, roda o `bob setup`. O `bob --version` mostra a versão do bob e a das skills do projeto.
 
+Se a API do GitHub atingir o limite de requisições, o `bob update` tenta localizar a última release pela página pública. Se isso falhar, defina `GITHUB_TOKEN` (ou `GH_TOKEN`) no ambiente e tente de novo.
+
 ## Instalação para desenvolvimento (a partir de um clone)
 
 O resto desta página instala o bob a partir de um clone de <https://github.com/fazedordecodigo/bob>, para trabalhar no próprio bob.
@@ -38,7 +40,7 @@ O resto desta página instala o bob a partir de um clone de <https://github.com/
 ## Requisitos
 
 - Python 3.10 ou mais novo. O CI (`.github/workflows/ci.yml`) roda 3.10 e 3.12. `requires-python` em `pyproject.toml` é `>=3.10`.
-- Node `>=22.18.0 <23`. O `bob doctor` aceita essa faixa (`NODE` em `src/bob_quality/doctor.py`). O Node 20, o Node 24 e um sufixo `-rc` fazem o `doctor` sair com `4`. Um prerelease não casa com o padrão `X.Y.Z` que `_node_version` exige.
+- Node `>=22.18.0 <23 || >=24.11.0 <25`. O `bob doctor` aceita essa faixa (lida de `package.json`). O Node 20, o Node 23, o Node 24 anterior a 24.11.0 e um sufixo `-rc` fazem o `doctor` sair com `4`. Um prerelease não casa com o padrão `X.Y.Z` que `_node_version` exige.
 - Para as ferramentas npm, `npm ci` na raiz do clone, ou `bob doctor --install` depois que o pacote está instalado.
 - Para `bob doctor` e o gate de segurança para TypeScript, [instale o uv](https://docs.astral.sh/uv/getting-started/installation/) e deixe `uvx` no `PATH`. O `bob setup` não instala nem exige uv.
 
@@ -55,7 +57,7 @@ A GitHub Action composta instala o Node `22.18.0` (`.github/actions/bob/action.y
 bob = "bob_quality.cli:main"
 ```
 
-As dependências Python pinadas no pacote são `lizard==1.24.1`, `deptry==0.25.1`, `coverage==7.16.2`, `diff-cover==10.6.0`, `PyYAML==6.0.3`, `import-linter==2.15`, `grimp==3.17`, `mutmut==3.8.0`, `complexipy==8.0.1`, `bandit==1.9.4` e `vulture==2.16`. O extra `dev` traz `pytest==9.1.1`, `jsonschema==4.26.0`, `build==1.6.1` e `twine==7.0.0`. Em Python anterior a 3.11 o extra também pina `tomli==2.5.0`. O Semgrep 1.180.0 não é uma dependência. O gate de segurança roda `uvx --from semgrep==1.180.0`.
+As dependências Python pinadas no pacote são `lizard==1.26.1`, `deptry==0.25.1`, `coverage==7.16.2`, `diff-cover==10.6.0`, `PyYAML==6.0.4`, `import-linter==2.15`, `grimp==3.18`, `mutmut==3.10.0`, `complexipy==9.0.0`, `bandit==1.9.4` e `vulture==2.16`. O extra `dev` traz `pytest==9.2.0`, `jsonschema==4.26.0`, `build==1.6.1` e `twine==7.0.0`. Em Python anterior a 3.11 o extra também pina `tomli==2.5.0`. O Semgrep 1.180.0 não é uma dependência. O gate de segurança roda `uvx --from semgrep==1.180.0`.
 
 Num checkout, para desenvolvimento:
 

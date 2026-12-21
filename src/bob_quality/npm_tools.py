@@ -60,10 +60,12 @@ class PinSourceError(ToolError):
 class NodeRange:
     floor: tuple[int, int, int]
     below_major: int
+    alternate: NodeRange | None = None
 
     def __str__(self) -> str:
         major, minor, patch = self.floor
-        return f">={major}.{minor}.{patch} <{self.below_major}"
+        span = f">={major}.{minor}.{patch} <{self.below_major}"
+        return span if self.alternate is None else f"{span} || {self.alternate}"
 
 
 def pinned_npm_versions() -> dict[str, str]:
@@ -77,10 +79,23 @@ def pinned_npm_versions() -> dict[str, str]:
 
 
 def node_range() -> NodeRange:
-    """`engines.node` do package.json empacotado, só na forma ">=A.B.C <N" com N = A + 1."""
+    """Uma ou duas faixas de uma única major em `engines.node`."""
     path = _packaged_manifest()
     value = _object_field(_packaged_data(path), "engines", path).get("node")
-    match = _NODE_RANGE.fullmatch(value) if isinstance(value, str) else None
+    spans = value.split(" || ") if isinstance(value, str) else []
+    if len(spans) not in (1, 2):
+        raise _pin_error(path, msg("npm.pin_bad_node_range", value=value))
+    primary = _node_span(spans[0], path, value)
+    if len(spans) == 1:
+        return primary
+    alternate = _node_span(spans[1], path, value)
+    if alternate.floor[0] < primary.below_major:
+        raise _pin_error(path, msg("npm.pin_bad_node_range", value=value))
+    return NodeRange(primary.floor, primary.below_major, alternate)
+
+
+def _node_span(span: str, path: Path, value: object) -> NodeRange:
+    match = _NODE_RANGE.fullmatch(span)
     if match is None or int(match.group(4)) != int(match.group(1)) + 1:
         raise _pin_error(path, msg("npm.pin_bad_node_range", value=value))
     major, minor, patch, below = (int(group) for group in match.groups())
