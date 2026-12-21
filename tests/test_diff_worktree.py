@@ -711,3 +711,12 @@ def test_is_nonempty_text_rejects_symlinks_directories_unreadable_and_nul_within
 
     monkeypatch.setattr(Path, "read_bytes", boom)
     assert diff_mod._is_nonempty_text(real_file) is False
+
+
+def test_git_index_path_returns_none_for_empty_rev_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bob_quality import diff as diff_mod
+
+    monkeypatch.setattr(diff_mod, "_git_raw", lambda *_args: b"\n")
+    assert diff_mod._git_index_path(tmp_path) is None

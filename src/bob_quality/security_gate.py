@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from bob_quality.adapters.bandit import BanditParseError
@@ -78,7 +78,7 @@ class _PrepError(Exception):
 @dataclass(frozen=True)
 class _DiffScope:
     worktree: dict[str, set[int]]
-    head: dict[str, set[int]]
+    head: dict[str, set[int]] = field(default_factory=dict)
     detached: frozenset[str] = frozenset()
 
     def for_tool(self, tool: str) -> dict[str, set[int]]:
@@ -98,7 +98,7 @@ def run_security_gate(
     scans = tuple(_scan_row(cwd, config, row, baseline, baseline_error) for row in rows)
     detached_tools = frozenset(row.tool for row in rows if isinstance(row.root, DetachedHead))
     scope = _DiffScope(diff_lines, _head_diff_lines(cwd, base, diff_lines, detached_tools), detached_tools)
-    return _fold(scans, diff_lines, policy, waivers, scope=scope)
+    return _fold(scans, scope, policy, waivers)
 
 
 def _head_diff_lines(
@@ -321,17 +321,15 @@ def _empty_ini() -> Iterator[Path]:
 
 def _fold(
     scans: tuple[Measured | Unmeasured, ...],
-    diff_lines: dict[str, set[int]],
+    diff_lines: dict[str, set[int]] | _DiffScope,
     policy: FailSeverities,
     waivers: tuple[Waiver, ...],
-    *,
-    scope: _DiffScope | None = None,
 ) -> tuple[GateResult, int, dict[str, str], SecurityReport]:
     measured, missed = _partition(scans)
     if not measured:
         return _nothing_measured(missed)
-    active = scope if scope is not None else _DiffScope(diff_lines, diff_lines)
-    judged = _ordered(_judge_all(measured, active, policy, waivers))
+    scope = diff_lines if isinstance(diff_lines, _DiffScope) else _DiffScope(diff_lines)
+    judged = _ordered(_judge_all(measured, scope, policy, waivers))
     result, code = security_verdict(judged)
     if missed:
         result, code = _note_dropped(result, code, [item.reason for item in missed])

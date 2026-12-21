@@ -449,3 +449,14 @@ def test_plain_dict_diff_uses_head_range_and_stays_plain_dict(
     assert filtered == {_FILE: set()}
     assert len(revisions_seen) == 1
     assert revisions_seen[0].endswith("..HEAD")
+
+
+def test_file_lines_requires_head_blob_only_when_not_worktree(tmp_path: Path) -> None:
+    from bob_quality.diff import DiffHunk
+
+    before = (_FUTURE + "def f(x: int) -> int:\n    return x\n").encode()
+    (tmp_path / "m.py").write_text(_FUTURE + "def f(x: str) -> str:\n    return x\n")
+    hunks = [DiffHunk(range(2, 3), range(2, 3))]
+
+    assert mutation_scope._file_lines(tmp_path, "m.py", None, before, {2}, hunks, worktree=False) == {2}
+    assert mutation_scope._file_lines(tmp_path, "m.py", None, before, {2}, hunks, worktree=True) == set()
