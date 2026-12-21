@@ -798,3 +798,57 @@ def test_detached_resolves_symlinked_tempdir(
         generated.close()
     assert seen_prefix == ["bob-semgrep-"]
     assert not (real_tmp / "bob-semgrep-123").exists()
+
+
+def test_detached_scanner_uses_head_diff_lines_when_worktree_shifts_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bob_quality.diff import working_changed_lines
+    from bob_quality.models import Fail, Finding, Measured, Severity
+    from bob_quality.security_scanners import DetachedHead, Scanner
+
+    repo = _ready_python(tmp_path)
+    subprocess.run(["git", "checkout", "-b", "feat"], cwd=repo, check=True)
+    _commit(repo, "src/app.py", "def ready():\n    return eval('1')\n", "unsafe")
+    (repo / "src/app.py").write_text("# local comment shifts line\ndef ready():\n    return eval('1')\n")
+
+    diff = working_changed_lines(repo, "main")
+    assert diff == {"src/app.py": {1, 3}}
+
+    head_finding = Finding(
+        tool="semgrep",
+        rule="python.lang.security.audit.eval-detected",
+        file="src/app.py",
+        line=2,
+        end_line=2,
+        severity=Severity("HIGH"),
+    )
+    scanner = Scanner(
+        tool="semgrep",
+        language="python",
+        distribution="semgrep",
+        labels=(),
+        measurement_exits=frozenset({0}),
+        needs_baseline=False,
+        root=DetachedHead(),
+        rules_dir=None,
+        suffixes=(".py",),
+        argv=lambda ctx: ["semgrep"],
+        parse=lambda out, root: (head_finding,),
+        installed=lambda: True,
+        pinned_version="1.0.0",
+        runner="uvx",
+        ignore_file=None,
+    )
+    monkeypatch.setattr("bob_quality.security_gate.scanners_for", lambda langs: (scanner,))
+    monkeypatch.setattr(
+        "bob_quality.security_gate._scan_row",
+        lambda cwd, config, row, baseline, err: Measured("semgrep", "1.0.0", (head_finding,)),
+    )
+
+    result, code, _versions, report = run_security_gate(repo, load_config(None, repo), "main", diff)
+
+    assert code == 1
+    assert result.status == "failed"
+    assert len(report.findings) == 1
+    assert isinstance(report.findings[0], Fail)

@@ -13,7 +13,7 @@ from pathlib import Path
 from bob_quality.adapters.bandit import BanditParseError
 from bob_quality.adapters.semgrep import SemgrepParseError
 from bob_quality.config import Config
-from bob_quality.diff import function_is_changed
+from bob_quality.diff import GitError, WorktreeDiff, changed_lines, function_is_changed
 from bob_quality.exit_codes import CONFIG_OR_TOOL, GATE_FAILED, PASSED
 from bob_quality.messages import Text, joined, msg, reason
 from bob_quality.models import (
@@ -86,7 +86,23 @@ def run_security_gate(
     rows = scanners_for(config.languages)
     baseline, baseline_error = _baseline(cwd, base, rows)
     scans = tuple(_scan_row(cwd, config, row, baseline, baseline_error) for row in rows)
-    return _fold(scans, diff_lines, policy, waivers)
+    detached_tools = frozenset(row.tool for row in rows if isinstance(row.root, DetachedHead))
+    head_lines = _head_diff_lines(cwd, base, diff_lines, detached_tools)
+    return _fold(scans, diff_lines, policy, waivers, head_lines, detached_tools)
+
+
+def _head_diff_lines(
+    cwd: Path,
+    base: str,
+    diff_lines: dict[str, set[int]],
+    detached_tools: frozenset[str],
+) -> dict[str, set[int]]:
+    if not detached_tools or not isinstance(diff_lines, WorktreeDiff):
+        return diff_lines
+    try:
+        return changed_lines(cwd, base)
+    except GitError:
+        return diff_lines
 
 
 def judge(
@@ -298,11 +314,13 @@ def _fold(
     diff_lines: dict[str, set[int]],
     policy: FailSeverities,
     waivers: tuple[Waiver, ...],
+    head_lines: dict[str, set[int]] | None = None,
+    detached_tools: frozenset[str] = frozenset(),
 ) -> tuple[GateResult, int, dict[str, str], SecurityReport]:
     measured, missed = _partition(scans)
     if not measured:
         return _nothing_measured(missed)
-    judged = _ordered(_judge_all(measured, diff_lines, policy, waivers))
+    judged = _ordered(_judge_all(measured, diff_lines, policy, waivers, head_lines, detached_tools))
     result, code = security_verdict(judged)
     if missed:
         result, code = _note_dropped(result, code, [item.reason for item in missed])
@@ -333,9 +351,16 @@ def _judge_all(
     diff_lines: dict[str, set[int]],
     policy: FailSeverities,
     waivers: tuple[Waiver, ...],
+    head_lines: dict[str, set[int]] | None = None,
+    detached_tools: frozenset[str] = frozenset(),
 ) -> list[Judged]:
     return [
-        judge(finding, diff_lines, policy, waivers)
+        judge(
+            finding,
+            head_lines if head_lines is not None and item.tool in detached_tools else diff_lines,
+            policy,
+            waivers,
+        )
         for item in measured
         for finding in item.findings
     ]
