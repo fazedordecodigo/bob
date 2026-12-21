@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -66,6 +68,21 @@ def _module_name(file: str) -> str:
             path = path.with_name(name[: -len(suffix)])
             break
     return path.as_posix().replace("/", ".")
+
+
+def apply_crap_delta(
+    metrics: list[FunctionMetric],
+    base_crap: Mapping[FunctionMetric, float],
+) -> list[FunctionMetric]:
+    """Preenche `delta` nas funções alteradas que têm par na base."""
+    updated: list[FunctionMetric] = []
+    for item in metrics:
+        before = base_crap.get(item) if item.changed else None
+        if before is None:
+            updated.append(item)
+        else:
+            updated.append(replace(item, delta=round(item.crap - before, 2)))
+    return updated
 
 
 def crap_verdict(

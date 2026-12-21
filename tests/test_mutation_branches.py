@@ -516,6 +516,7 @@ def test_absorb_records_every_gate_argument_and_result(
         "diff_lines": diff,
         "max_crap": 10.0,
         "coverage_file": coverage,
+        "base": "main",
     }
     assert seen["dry"] == {
         "cwd": tmp_path,

@@ -112,6 +112,7 @@ def test_crap_records_metrics_baseline_and_the_exact_arguments(
             "max_crap": 10.0,
             "coverage_file": coverage,
             "memo": memo,
+            "base": "main",
         }
         return result, ["metric"], 0, {"lizard": "1.24.1"}, 7
 
@@ -536,6 +537,7 @@ def test_absorb_records_each_gate_from_the_arguments_it_received(monkeypatch) ->
         "max_crap": 10.0,
         "coverage_file": coverage,
         "memo": memo,
+        "base": "origin/main",
     }
     assert state.metrics == [metric]
     assert state.baseline == 0
