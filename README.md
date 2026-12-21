@@ -170,7 +170,7 @@ bob wraps each tool in its own adapter and copies no code from them. The version
 | Gate | Python | TypeScript |
 |---|---|---|
 | CRAP | `lizard` 1.26.1 for complexity, `coverage` 7.16.2 running pytest | `lizard` 1.26.1 for complexity, `c8` 12.0.0 running `vitest` 5.1.2 |
-| Duplication | `jscpd` 5.4.3 | `jscpd` 5.4.3 |
+| Duplication | `jscpd` 5.4.4 | `jscpd` 5.4.4 |
 | Mutation | `mutmut` 3.10.0 | `@stryker-mutator/core` 10.1.1 and `@stryker-mutator/vitest-runner` 10.1.1 |
 | Dependencies | `import-linter` 2.15, `grimp` 3.18 | `dependency-cruiser` 18.9.1 |
 | Diff coverage | `diff-cover` 10.6.0 on `coverage.xml` | `diff-cover` 10.6.0 on c8 lcov |
@@ -334,7 +334,7 @@ The CI (`.github/workflows/ci.yml`) runs this suite on Python 3.10 and 3.12 with
 
 ## GitHub Action
 
-The composite action in `.github/actions/bob` installs `bob` and runs `bob check` with `crap,dry,deps,mutate`. It installs Node 22.18.0 and jscpd 5.4.3 first, so the dry gate runs when the caller did not install them. It restores the `bob-mutation-cache` artifact only from `push` runs on the base branch and publishes it (`.bob/mutation-cache.json` and `.bob/stryker-incremental.json`, kept for 7 days), and it creates or updates a single pull request comment with `.bob/report.md`. The job exit code is the one from `bob`, including `4` for an invalid command line.
+The composite action in `.github/actions/bob` installs `bob` and runs `bob check` with `crap,dry,deps,mutate`. It installs Node 22.18.0 and jscpd 5.4.4 first, so the dry gate runs when the caller did not install them. It restores the `bob-mutation-cache` artifact only from `push` runs on the base branch and publishes it (`.bob/mutation-cache.json` and `.bob/stryker-incremental.json`, kept for 7 days), and it creates or updates a single pull request comment with `.bob/report.md`. The job exit code is the one from `bob`, including `4` for an invalid command line.
 
 The action accepts the inputs `base`, `gates`, `pip-spec`, `token`, and `language`. This repository uses it in `.github/workflows/bob.yml`. `bob-quality` is not on PyPI yet, so in a checkout of this repository the action runs `pip install -e ".[dev]"`, and in another repository it installs the action's git source. Publication on the GitHub Marketplace is not part of this slice.
 

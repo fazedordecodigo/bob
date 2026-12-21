@@ -57,7 +57,7 @@ A GitHub Action composta instala o Node `22.18.0` (`.github/actions/bob/action.y
 bob = "bob_quality.cli:main"
 ```
 
-As dependências Python pinadas no pacote são `lizard==1.26.1`, `deptry==0.25.1`, `coverage==7.16.2`, `diff-cover==10.6.0`, `PyYAML==6.0.4`, `import-linter==2.15`, `grimp==3.18`, `mutmut==3.10.0`, `complexipy==9.0.0`, `bandit==1.9.4` e `vulture==2.16`. O extra `dev` traz `pytest==9.2.0`, `jsonschema==4.26.0`, `build==1.6.1` e `twine==7.0.0`. Em Python anterior a 3.11 o extra também pina `tomli==2.5.0`. O Semgrep 1.180.0 não é uma dependência. O gate de segurança roda `uvx --from semgrep==1.180.0`.
+As dependências Python pinadas no pacote são `lizard==1.26.1`, `deptry==0.25.1`, `coverage==7.16.2`, `diff-cover==10.6.0`, `PyYAML==6.0.5`, `import-linter==2.15`, `grimp==3.18`, `mutmut==3.10.0`, `complexipy==9.0.0`, `bandit==1.9.4` e `vulture==2.16`. O extra `dev` traz `pytest==9.2.0`, `jsonschema==4.26.0`, `build==1.6.1` e `twine==7.0.0`. Em Python anterior a 3.11 o extra também pina `tomli==2.5.0`. O Semgrep 1.180.0 não é uma dependência. O gate de segurança roda `uvx --from semgrep==1.180.0`.
 
 Num checkout, para desenvolvimento:
 
@@ -68,7 +68,7 @@ npm ci
 bob doctor
 ```
 
-`pip install -e '.[dev]'` instala o comando `bob` e as ferramentas Python. `npm ci` instala, a partir do `package.json` da raiz (`name`: `bob-quality-tools`), `c8@12.0.0`, `vitest@5.1.2`, `jscpd@5.4.3`, `dependency-cruiser@18.9.1`, `eslint@9.39.5`, `eslint-plugin-sonarjs@2.0.4`, `knip@6.55.0`, `@stryker-mutator/core@10.1.1` e `@stryker-mutator/vitest-runner@10.1.1`. O `bob doctor` lista cada ferramenta com a versão esperada e a versão encontrada e sai com `0` só quando todos os pins batem.
+`pip install -e '.[dev]'` instala o comando `bob` e as ferramentas Python. `npm ci` instala, a partir do `package.json` da raiz (`name`: `bob-quality-tools`), `c8@12.0.0`, `vitest@5.1.2`, `jscpd@5.4.4`, `dependency-cruiser@18.9.1`, `eslint@9.39.5`, `eslint-plugin-sonarjs@2.0.4`, `knip@6.56.2`, `@stryker-mutator/core@10.1.1` e `@stryker-mutator/vitest-runner@10.1.1`. O `bob doctor` lista cada ferramenta com a versão esperada e a versão encontrada e sai com `0` só quando todos os pins batem.
 
 O pacote instalado pelo pip carrega `package.json`, `package-lock.json` e `js/` (`tool.setuptools.package-data` em `pyproject.toml`). `bob doctor --install` roda `npm ci` nesse pacote. Se o npm falha ali com `EACCES`, `EPERM` ou `EROFS`, a instalação vai para `$XDG_CACHE_HOME/bob-quality` ou `~/.cache/bob-quality` (`src/bob_quality/npm_tools.py`). Qualquer outro erro do npm sai com `4` e imprime o comando. Se o diretório do pacote não for gravável, a mensagem do doctor pede `bob doctor --install`.
 
